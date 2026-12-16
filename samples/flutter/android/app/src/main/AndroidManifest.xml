@@ -1,8 +1,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Calls your proxy (REST and WebSocket streams). -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <!-- Speech to Text: the app asks for it when you tap Start. -->
+    <!-- Speech to Text and the Interview call: the app asks for it when you tap Start. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- The Interview call (LiveKit / WebRTC): audio routing, network changes, Bluetooth headsets. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <application
         android:label="EchoNova sample"
         android:name="${applicationName}"
