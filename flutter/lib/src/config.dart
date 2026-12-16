@@ -114,6 +114,7 @@ class AudioOptions {
     this.autoGainControl = true,
     this.micOnJoin = MicOnJoin.afterOpening,
     this.openingTimeout = const Duration(seconds: 30),
+    this.speakerphone = true,
   });
 
   /// Device noise suppression, where the platform has it.
@@ -131,6 +132,10 @@ class AudioOptions {
   /// With [MicOnJoin.afterOpening]: how long after the agent joins to wait
   /// for the greeting to finish before turning the microphone on anyway.
   final Duration openingTimeout;
+
+  /// Plays the agent on the speaker rather than the earpiece. A connected
+  /// headset still takes priority. Android and iOS only.
+  final bool speakerphone;
 }
 
 /// Options for a call.
