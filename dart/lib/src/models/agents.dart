@@ -133,8 +133,8 @@ final class AgentSessionDetail extends AgentSession {
   /// The language of the voice that speaks the call, when it is known.
   final String? language;
 
-  /// The values the session started with. `secret__` values are never in
-  /// them.
+  /// The values the session started with. Empty unless the key also has the
+  /// `agents:read` scope. `secret__` values are never in them.
   final Map<String, Object?> variables;
 
   /// Why it ended, or `null` while it is open: `end_call`, `user_left`,

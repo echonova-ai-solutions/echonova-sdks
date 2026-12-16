@@ -383,7 +383,8 @@ class AgentSession(Model):
 class AgentSessionDetail(AgentSession):
     """The result of ``agents.sessions.get()`` and ``end()``: the session, what it started with and why it ended.
 
-    ``variables`` are the values it started with; ``secret__`` values are never in them.
+    ``variables`` are the values it started with, empty unless the key also has the ``agents:read``
+    scope; ``secret__`` values are never in them.
     ``end_reason`` is None while the session is open, then one of ``end_call``,
     ``user_left``, ``idle_timeout``, ``max_duration``, ``pause_timeout``, ``no_join``,
     ``out_of_credits``, ``session_deleted`` or ``error``; expect values added later.

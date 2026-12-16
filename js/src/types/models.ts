@@ -285,7 +285,7 @@ export interface AgentSession extends APIResult {
 export interface AgentSessionDetail extends AgentSession {
   /** The language of the voice that speaks the call; null when it isn't known. */
   language: string | null;
-  /** The values the session started with. `secret__` values are never in them. */
+  /** The values the session started with. Empty unless the key also has the `agents:read` scope. `secret__` values are never in them. */
   variables: Record<string, string | number | boolean>;
   /** Null while the session is open. Expect values added later. */
   endReason: AgentSessionEndReason | null;
