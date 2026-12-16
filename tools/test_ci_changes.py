@@ -26,13 +26,18 @@ def test_unknown_base_runs_everything() -> None:
 def test_each_sdk_runs_alone() -> None:
     assert needed("python/src/echonova/_client.py") == {"python", "docs"}
     assert needed("js/src/index.ts") == {"js", "docs"}
-    assert needed("dart/lib/echonova.dart") == {"dart", "docs", "flutter"}
+    assert needed("dart/lib/echonova.dart") == {"dart", "docs", "flutter", "flutter_package"}
 
 
 def test_proxies_and_the_sample_run_alone() -> None:
     assert needed("proxy-examples/express/src/app.js") == {"express"}
     assert needed("proxy-examples/fastapi/echonova_proxy/app.py") == {"fastapi"}
     assert needed("samples/flutter/lib/main.dart") == {"flutter"}
+
+
+def test_the_flutter_package_runs_with_the_sample_app() -> None:
+    assert needed("flutter/lib/src/call.dart") == {"flutter", "flutter_package"}
+    assert needed("flutter/README.md") == {"docs", "flutter", "flutter_package"}
 
 
 def test_markdown_anywhere_runs_the_docs_job() -> None:
@@ -42,7 +47,7 @@ def test_markdown_anywhere_runs_the_docs_job() -> None:
 
 
 def test_the_shared_spec_and_tools_run_every_sdk() -> None:
-    sdks = {"python", "js", "dart", "docs", "flutter"}
+    sdks = {"python", "js", "dart", "docs", "flutter", "flutter_package"}
     assert needed("spec/error-rules.json") == sdks
     assert needed("tools/record/scrub.py") == sdks
 
