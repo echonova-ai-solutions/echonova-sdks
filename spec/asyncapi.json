@@ -136,11 +136,135 @@
         },
         {
           "name": "Concurrent streams",
-          "value": "10 open streams per workspace, STT and TTS together."
+          "value": "Set by the workspace's plan, each kind on its own: concurrentTtsStreams for text to speech, concurrentSttStreams for speech to text (10 and 10 when the plan sets none)."
         },
         {
           "name": "Connection rate",
-          "value": "100 connection attempts per minute per key."
+          "value": "The plan's requests per minute per key (apiRequestsPerMinute, 100 when the plan sets none), connection attempts included."
+        }
+      ]
+    },
+    "sttLiveStream": {
+      "address": "/v1/speech-to-text/stream/live",
+      "title": "Live speech to text",
+      "summary": "Send live PCM16 audio and see the words while the user is still speaking.",
+      "description": "The second way to stream Speech to Text. Send mono PCM16 little-endian audio as binary frames, as on the segment stream. While the user speaks you get transcript.partial about every half second: confirmed words will not change, tentative words may. When the speaker pauses for about a second, that sentence is final and arrives as a transcript, charged at the Live Speech to Text rate, the same as the segment stream. You do not need to send end_segment; send it only to finish the current sentence at once. Terminology is not available on this stream. Available on the test environment first.",
+      "x-echonova-group": "stt",
+      "x-echonova-slug": "stt-live-stream",
+      "x-echonova-service": "Speech to Text",
+      "parameters": {},
+      "bindings": {
+        "ws": {
+          "method": "GET",
+          "headers": {
+            "type": "object",
+            "required": [
+              "Authorization"
+            ],
+            "properties": {
+              "Authorization": {
+                "type": "string",
+                "description": "Bearer followed by your API key.",
+                "example": "Bearer ek_..."
+              }
+            }
+          },
+          "query": {
+            "type": "object",
+            "required": [
+              "sample_rate"
+            ],
+            "properties": {
+              "sample_rate": {
+                "type": "integer",
+                "minimum": 8000,
+                "maximum": 48000,
+                "description": "Sample rate of the audio you send, in Hz.",
+                "example": 16000
+              },
+              "language": {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "ar",
+                  "en"
+                ],
+                "default": "auto",
+                "description": "Spoken language. auto (default) detects Arabic or English from the first finished sentence; ar for Arabic and mixed Arabic/English; en only for wholly English speech.",
+                "example": "auto"
+              },
+              "encoding": {
+                "type": "string",
+                "enum": [
+                  "pcm_s16le"
+                ],
+                "default": "pcm_s16le",
+                "description": "Audio encoding. Only 16-bit signed little-endian mono PCM is accepted.",
+                "example": "pcm_s16le"
+              }
+            }
+          }
+        }
+      },
+      "messages": {
+        "audio": {
+          "$ref": "#/components/messages/sttAudio"
+        },
+        "endSegment": {
+          "$ref": "#/components/messages/sttLiveEndSegment"
+        },
+        "stop": {
+          "$ref": "#/components/messages/sttStop"
+        },
+        "ping": {
+          "$ref": "#/components/messages/ping"
+        },
+        "sessionStarted": {
+          "$ref": "#/components/messages/sttLiveSessionStarted"
+        },
+        "transcriptPartial": {
+          "$ref": "#/components/messages/sttTranscriptPartial"
+        },
+        "transcript": {
+          "$ref": "#/components/messages/sttLiveTranscript"
+        },
+        "sessionEnded": {
+          "$ref": "#/components/messages/sttSessionEnded"
+        },
+        "sessionSaved": {
+          "$ref": "#/components/messages/sttSessionSaved"
+        },
+        "error": {
+          "$ref": "#/components/messages/error"
+        },
+        "pong": {
+          "$ref": "#/components/messages/pong"
+        }
+      },
+      "x-echonova-limits": [
+        {
+          "name": "Frame size",
+          "value": "64 KiB per binary frame; 20 to 100 ms of audio per frame is recommended."
+        },
+        {
+          "name": "Sentence length",
+          "value": "A sentence ends after about 1 second of silence, or after 28 seconds of non-stop speech."
+        },
+        {
+          "name": "Session length",
+          "value": "25 minutes; the server then ends the session with reason max_duration."
+        },
+        {
+          "name": "Idle timeout",
+          "value": "120 seconds without any frame."
+        },
+        {
+          "name": "Concurrent streams",
+          "value": "Set by the workspace's plan, each kind on its own: concurrentTtsStreams for text to speech, concurrentSttStreams for speech to text (10 and 10 when the plan sets none)."
+        },
+        {
+          "name": "Connection rate",
+          "value": "The plan's requests per minute per key (apiRequestsPerMinute, 100 when the plan sets none), connection attempts included."
         }
       ]
     },
@@ -219,11 +343,11 @@
         },
         {
           "name": "Concurrent streams",
-          "value": "10 open streams per workspace, STT and TTS together."
+          "value": "Set by the workspace's plan, each kind on its own: concurrentTtsStreams for text to speech, concurrentSttStreams for speech to text (10 and 10 when the plan sets none)."
         },
         {
           "name": "Connection rate",
-          "value": "100 connection attempts per minute per key."
+          "value": "The plan's requests per minute per key (apiRequestsPerMinute, 100 when the plan sets none), connection attempts included."
         }
       ]
     }
@@ -278,6 +402,55 @@
         },
         {
           "$ref": "#/channels/sttStream/messages/pong"
+        }
+      ]
+    },
+    "sttLiveSend": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/sttLiveStream"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/sttLiveStream/messages/audio"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/endSegment"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/stop"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/ping"
+        }
+      ]
+    },
+    "sttLiveReceive": {
+      "action": "receive",
+      "channel": {
+        "$ref": "#/channels/sttLiveStream"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/sttLiveStream/messages/sessionStarted"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/transcriptPartial"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/transcript"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/sessionEnded"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/sessionSaved"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/error"
+        },
+        {
+          "$ref": "#/channels/sttLiveStream/messages/pong"
         }
       ]
     },
@@ -366,6 +539,79 @@
           {
             "payload": {
               "type": "end_segment"
+            }
+          }
+        ]
+      },
+      "sttLiveEndSegment": {
+        "name": "end_segment",
+        "title": "Finish the sentence",
+        "contentType": "application/json",
+        "summary": "Optional on the live stream: finish the current sentence now instead of waiting for a pause. Its transcript follows.",
+        "payload": {
+          "type": "object",
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "end_segment"
+            }
+          }
+        },
+        "examples": [
+          {
+            "payload": {
+              "type": "end_segment"
+            }
+          }
+        ]
+      },
+      "sttTranscriptPartial": {
+        "name": "transcript.partial",
+        "title": "Partial transcript",
+        "contentType": "application/json",
+        "summary": "The sentence being spoken, sent about every half second. Replace the previous partial with it; it is not charged and not saved.",
+        "payload": {
+          "type": "object",
+          "required": [
+            "type",
+            "confirmed",
+            "tentative",
+            "audioSeconds"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "transcript.partial"
+            },
+            "confirmed": {
+              "type": "string",
+              "description": "Words of the current sentence that will not change."
+            },
+            "tentative": {
+              "type": "string",
+              "description": "The rest of the current sentence. It may change in the next partial; show it greyed."
+            },
+            "language": {
+              "type": "string",
+              "description": "ar or en, once the language is known."
+            },
+            "audioSeconds": {
+              "type": "number",
+              "description": "Seconds of audio received for the current utterance. Not a timestamp."
+            }
+          }
+        },
+        "examples": [
+          {
+            "payload": {
+              "type": "transcript.partial",
+              "confirmed": "متى الاجتماع",
+              "tentative": "بكرة",
+              "language": "ar",
+              "audioSeconds": 1.5
             }
           }
         ]
@@ -542,6 +788,133 @@
               "sampleRate": 16000,
               "maxSessionSeconds": 1500,
               "jobId": "66e3f2a1c9d4b8a1f0e12347"
+            }
+          }
+        ]
+      },
+      "sttLiveSessionStarted": {
+        "name": "session.started",
+        "title": "Session started",
+        "contentType": "application/json",
+        "summary": "Sent once after the socket opens. Start sending audio after it arrives.",
+        "payload": {
+          "type": "object",
+          "required": [
+            "type",
+            "sessionId",
+            "language",
+            "sampleRate",
+            "maxSessionSeconds",
+            "jobId"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "session.started"
+            },
+            "sessionId": {
+              "type": "string",
+              "description": "Identifies this session in support requests."
+            },
+            "language": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "ar",
+                "en"
+              ],
+              "description": "The language you connected with."
+            },
+            "sampleRate": {
+              "type": "integer",
+              "description": "The sample rate the server expects, in Hz."
+            },
+            "maxSessionSeconds": {
+              "type": "integer",
+              "description": "Seconds until the server ends the session."
+            },
+            "jobId": {
+              "type": "string",
+              "description": "The id this session's job gets once it is saved."
+            },
+            "mode": {
+              "type": "string",
+              "const": "live",
+              "description": "Present only on the live stream (/v1/speech-to-text/stream/live)."
+            }
+          }
+        },
+        "examples": [
+          {
+            "payload": {
+              "type": "session.started",
+              "sessionId": "c8a1f2e4-5b6d-4e7f-9a0b-1c2d3e4f5a6c",
+              "language": "ar",
+              "sampleRate": 16000,
+              "maxSessionSeconds": 1500,
+              "jobId": "66e3f2a1c9d4b8a1f0e12348",
+              "mode": "live"
+            }
+          }
+        ]
+      },
+      "sttLiveTranscript": {
+        "name": "transcript",
+        "title": "Transcript",
+        "contentType": "application/json",
+        "summary": "One finished sentence, sent when the speaker pauses. Its text is final; the words before it came as transcript.partial.",
+        "payload": {
+          "type": "object",
+          "required": [
+            "type",
+            "segmentId",
+            "text",
+            "durationSeconds",
+            "creditsConsumed",
+            "isFinal"
+          ],
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "transcript"
+            },
+            "segmentId": {
+              "type": "string",
+              "description": "Identifies the sentence."
+            },
+            "text": {
+              "type": "string",
+              "description": "The final text of the sentence."
+            },
+            "language": {
+              "type": "string",
+              "description": "The detected language, ar or en."
+            },
+            "durationSeconds": {
+              "type": "number",
+              "description": "Length of the sentence's audio, in seconds."
+            },
+            "creditsConsumed": {
+              "type": "number",
+              "description": "Credits charged for this sentence."
+            },
+            "isFinal": {
+              "type": "boolean",
+              "const": true,
+              "description": "Always true: this text will not change. Words in progress arrive as transcript.partial."
+            }
+          }
+        },
+        "examples": [
+          {
+            "payload": {
+              "type": "transcript",
+              "segmentId": "6720f3a1c4b5d6e7f8a9b0c2",
+              "text": "متى الاجتماع بكرة",
+              "language": "ar",
+              "durationSeconds": 2.6,
+              "creditsConsumed": 9,
+              "isFinal": true
             }
           }
         ]
@@ -834,7 +1207,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 500,
-              "description": "The text to speak, 1 to 500 characters."
+              "description": "The text to speak, 1 to 500 characters, tags included. Write an emotion as `<name>` before the words it applies to (for example `<sad>`), and `<neutral>` to go back to no emotion; write a sound as `[name]` (for example `[laugh]`). See Emotions and sound tags in the docs."
             },
             "voiceId": {
               "type": "string",
@@ -875,6 +1248,13 @@
               "type": "boolean",
               "default": true,
               "description": "Reads numbers, dates, times, money, units, URLs and e-mails the way a speaker of the voice's dialect says them."
+            },
+            "expressiveness": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 3,
+              "default": 0,
+              "description": "How strongly the emotions you tag in the text are performed, from 0 to 3 in whole steps. Text without an emotion tag sounds the same at any value."
             }
           }
         },
@@ -1133,6 +1513,7 @@
                 "frame_too_large",
                 "validation_failed",
                 "voice_not_found",
+                "voice_withdrawn",
                 "insufficient_balance",
                 "spending_limit",
                 "upstream_error"
@@ -1219,14 +1600,32 @@
     {
       "status": 429,
       "message": "ThrottlerException: Too Many Requests",
-      "when": "The key opened more than 100 connections in 60 seconds.",
+      "when": "The key opened more connections in 60 seconds than its plan's requests per minute allow.",
       "fix": "Wait Retry-After seconds, then reconnect."
     },
     {
       "status": 429,
-      "message": "Too many concurrent streams",
-      "when": "The workspace already has 10 streams open.",
-      "fix": "Close a stream, or reuse one socket for many syntheses."
+      "message": "Too many concurrent requests: your plan allows 10 speech to text streams at once",
+      "when": "Speech to Text stream: the workspace already has as many of these streams open as its plan allows. errorCode is too_many_concurrent_requests; the current-concurrent-requests and maximum-concurrent-requests headers give the counts.",
+      "fix": "Close a stream, or reuse one socket for many requests, then retry after Retry-After seconds."
+    },
+    {
+      "status": 429,
+      "message": "Your plan does not include speech to text streams",
+      "when": "Speech to Text stream: the workspace's plan sets this stream's limit to 0. errorCode is too_many_concurrent_requests.",
+      "fix": "Move to a plan that includes it. GET /v1/subscription shows your limits."
+    },
+    {
+      "status": 429,
+      "message": "Too many concurrent requests: your plan allows 10 text to speech streams at once",
+      "when": "Text to Speech stream: the workspace already has as many of these streams open as its plan allows. errorCode is too_many_concurrent_requests; the current-concurrent-requests and maximum-concurrent-requests headers give the counts.",
+      "fix": "Close a stream, or reuse one socket for many requests, then retry after Retry-After seconds."
+    },
+    {
+      "status": 429,
+      "message": "Your plan does not include text to speech streams",
+      "when": "Text to Speech stream: the workspace's plan sets this stream's limit to 0. errorCode is too_many_concurrent_requests.",
+      "fix": "Move to a plan that includes it. GET /v1/subscription shows your limits."
     },
     {
       "status": 429,

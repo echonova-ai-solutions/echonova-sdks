@@ -11,6 +11,14 @@
       },
       "params": [
         {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
+        {
           "api": "text",
           "in": "json",
           "required": true,
@@ -65,9 +73,17 @@
           "python": "normalize",
           "ts": "normalize",
           "dart": "normalize"
+        },
+        {
+          "api": "expressiveness",
+          "in": "json",
+          "required": false,
+          "python": "expressiveness",
+          "ts": "expressiveness",
+          "dart": "expressiveness"
         }
       ],
-      "idempotency_key": false
+      "idempotency_key": true
     },
     "V1TtsController_generateSync": {
       "method": "POST",
@@ -141,6 +157,14 @@
           "python": "normalize",
           "ts": "normalize",
           "dart": "normalize"
+        },
+        {
+          "api": "expressiveness",
+          "in": "json",
+          "required": false,
+          "python": "expressiveness",
+          "ts": "expressiveness",
+          "dart": "expressiveness"
         }
       ],
       "idempotency_key": true
@@ -224,6 +248,11 @@
       ],
       "idempotency_key": false
     },
+    "V1SubscriptionController_getSubscription": {
+      "method": "GET",
+      "path": "/v1/subscription",
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
     "V1SttController_transcribe": {
       "method": "POST",
       "path": "/v1/speech-to-text",
@@ -233,6 +262,14 @@
         "dart": "speechToText.jobs.create"
       },
       "params": [
+        {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
         {
           "api": "file",
           "in": "form",
@@ -274,7 +311,7 @@
           "dart": "terminology"
         }
       ],
-      "idempotency_key": false
+      "idempotency_key": true
     },
     "V1SttController_transcribeSync": {
       "method": "POST",
@@ -616,6 +653,36 @@
       ],
       "idempotency_key": false
     },
+    "V1DialectClassificationController_classify": {
+      "method": "POST",
+      "path": "/v1/dialect-classification",
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
+    "V1DialectClassificationController_listDialects": {
+      "method": "GET",
+      "path": "/v1/dialect-classification/dialects",
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
+    "V1DialectClassificationController_listJobs": {
+      "method": "GET",
+      "path": "/v1/dialect-classification/jobs",
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
+    "V1DialectClassificationController_getJob": {
+      "method": "GET",
+      "path": "/v1/dialect-classification/jobs/{jobId}",
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
+    "V1DialectClassificationController_deleteJob": {
+      "method": "DELETE",
+      "path": "/v1/dialect-classification/jobs/{jobId}",
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
+    "V1DialectClassificationController_getAudio": {
+      "method": "GET",
+      "path": "/v1/dialect-classification/jobs/{jobId}/audio",
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
     "V1WidgetsController_mint": {
       "method": "POST",
       "path": "/v1/widgets/{publicId}/tickets",
@@ -942,6 +1009,12 @@
       "ts": "SttSession.endSegment",
       "dart": "SttSession.endSegment"
     },
+    "sttLiveEndSegment": {
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
+    "sttTranscriptPartial": {
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
     "sttTerminology": {
       "python": "SttSession.set_terminology",
       "ts": "SttSession.setTerminology",
@@ -961,6 +1034,12 @@
       "python": "SttSession.session_id / connect()",
       "ts": "SttSession.sessionId / connect()",
       "dart": "SttSession.sessionId / connect()"
+    },
+    "sttLiveSessionStarted": {
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+    },
+    "sttLiveTranscript": {
+      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
     },
     "sttTranscript": {
       "python": "Transcript event",
