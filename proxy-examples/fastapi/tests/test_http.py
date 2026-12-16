@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from conftest import (
+    AGENT_ID,
     API_KEY,
     ORIGIN,
     UPSTREAM_RID,
@@ -39,8 +40,11 @@ MiB = 1024 * 1024
 JOB_ID = "65a1b2c3d4e5f60718293a4b"
 
 
+SESSION_ID = "ses_65a1b2c3"
+
+
 def concrete(path: str) -> str:
-    return path.replace("{jobId}", JOB_ID)
+    return path.replace("{jobId}", JOB_ID).replace("{agentId}", AGENT_ID).replace("{sessionId}", SESSION_ID)
 
 
 def scoped(user: str, key: str) -> str:
@@ -52,6 +56,8 @@ def scoped(user: str, key: str) -> str:
 async def test_every_allowed_route_is_forwarded(harness: Harness, method: str, path: str) -> None:
     if "{jobId}" in path:
         await harness.jobs.record(path.split("/")[2], JOB_ID, "demo-user")
+    if "{sessionId}" in path:
+        await harness.jobs.record("agent-sessions", SESSION_ID, "demo-user")
     response = await harness.client.request(method, harness.base + concrete(path) + "?limit=5")
     assert response.status_code == 200
     seen = harness.fake.requests[-1]
@@ -318,6 +324,79 @@ async def test_a_deleted_job_is_forgotten(start_proxy: StartProxy) -> None:
         response = await h.client.delete(h.base + "/v1/sound-cleaning/jobs/clean-del-1", headers=ALICE)
         assert response.status_code == 200
         assert not await h.jobs.is_owner("sound-cleaning", "clean-del-1", "alice")
+
+
+STARTED = {"id": "ses_alice_1", "status": "active", "token": "room-token", "wsUrl": "wss://room.example"}
+
+
+async def test_a_session_is_only_its_starters(start_proxy: StartProxy) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        creates(h, STARTED)
+        started = await h.client.post(f"{h.base}/v1/agents/{AGENT_ID}/sessions", headers=ALICE, json={})
+        assert started.status_code == 200
+        assert started.json()["data"]["token"] == "room-token"  # for the app that joins
+        h.fake.respond = None
+        before = len(h.fake.requests)
+        for method, path in (
+            ("GET", f"/v1/agents/{AGENT_ID}/sessions/ses_alice_1"),
+            ("POST", f"/v1/agents/{AGENT_ID}/sessions/ses_alice_1/end"),
+        ):
+            response = await h.client.request(method, h.base + path, headers=BOB)
+            assert response.status_code == 404, (method, path)
+            assert response.json()["errorMessage"] == "Session not found"
+        assert len(h.fake.requests) == before  # never reached the API
+        assert (
+            await h.client.get(f"{h.base}/v1/agents/{AGENT_ID}/sessions/ses_alice_1", headers=ALICE)
+        ).status_code == 200
+        end = await h.client.post(f"{h.base}/v1/agents/{AGENT_ID}/sessions/ses_alice_1/end", headers=ALICE)
+        assert end.status_code == 200
+        assert len(h.fake.requests) == before + 2
+
+
+async def test_only_the_listed_agents_are_forwarded(start_proxy: StartProxy) -> None:
+    async with start_proxy() as h:
+        for method, path in (
+            ("POST", "/v1/agents/agt_other/sessions"),
+            ("GET", "/v1/agents/agt_other/sessions/ses_1"),
+            ("POST", "/v1/agents/agt_other/sessions/ses_1/end"),
+        ):
+            response = await h.client.request(method, h.base + path)
+            assert response.status_code == 404, path
+            assert response.json()["errorMessage"] == "Agent not found"
+        assert h.fake.requests == []
+
+
+async def test_agent_sessions_are_off_until_agents_are_listed(start_proxy: StartProxy) -> None:
+    async with start_proxy(agent_ids=frozenset()) as h:
+        response = await h.client.post(f"{h.base}/v1/agents/{AGENT_ID}/sessions", json={"channel": "voice"})
+        assert response.status_code == 404
+        assert h.fake.requests == []
+
+
+async def test_the_start_body_is_cut_to_the_fields_apps_may_set(harness: Harness) -> None:
+    sent = {"channel": "voice", "variables": {"secret__token": "x"}, "max_pause_seconds": 0}
+    response = await harness.client.post(f"{harness.base}/v1/agents/{AGENT_ID}/sessions", json=sent)
+    assert response.status_code == 200
+    seen = harness.fake.requests[-1]
+    expected = json.dumps({"channel": "voice"}).encode()
+    assert seen.body_sha256 == hashlib.sha256(expected).hexdigest()
+    assert seen.headers["content-type"] == "application/json"
+    assert seen.headers["authorization"] == f"Bearer {API_KEY}"
+
+
+async def test_a_bad_or_large_start_body_is_refused(harness: Harness) -> None:
+    url = f"{harness.base}/v1/agents/{AGENT_ID}/sessions"
+    bad = await harness.client.post(url, content=b"[1]", headers={"content-type": "application/json"})
+    assert bad.status_code == 400
+    large = await harness.client.post(url, json={"channel": "x" * 20_000})
+    assert large.status_code == 413
+    assert harness.fake.requests == []
+
+
+def test_agent_ids_come_from_the_environment() -> None:
+    settings = Settings.from_env({"ECHONOVA_API_KEY": "ek_x", "ECHONOVA_AGENT_IDS": " agt_1, agt_2 ,"})
+    assert settings.agent_ids == frozenset({"agt_1", "agt_2"})
+    assert Settings.from_env({"ECHONOVA_API_KEY": "ek_x"}).agent_ids == frozenset()
 
 
 @pytest.mark.parametrize("product", ["text-to-speech", "speech-to-text", "sound-cleaning"])

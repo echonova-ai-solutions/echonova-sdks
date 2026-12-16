@@ -1,8 +1,12 @@
 // The allow-list: the only EchoNova routes the proxy forwards.
 //
 // These are the speech routes of the public API spec (Text to Speech, Speech to Text and Sound
-// Cleaning). A test checks this table against spec/openapi.json and spec/asyncapi.json. Delete
-// the rows your app doesn't use.
+// Cleaning), and the agent session routes an app needs for a voice call with an agent. A test
+// checks this table against spec/openapi.json and spec/asyncapi.json. Delete the rows your app
+// doesn't use.
+//
+// Agent sessions are forwarded only for the agents in ECHONOVA_AGENT_IDS (none by default), and a
+// session is only its starter's to read or end.
 //
 // Deliberately left out: POST /v1/widgets/{publicId}/tickets. Minting a widget ticket is a call
 // your own backend makes directly with the API key, never something an app should reach.
@@ -27,7 +31,32 @@ export const REST_ROUTES = Object.freeze([
   ['POST', '/v1/sound-cleaning'],
   ['GET', '/v1/sound-cleaning/jobs/{jobId}'],
   ['DELETE', '/v1/sound-cleaning/jobs/{jobId}'],
+  ['POST', '/v1/agents/{agentId}/sessions'],
+  ['GET', '/v1/agents/{agentId}/sessions/{sessionId}'],
+  ['POST', '/v1/agents/{agentId}/sessions/{sessionId}/end'],
 ]);
+
+/**
+ * Starting a session answers its id (data.id), which the proxy records as the calling user's, and
+ * the room token, which goes to that user's app only.
+ */
+export const SESSION_START_ROUTE = 'POST /v1/agents/{agentId}/sessions';
+
+/** The owner records of agent sessions live next to the jobs', under this name. */
+export const AGENT_SESSIONS = 'agent-sessions';
+
+/**
+ * The start-session fields an app may send; any other field is dropped before the call goes
+ * upstream. Add new fields here once your app should be able to set them.
+ * @type {ReadonlySet<string>}
+ */
+export const SESSION_START_FIELDS = new Set(['channel']);
+
+/** A start-session body is a small JSON object. */
+export const MAX_SESSION_START_BODY = 16 * 1024;
+
+export const AGENT_NOT_FOUND = 'Agent not found';
+export const SESSION_NOT_FOUND = 'Session not found';
 
 /**
  * Routes whose successful answer creates a job (data.jobId, or data.id for a Sound Cleaning job that
@@ -88,6 +117,47 @@ export function productOf(path) {
  */
 export function jobIdOf(template, path) {
   return template.includes('{jobId}') ? (path.split('/')[4] ?? null) : null;
+}
+
+/**
+ * The agent an agent session route is for, or null for any other route.
+ * @param {string} template
+ * @param {string} path the concrete path the template matched
+ */
+export function agentIdOf(template, path) {
+  return template.startsWith('/v1/agents/') ? (path.split('/')[3] ?? null) : null;
+}
+
+/**
+ * The session a matched route acts on, or null for a route that isn't about one session.
+ * @param {string} template
+ * @param {string} path the concrete path the template matched
+ */
+export function sessionIdOf(template, path) {
+  return template.includes('{sessionId}') ? (path.split('/')[5] ?? null) : null;
+}
+
+/**
+ * The start-session body with only SESSION_START_FIELDS, or null when it isn't a JSON object.
+ * @param {Buffer} body
+ * @returns {Buffer | null}
+ */
+export function sessionStartBody(body) {
+  const text = body.toString('utf8');
+  if (!text.trim()) return Buffer.from('{}');
+  let request;
+  try {
+    request = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (request === null || typeof request !== 'object' || Array.isArray(request)) return null;
+  /** @type {Record<string, unknown>} */
+  const kept = {};
+  for (const [key, value] of Object.entries(request)) {
+    if (SESSION_START_FIELDS.has(key)) kept[key] = value;
+  }
+  return Buffer.from(JSON.stringify(kept));
 }
 
 /**

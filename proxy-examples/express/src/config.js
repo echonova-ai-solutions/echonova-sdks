@@ -23,6 +23,7 @@ export class ConfigError extends Error {
  * @property {number} requestsPerMinute Demo quota, per user.
  * @property {number} maxStreamsPerUser Demo quota, per user.
  * @property {number} maxStreamsTotal Demo quota, all users. The EchoNova workspace allows 10 concurrent streams in total.
+ * @property {Set<string>} agentIds Agents whose sessions apps may start, read and end. None by default: the agent session routes answer 404 until you list your agents (ECHONOVA_AGENT_IDS, comma-separated).
  * @property {number} maxUploadBytes Upload cap. The API takes files up to 150 MiB; this leaves room for multipart overhead.
  * @property {number} connectTimeoutMs Upstream connect timeout.
  * @property {number} readTimeoutMs Upstream read timeout. Long synchronous calls (STT, Sound Cleaning) can take minutes.
@@ -47,6 +48,7 @@ export function makeSettings(values) {
     requestsPerMinute: 60,
     maxStreamsPerUser: 2,
     maxStreamsTotal: 10,
+    agentIds: new Set(),
     maxUploadBytes: 160 * 1024 * 1024,
     connectTimeoutMs: 10_000,
     readTimeoutMs: 600_000,
@@ -89,6 +91,12 @@ export function settingsFromEnv(env = process.env) {
     maxStreamsPerUser: int(env, 'PROXY_MAX_STREAMS_PER_USER', 2),
     maxStreamsTotal: int(env, 'PROXY_MAX_STREAMS_TOTAL', 10),
     maxUploadBytes: int(env, 'PROXY_MAX_UPLOAD_BYTES', 160 * 1024 * 1024),
+    agentIds: new Set(
+      (env.ECHONOVA_AGENT_IDS ?? '')
+        .split(',')
+        .map((a) => a.trim())
+        .filter(Boolean),
+    ),
   });
 }
 

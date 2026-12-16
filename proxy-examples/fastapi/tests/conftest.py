@@ -22,6 +22,7 @@ API_KEY = "ek_REDACTED_proxy_test_key_0001"  # made up; must never reach the app
 USER_TOKEN = "user-token-1"
 ORIGIN = "https://app.example.com"
 UPSTREAM_RID = "upstream-rid-1"
+AGENT_ID = "agt_interview_1"
 
 Scope = dict[str, Any]
 Receive = Callable[[], Awaitable[dict[str, Any]]]
@@ -241,6 +242,7 @@ def make_settings(upstream_url: str, **overrides: Any) -> Settings:
         "requests_per_minute": 1000,
         "max_streams_per_user": 2,
         "max_streams_total": 10,
+        "agent_ids": frozenset({AGENT_ID}),
     }
     values.update(overrides)
     return Settings(**values)
