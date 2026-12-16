@@ -4,6 +4,7 @@ A Flutter app for Android, iOS and the web that uses the [EchoNova Dart SDK](../
 
 - **Text to Speech:** pick a voice, type up to 500 characters, and hear it while it is still being synthesized, over the Text to Speech stream. **Stop** cancels at once; **Speak** again replaces what is playing (barge-in). After each synthesis the app shows how it ended, the time to the first audio and the credits it cost.
 - **Speech to Text:** the microphone streams PCM16 mono at 16 kHz into a Speech to Text session. Each time you pause, the app cuts a segment (`endSegment()`) and its transcript appears. **Stop** transcribes the rest and shows the session summary, including the job the session was saved as.
+- **Interview:** a voice call with an agent, through the [`echonova_ai_flutter`](../../flutter) package. The agent asks questions, shows each one on screen (`show_question`), and saves your answers through the app's client tools (`save_answer`, `get_next_question`). The screen shows the live transcript, the agent's state, the microphone (it turns on when the greeting has finished), every event in a log, and why the call ended. Android and iOS.
 
 The app never holds an EchoNova API key. It calls **your proxy**, which checks your user, adds the key and forwards the call. Run one of the [reference proxies](../../proxy-examples) to try it.
 
@@ -61,12 +62,25 @@ For a deployed proxy, pass its `https` URL: `--dart-define=ECHONOVA_PROXY_URL=ht
 
 On the web, the page's origin must be listed in the proxy's `PROXY_ALLOWED_ORIGINS`. That is why the command above fixes the port to 3000.
 
+### The interview on a phone
+
+The Interview screen starts a session through the proxy, so the proxy must allow your agent:
+
+```bash
+export ECHONOVA_AGENT_IDS=agt_...                      # the agents the app may call
+export HOST=0.0.0.0                                    # reachable from the phone
+npm start                                              # or the FastAPI proxy
+```
+
+Run the app on the phone (on the same network as the proxy's computer). Under **Connection** on the Interview screen, enter the proxy URL (`http://<your computer's address>:8080/echonova`), the proxy's demo token and the agent ID, then tap **Start interview**. The settings are prefilled from `ECHONOVA_PROXY_URL`, `PROXY_DEMO_TOKEN` and `ECHONOVA_AGENT_ID`, so one debug build works with any proxy. Debug builds may reach the proxy over plain `http`; release builds need `https`.
+
 ### Configuration
 
 | `--dart-define` | Default | |
 |---|---|---|
 | `ECHONOVA_PROXY_URL` | the proxy on your computer (see above) | Your proxy's base URL. The SDK appends API paths, such as `/v1/text-to-speech/voices`, to it. |
 | `PROXY_DEMO_TOKEN` | none | **Demo only.** The reference proxy's `PROXY_DEMO_TOKEN`, sent as `Authorization: Bearer ...`. It is *not* an EchoNova API key. Replace it with your sign-in (below). |
+| `ECHONOVA_AGENT_ID` | none | The agent the Interview screen calls (`agt_...`); editable on the screen. |
 
 ## Plug in your own sign-in
 
@@ -93,13 +107,14 @@ Use it instead of `DemoTokenAuth` in [`lib/main.dart`](lib/main.dart), and repla
 | [`lib/src/tts/tts_controller.dart`](lib/src/tts/tts_controller.dart) | Voices, speak, stop. One Text to Speech stream, opened on the first speak and reused. |
 | [`lib/src/stt/stt_controller.dart`](lib/src/stt/stt_controller.dart) | Microphone to `sendAudio`, `endSegment` at pauses, `stop()` for the summary. |
 | [`lib/src/audio/`](lib/src/audio) | PCM16 playback and capture (below). |
+| [`lib/src/interview/`](lib/src/interview) | The Interview screen: `connect` through the proxy, the call's events, the demo client tools, mute and hang-up. |
 | [`lib/src/errors.dart`](lib/src/errors.dart) | Turns the SDK's exceptions (`AuthenticationException`, `BillingException`, `ConcurrencyLimitException`, ...) into messages. |
 
 The controllers are `ChangeNotifier`s. They close the stream sessions, cancel subscriptions and release the microphone and the audio device when they are disposed; closing the app closes the SDK client.
 
 ### Audio plugins
 
-Audio stays in the app: the SDK has no plugin dependencies.
+Audio stays in the app: the core SDK has no plugin dependencies. The Interview call's audio is LiveKit's, inside `echonova_ai_flutter`.
 
 - **Microphone: [`record`](https://pub.dev/packages/record).** Streams raw PCM16 (`AudioEncoder.pcm16bits`) on Android, iOS and the web, at the sample rate you ask for (in a browser it resamples in an AudioWorklet).
 - **Playback on Android and iOS: [`flutter_pcm_sound`](https://pub.dev/packages/flutter_pcm_sound).** Plays raw PCM16 as it is fed, with no files and no decoding, so playback starts with the first chunk. The app sets it up at the sample rate from each synthesis's `start` event and releases it when the synthesis stops. Its latest release (3.3.3) compiles against Android API 33, below the 34 that current AndroidX libraries need, so `android/build.gradle.kts` compiles plugins like it against API 36. That only changes which APIs the plugin's code is checked against, not the devices the app runs on.
