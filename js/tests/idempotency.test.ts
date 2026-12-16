@@ -1,5 +1,5 @@
 // ADR 0014, end to end through the resources: the Idempotency-Key that textToSpeech.generate,
-// speechToText.transcribe and soundCleaning.clean send, the retries it makes safe, the in-progress
+// speechToText.transcribe, soundCleaning.clean and both jobs.create send, the retries it makes safe, the in-progress
 // 409s (waited out), and the wait for the job after a `202 Processing` answer. All on a fake clock.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EchoNova } from '../src/client.js';
@@ -35,6 +35,7 @@ const KEY_REUSED = 'This Idempotency-Key was already used for a different reques
 const TTS_RESULT = { jobId: JOB_ID, status: 'completed', audioUrl: 'https://storage.example.com/a.wav', creditsConsumed: 3 };
 const STT_RESULT = { jobId: JOB_ID, status: 'completed', transcription: 'مرحبا', language: 'ar', segments: [], speakers: [] };
 const CLEAN_RESULT = { id: JOB_ID, status: 'completed', fileName: 'a.wav', creditsConsumed: 1 };
+const JOB_CREATED = { jobId: JOB_ID, status: 'pending' };
 
 type Call = (client: any, options?: object) => PromiseLike<any>;
 
@@ -44,6 +45,15 @@ const IDEMPOTENT: Array<[string, Call, object]> = [
   ['speechToText.transcribe', (c, o) => c.speechToText.transcribe({ file: WAV, language: 'ar' }, o), STT_RESULT],
   ['soundCleaning.clean', (c, o) => c.soundCleaning.clean({ file: WAV }, o), CLEAN_RESULT],
 ];
+
+/** Async job creation also sends a key, but has no `202` wait. */
+const JOB_CREATION: Array<[string, Call, object]> = [
+  ['textToSpeech.jobs.create', (c, o) => c.textToSpeech.jobs.create({ text: 'hi', voiceId: 'v' }, o), JOB_CREATED],
+  ['speechToText.jobs.create', (c, o) => c.speechToText.jobs.create({ file: WAV, language: 'ar' }, o), JOB_CREATED],
+];
+
+/** Every operation that sends an Idempotency-Key. */
+const KEYED = [...IDEMPOTENT, ...JOB_CREATION];
 
 /** A stepped clock whose sleeps also end when their signal aborts, as the real ones do. */
 class AbortableTime extends SteppedTime {
@@ -72,7 +82,7 @@ function sequence(...replies: Array<Response | Error>): Handler {
 const keysOf = (requests: Captured[]): Array<string | null> => requests.map((r) => r.headers.get('idempotency-key'));
 
 describe('every call sends an Idempotency-Key', () => {
-  it.each(IDEMPOTENT)('%s: a new random key per call', async (_name, call, result) => {
+  it.each(KEYED)('%s: a new random key per call', async (_name, call, result) => {
     const { client, requests } = makeClient(() => ok(result));
     await call(client);
     await call(client);
@@ -82,7 +92,7 @@ describe('every call sends an Idempotency-Key', () => {
     expect(first).not.toBe(second);
   });
 
-  it.each(IDEMPOTENT)('%s: the caller key, verbatim', async (_name, call, result) => {
+  it.each(KEYED)('%s: the caller key, verbatim', async (_name, call, result) => {
     const { client, requests } = makeClient(() => ok(result));
     await call(client, { idempotencyKey: 'Order-42/attempt:A_b' });
     expect(keysOf(requests)).toEqual(['Order-42/attempt:A_b']);
@@ -117,8 +127,6 @@ describe('every call sends an Idempotency-Key', () => {
   });
 
   it.each([
-    ['textToSpeech.jobs.create', (c: any) => c.textToSpeech.jobs.create({ text: 'hi', voiceId: 'v' })],
-    ['speechToText.jobs.create', (c: any) => c.speechToText.jobs.create({ file: WAV, language: 'ar' })],
     ['agents.sessions.start', (c: any) => c.agents.sessions.start('agent-1')],
     ['textToSpeech.jobs.get', (c: any) => c.textToSpeech.jobs.get(JOB_ID)],
   ])('%s sends none', async (_name, call) => {
@@ -129,7 +137,7 @@ describe('every call sends an Idempotency-Key', () => {
 });
 
 describe('a call with a key is retried when repeating it is harmless', () => {
-  it.each(IDEMPOTENT)('%s: after a lost response, a 500, 502, 503 and 504, with the same key', async (_name, call, result) => {
+  it.each(KEYED)('%s: after a lost response, a 500, 502, 503 and 504, with the same key', async (_name, call, result) => {
     const { client, requests, time } = makeClient(
       sequence(
         reset(),
@@ -143,7 +151,7 @@ describe('a call with a key is retried when repeating it is harmless', () => {
       { maxRetries: 6 },
     );
     const data = await call(client);
-    expect(data.status).toBe('completed');
+    expect(data.status).toBe((result as { status: string }).status);
     expect(requests).toHaveLength(7);
     const keys = keysOf(requests);
     expect(new Set(keys).size).toBe(1);
@@ -230,14 +238,15 @@ describe('a call with a key is retried when repeating it is harmless', () => {
   it.each([
     ['textToSpeech.jobs.create', (c: any) => c.textToSpeech.jobs.create({ text: 'hi', voiceId: 'v' })],
     ['speechToText.jobs.create', (c: any) => c.speechToText.jobs.create({ file: WAV, language: 'ar' })],
-  ])('async job creation (%s) is still never retried after a 500 or a lost response', async (_name, call) => {
-    for (const reply of [fail(500, 'Something went wrong'), reset()]) {
-      const { client, requests } = makeClient(sequence(reply, ok({ jobId: JOB_ID, status: 'pending' })));
-      const error = await caught(call(client));
-      expect(error.mayHaveExecuted).not.toBe(false);
-      expect(error.idempotencyKey).toBeUndefined();
-      expect(requests).toHaveLength(1);
-    }
+  ])('async job creation (%s): when the retries run out, the error carries the key', async (_name, call) => {
+    const { client, requests } = makeClient(sequence(reset(), reset(), reset()));
+    const error = (await caught(call(client))) as errors.APIConnectionError;
+    expect(error).toBeInstanceOf(errors.APIConnectionError);
+    expect(error.mayHaveExecuted).toBe(true);
+    expect(error.idempotencyKey).toBe(requests[0]!.headers.get('idempotency-key'));
+    expect(error.message).toContain('send it again with the same idempotencyKey');
+    expect(new Set(keysOf(requests)).size).toBe(1);
+    expect(requests).toHaveLength(3);
   });
 });
 
@@ -278,10 +287,18 @@ describe('the idempotency 409s', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('without a key (async job creation), the in-progress 409 is not retried', async () => {
-    const { client, requests } = makeClient(sequence(fail(409, STARTING), ok({ jobId: JOB_ID, status: 'pending' })));
-    expect(await caught(client.textToSpeech.jobs.create({ text: 'hi', voiceId: 'v' }))).toBeInstanceOf(errors.RequestInProgressError);
+  it('without a key (agent session start), the in-progress 409 is not retried', async () => {
+    const { client, requests } = makeClient(sequence(fail(409, STARTING), ok({ id: 's1', status: 'active', token: 't' })));
+    expect(await caught(client.agents.sessions.start('agent-1'))).toBeInstanceOf(errors.RequestInProgressError);
     expect(requests).toHaveLength(1);
+  });
+
+  it.each(JOB_CREATION)('%s: the in-progress 409 is waited out with the same key', async (_name, call, result) => {
+    const { client, requests, time } = makeClient(sequence(fail(409, IN_PROGRESS), ok(result)));
+    expect((await call(client)).jobId).toBe(JOB_ID);
+    expect(time.sleeps).toEqual([5000]);
+    expect(new Set(keysOf(requests)).size).toBe(1);
+    expect(requests).toHaveLength(2);
   });
 });
 

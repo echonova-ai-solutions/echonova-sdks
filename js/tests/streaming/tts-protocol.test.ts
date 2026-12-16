@@ -131,6 +131,17 @@ describe('TtsProtocol', () => {
     expect(() => p.synthesize(42 as unknown as string, {}, T0)).toThrow(UsageError);
   });
 
+  it('sends expressiveness like the other options: the session default, overridden per call, 0 included', () => {
+    const sent = (options: SynthesisOptions) => {
+      const p = new TtsProtocol({ voiceId: 'v1', defaults: { expressiveness: 2 }, newRequestId: () => 'a' });
+      p.connectionOpened(T0);
+      p.synthesize('x', options, T0);
+      return JSON.parse(outboundText(p.nextOutbound(T0)!))['expressiveness'];
+    };
+    expect(sent({})).toBe(2);
+    expect(sent({ expressiveness: 0 })).toBe(0);
+  });
+
   it('raises UsageError for a frame over 64 KiB, and queues nothing', () => {
     const h = new Harness();
     expect(() => h.synth('x', { extraBody: { blob: 'y'.repeat(70_000) } })).toThrow(UsageError);

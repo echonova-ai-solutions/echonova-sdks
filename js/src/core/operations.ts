@@ -45,14 +45,14 @@ const idempotencyKey = { idempotencyKey: true };
 export const OPS = {
   // 240 s to answer: above the 220 s after which the API answers 202 Processing (ADR 0014).
   ttsGenerate: op('textToSpeech.generate', 'POST', `${TTS}/sync`, 10, 240, idempotencyKey),
-  ttsJobsCreate: op('textToSpeech.jobs.create', 'POST', TTS),
+  ttsJobsCreate: op('textToSpeech.jobs.create', 'POST', TTS, 10, 30, idempotencyKey),
   ttsVoicesList: op('textToSpeech.voices.list', 'GET', `${TTS}/voices`),
   ttsJobsList: op('textToSpeech.jobs.list', 'GET', `${TTS}/jobs`),
   ttsJobsGet: op('textToSpeech.jobs.get', 'GET', `${TTS}/jobs/{jobId}`),
   ttsJobsDelete: op('textToSpeech.jobs.delete', 'DELETE', `${TTS}/jobs/{jobId}`),
 
   sttTranscribe: op('speechToText.transcribe', 'POST', `${STT}/sync`, 60, 600, { ...upload, ...idempotencyKey }),
-  sttJobsCreate: op('speechToText.jobs.create', 'POST', STT, 60, 120, upload),
+  sttJobsCreate: op('speechToText.jobs.create', 'POST', STT, 60, 120, { ...upload, ...idempotencyKey }),
   sttJobsList: op('speechToText.jobs.list', 'GET', `${STT}/jobs`),
   sttJobsGet: op('speechToText.jobs.get', 'GET', `${STT}/jobs/{jobId}`),
   sttJobsDelete: op('speechToText.jobs.delete', 'DELETE', `${STT}/jobs/{jobId}`),

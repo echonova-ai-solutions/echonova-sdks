@@ -7,7 +7,7 @@ import { OPS } from '../core/operations.js';
 import type { PagePromise } from '../core/pagination.js';
 import { findCandidates, TTS_POLL_INTERVAL_MS, waitForJob, type WaitOptions } from '../core/polling.js';
 import type { DeleteResult, JobInitiated, TtsJob, TtsResult, Voice, VoiceList } from '../types/models.js';
-import type { ListParams, RequestOptions, SpeechParams, SyncRequestOptions } from '../types/params.js';
+import type { IdempotentRequestOptions, ListParams, RequestOptions, SpeechParams, SyncRequestOptions } from '../types/params.js';
 import type { Audio, ConnectTtsOptions, SpeakOptions, TtsSession } from '../streaming/index.js';
 import {
   APIResource,
@@ -24,7 +24,14 @@ import {
 const speechBody = (p: SpeechParams) => ({
   text: p.text,
   voiceId: p.voiceId,
-  ...compact({ speed: p.speed, cfg: p.cfg, numSteps: p.numSteps, tashkeel: p.tashkeel, normalize: p.normalize }),
+  ...compact({
+    speed: p.speed,
+    cfg: p.cfg,
+    numSteps: p.numSteps,
+    tashkeel: p.tashkeel,
+    normalize: p.normalize,
+    expressiveness: p.expressiveness,
+  }),
 });
 
 const parseJob = model<TtsJob>('TtsJob', ['id', 'status']);
@@ -52,9 +59,13 @@ export class Voices extends APIResource {
 }
 
 export class TtsJobs extends APIResource {
-  /** Start an async synthesis job. Get the result with `wait()` or a `job.completed` webhook. */
-  create(params: SpeechParams, options?: RequestOptions): APIPromise<JobInitiated> {
-    return this._request(
+  /**
+   * Start an async synthesis job. Get the result with `wait()` or a `job.completed` webhook.
+   * Every attempt sends the same `Idempotency-Key` (pass `idempotencyKey` to choose it),
+   * so retries never start a second job.
+   */
+  create(params: SpeechParams, options?: IdempotentRequestOptions): APIPromise<JobInitiated> {
+    return this._idempotent(
       OPS.ttsJobsCreate,
       { json: speechBody(params), parse: model<JobInitiated>('JobInitiated', ['jobId', 'status']) },
       options,

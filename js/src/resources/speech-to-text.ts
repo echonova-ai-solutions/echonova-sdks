@@ -10,6 +10,7 @@ import type { DeleteResult, JobInitiated, SttJob, SttResult, TranscriptExport } 
 import type {
   ExportFormat,
   ExportParams,
+  IdempotentRequestOptions,
   ListParams,
   RequestOptions,
   SyncRequestOptions,
@@ -44,9 +45,13 @@ const TRANSCRIBE_JOB: SyncJob<SttJob> = { get: OPS.sttJobsGet, parseJob, interva
 const decoder = new TextDecoder();
 
 export class SttJobs extends APIResource {
-  /** Upload audio for an async transcription job. Get the result with `wait()` or a webhook. */
-  create(params: TranscribeParams, options?: RequestOptions): APIPromise<JobInitiated> {
-    return this._request(
+  /**
+   * Upload audio for an async transcription job. Get the result with `wait()` or a webhook.
+   * Every attempt sends the same `Idempotency-Key` (pass `idempotencyKey` to choose it),
+   * so retries never start a second job.
+   */
+  create(params: TranscribeParams, options?: IdempotentRequestOptions): APIPromise<JobInitiated> {
+    return this._idempotent(
       OPS.sttJobsCreate,
       { upload: () => prepareUpload(params.file, fields(params)), parse: model<JobInitiated>('JobInitiated', ['jobId', 'status']) },
       options,

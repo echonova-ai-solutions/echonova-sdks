@@ -61,7 +61,7 @@ Create one client and reuse it: it keeps the rate-limit state that all calls sha
 | `logLevel`, `logger` | `ECHONOVA_LOG`, else off; `console` | See [Logging](#logging). |
 | `dangerouslyAllowBrowser` | `false` | See [Proxy mode and browsers](#proxy-mode-and-browsers). |
 
-Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe` and `soundCleaning.clean` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
+Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean` and both `jobs.create()` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
 
 ```ts
 import EchoNova from '@echonova/ai';
@@ -268,28 +268,19 @@ try {
     await client.textToSpeech.generate({ text, voiceId }, { idempotencyKey: err.idempotencyKey });
   } else throw err;
 }
-
-try {
-  await client.textToSpeech.jobs.create({ text, voiceId });
-} catch (err) {
-  if (err instanceof EchoNova.APIConnectionError && err.mayHaveExecuted !== false) {
-    // true or null (unknown): the response was lost, and the job may have been created and charged
-    const candidates = await client.textToSpeech.jobs.findCandidates(err.sentAt!, { text });
-  } else throw err;
-}
 ```
 
 Every error class is also exported by name (`import { RateLimitError } from '@echonova/ai'`), and `instanceof` works across the ESM and CommonJS builds.
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff, and **never runs a paid request twice**:
 
-- `textToSpeech.generate`, `speechToText.transcribe` and `soundCleaning.clean` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
-- The other requests that may have run, such as `jobs.create()` and `agents.sessions.start()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`; `findCandidates()` lists the jobs created since then so you can decide (skipping jobs made on a stream). It never picks one for you.
+- `textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and `soundCleaning.clean` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
+- The other requests that may have run, such as `agents.sessions.start()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`. To recover a job without its key, `jobs.findCandidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
 
-`generate`, `transcribe` and `clean` also wait for a request that is still running, for up to `waitTimeout` milliseconds per call (default 20 minutes, within any `deadline`), counted from the first time they have to wait:
+These calls also wait for a request that is still running, for up to `waitTimeout` milliseconds per call (default 20 minutes, within any `deadline`), counted from the first time they have to wait:
 
 - When the first request with the key is still running (a 409), the SDK sends it again every 5 s, or after `Retry-After` when that is longer, without using up `maxRetries`. Past `waitTimeout` it throws `RequestInProgressError`, with the key.
-- When the job is still processing after 220 s, the API answers `202`. The SDK then polls the job (every 3 s for Text to Speech, 5 s otherwise, with your extra headers, sharing the polling budget of `jobs.wait()`) and returns the job as the usual result, with `jobId`, without uploading again. Past `waitTimeout` it throws `JobWaitTimeoutError` with the `jobId`; a failed job throws `JobFailedError`.
+- When the job of `generate`, `transcribe` or `clean` is still processing after 220 s, the API answers `202`. The SDK then polls the job (every 3 s for Text to Speech, 5 s otherwise, with your extra headers, sharing the polling budget of `jobs.wait()`) and returns the job as the usual result, with `jobId`, without uploading again. Past `waitTimeout` it throws `JobWaitTimeoutError` with the `jobId`; a failed job throws `JobFailedError`.
 
 After a `429` with `Retry-After`, the client holds further calls to that endpoint until the wait is over, instead of sending more.
 

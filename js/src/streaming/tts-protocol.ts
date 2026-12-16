@@ -55,6 +55,7 @@ const OPTION_FIELDS = {
   numSteps: 'numSteps',
   tashkeel: 'tashkeel',
   normalize: 'normalize',
+  expressiveness: 'expressiveness',
 } as const;
 const KNOWN_OPTIONS = new Set<string>([...Object.keys(OPTION_FIELDS), 'voiceId', 'extraBody']);
 

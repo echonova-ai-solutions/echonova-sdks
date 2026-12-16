@@ -326,7 +326,9 @@ describe('lenient parsing', () => {
     );
     expect(error).toBeInstanceOf(errors.ProtocolError);
     expect(error.message).toContain(`missing '${field}'`);
-    expect(requests.length).toBe(requests[0]!.method === 'GET' ? 2 : 1); // a GET is retried once; a POST that ran never
+    // A GET, or a POST with an Idempotency-Key, is retried once; a POST without a key that ran never.
+    const retried = requests[0]!.method === 'GET' || requests[0]!.headers.has('idempotency-key');
+    expect(requests.length).toBe(retried ? 2 : 1);
   });
 
   it('a list result that is not a list is a protocol error', async () => {

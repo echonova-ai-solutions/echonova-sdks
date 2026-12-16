@@ -26,8 +26,8 @@ export interface ConnectTtsOptions extends Omit<SynthesisOptions, 'voiceId' | 'e
 }
 
 /**
- * Open a Text to Speech stream. `speed`, `cfg`, `numSteps`, `tashkeel` and
- * `normalize` given here apply to every synthesis on it.
+ * Open a Text to Speech stream. `speed`, `cfg`, `numSteps`, `tashkeel`, `normalize`
+ * and `expressiveness` given here apply to every synthesis on it.
  */
 export async function connectTts(
   options: StreamOptions | ResolvedStreamOptions,

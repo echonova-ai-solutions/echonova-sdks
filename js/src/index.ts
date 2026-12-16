@@ -73,6 +73,7 @@ export type {
   CreateTicketParams,
   ExportFormat,
   ExportParams,
+  IdempotentRequestOptions,
   Keyword,
   ListParams,
   RequestOptions,

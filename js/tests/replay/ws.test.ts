@@ -30,7 +30,7 @@ import { describeStep, planReplay, ReplayTransport, type ReplayPlan, type Step }
 const KEEPALIVE = 30_000;
 const PONG_TIMEOUT = 15_000;
 const VOICE = '000000000000000000000001'; // a session voice when the recording synthesizes nothing
-const SYNTHESIS_OPTIONS = new Set(['speed', 'cfg', 'numSteps', 'tashkeel', 'normalize']);
+const SYNTHESIS_OPTIONS = new Set(['speed', 'cfg', 'numSteps', 'tashkeel', 'normalize', 'expressiveness']);
 const HANDLED = new Set(['requests', 'session_error', 'handshake_error', 'pong', 'transcripts', 'ended', 'saved', 'events', 'note']);
 
 function optionsFor(transport: ReplayTransport, clock: FakeClock, withKey: boolean): StreamOptions {

@@ -22,10 +22,11 @@ export interface RequestOptions {
 }
 
 /**
- * Per-call options for the synchronous calls that make a job: `textToSpeech.generate`,
- * `speechToText.transcribe` and `soundCleaning.clean`.
+ * Per-call options for the calls that send an `Idempotency-Key`: `textToSpeech.generate`,
+ * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and
+ * `soundCleaning.clean`.
  */
-export interface SyncRequestOptions extends RequestOptions {
+export interface IdempotentRequestOptions extends RequestOptions {
   /**
    * The `Idempotency-Key` to send. By default the SDK makes a new random key for
    * each call and sends it on every retry of that call. Pass your own to send the
@@ -33,6 +34,19 @@ export interface SyncRequestOptions extends RequestOptions {
    * with the first result and doesn't charge twice.
    */
   idempotencyKey?: string | undefined;
+  /**
+   * Milliseconds the SDK waits while the first request with this key is still running:
+   * it sends it again every 5 s, then throws `RequestInProgressError`. Within any
+   * `deadline`. Default 20 minutes.
+   */
+  waitTimeout?: number | undefined;
+}
+
+/**
+ * Per-call options for the synchronous calls that make a job: `textToSpeech.generate`,
+ * `speechToText.transcribe` and `soundCleaning.clean`.
+ */
+export interface SyncRequestOptions extends IdempotentRequestOptions {
   /**
    * Milliseconds the SDK waits for a call that is still running: when the first request
    * with this key is still running (it sends it again every 5 s, then throws
@@ -55,6 +69,8 @@ export interface SpeechParams {
   numSteps?: number | undefined;
   tashkeel?: boolean | undefined;
   normalize?: boolean | undefined;
+  /** 0 to 3, default 0: how strongly the emotions tagged in the text are performed. */
+  expressiveness?: number | undefined;
 }
 
 export interface ListParams {

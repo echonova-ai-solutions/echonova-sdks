@@ -104,6 +104,8 @@ export interface SynthesisOptions {
   numSteps?: number | undefined;
   tashkeel?: boolean | undefined;
   normalize?: boolean | undefined;
+  /** 0 to 3, default 0: how strongly the emotions tagged in the text are performed. */
+  expressiveness?: number | undefined;
   /** Extra fields for the `synthesize` frame, for options newer than this SDK. */
   extraBody?: Readonly<Record<string, unknown>> | undefined;
 }
