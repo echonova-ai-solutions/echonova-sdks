@@ -1,6 +1,7 @@
-// ADR 0014 through the resources: the three operations that accept an
+// ADR 0014 through the resources: the operations that accept an
 // Idempotency-Key send one on every attempt and are retried safely, and a
-// `202 Processing` answer is waited out by polling the job.
+// synchronous call's `202 Processing` answer is waited out by polling the
+// job.
 import 'dart:convert';
 import 'dart:io';
 
@@ -29,7 +30,7 @@ String? keyOf(http.Request request) => request.headers['idempotency-key'];
 
 Duration ms(int value) => Duration(milliseconds: value);
 
-/// One of the three operations, with what it returns.
+/// One of the three synchronous operations, with what it returns.
 final class SyncOp {
   const SyncOp({
     required this.name,
@@ -723,29 +724,59 @@ void main() {
     });
   });
 
-  group('everything else is unchanged', () {
-    test('async job creation is not retried after a 500 or a lost response',
-        () async {
-      for (final response in [
-        () => failure(500, 'Something went wrong'),
-        () => failure(502, 'Bad gateway'),
-        lostResponse,
-      ]) {
-        final h = makeClient((_, __) => response());
-        await expectLater(
-          h.client.textToSpeech.jobs.create('hi', voiceId: 'v1'),
-          throwsA(isA<EchoNovaException>()),
-        );
-        await expectLater(
-          h.client.speechToText.jobs
-              .create(AudioFile.fromBytes(mp3, 'a.mp3'), language: 'ar'),
-          throwsA(isA<EchoNovaException>()),
-        );
-        expect(h.api.requests, hasLength(2));
-        expect(h.api.requests.map(keyOf), everyElement(isNull));
-      }
-    });
+  group('async job creation', () {
+    final creates =
+        <String, Future<JobInitiated> Function(EchoNova, RequestOptions?)>{
+      'textToSpeech.jobs.create': (c, o) =>
+          c.textToSpeech.jobs.create('hi', voiceId: 'v1', options: o),
+      'speechToText.jobs.create': (c, o) => c.speechToText.jobs
+          .create(AudioFile.fromBytes(mp3, 'a.mp3'), options: o),
+    };
+    final initiated = {'jobId': jobId, 'status': 'processing'};
 
+    for (final MapEntry(key: name, value: create) in creates.entries) {
+      test(
+          '$name is retried with the same key after a 500, 502 or lost '
+          'response', () async {
+        for (final response in [
+          () => failure(500, 'Something went wrong'),
+          () => failure(502, 'Bad gateway'),
+          lostResponse,
+        ]) {
+          final h =
+              makeClient((_, index) => index == 0 ? response() : ok(initiated));
+          final job = await create(h.client, null);
+          expect(job.jobId, jobId);
+          expect(h.api.requests, hasLength(2));
+          expect(keyOf(h.api.requests[0]), matches(uuid4));
+          expect(keyOf(h.api.requests[1]), keyOf(h.api.requests[0]));
+        }
+      });
+
+      test('$name sends the caller\'s key, and errors carry it', () async {
+        final h = makeClient((_, __) => failure(500, 'Something went wrong'));
+        await expectLater(
+          create(h.client, const RequestOptions(idempotencyKey: 'key-1')),
+          throwsA(isA<ServerException>()
+              .having((e) => e.idempotencyKey, 'idempotencyKey', 'key-1')),
+        );
+        expect(h.api.requests, hasLength(3));
+        expect(h.api.requests.map(keyOf), everyElement('key-1'));
+      });
+
+      test('$name resends the in-progress 409 with the same key', () async {
+        final h = makeClient((_, index) =>
+            index == 0 ? failure(409, inProgress) : ok(initiated));
+        final job = await create(h.client, null);
+        expect(job.jobId, jobId);
+        expect(h.api.requests, hasLength(2));
+        expect(keyOf(h.api.requests[1]), keyOf(h.api.requests[0]));
+        expect(h.time.sleeps, [const Duration(seconds: 5)]);
+      });
+    }
+  });
+
+  group('everything else is unchanged', () {
     test('the in-progress 409 is not retried without a key', () async {
       final h = makeClient((_, __) => failure(409, inProgress));
       await expectLater(
@@ -762,10 +793,7 @@ void main() {
       await h.client.textToSpeech.jobs.get(jobId);
       expect(keyOf(h.api.last), isNull);
       for (final call in <Future<Object?> Function()>[
-        () => h.client.textToSpeech.jobs.create('hi',
-            voiceId: 'v1', options: const RequestOptions(idempotencyKey: 'k')),
-        () => h.client.speechToText.jobs.create(
-            AudioFile.fromBytes(mp3, 'a.mp3'),
+        () => h.client.widgets.createTicket('wdg_1',
             options: const RequestOptions(idempotencyKey: 'k')),
         () => h.client.textToSpeech.jobs
             .get(jobId, options: const RequestOptions(idempotencyKey: 'k')),
@@ -781,8 +809,7 @@ void main() {
         () async {
       final h = makeClient((_, __) => failure(500, 'Something went wrong'));
       await expectLater(
-        h.client.textToSpeech.jobs.create('hi',
-            voiceId: 'v1',
+        h.client.agents.sessions.start('agent-1',
             options: const RequestOptions(headers: {'Idempotency-Key': 'x'})),
         throwsA(isA<ServerException>()
             .having((e) => e.idempotencyKey, 'idempotencyKey', isNull)),

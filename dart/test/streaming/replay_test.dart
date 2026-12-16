@@ -304,6 +304,7 @@ final class TtsReplay extends Replay {
           numSteps: frame.remove('numSteps') as int?,
           tashkeel: frame.remove('tashkeel') as bool?,
           normalize: frame.remove('normalize') as bool?,
+          expressiveness: frame.remove('expressiveness') as int?,
           extraBody: frame.isEmpty ? null : frame,
         );
         synths[rid] = synthesis;

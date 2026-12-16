@@ -236,6 +236,13 @@ final class SttJobs {
   /// Uploads [file] for an async transcription job. Get the result with
   /// [wait] or a webhook. The options are as for
   /// [SpeechToText.transcribe].
+  ///
+  /// Every call sends an `Idempotency-Key` (a new one, or
+  /// [RequestOptions.idempotencyKey]), so it is retried safely after a lost
+  /// response or a server error, with the upload sent again when it can
+  /// be, and sent again every 5 s while the API says the first request with
+  /// the key is still running, for up to [RequestOptions.waitTimeout] (20
+  /// minutes); running out of it throws [RequestInProgressException].
   Future<JobInitiated> create(
     AudioFile file, {
     String? language,

@@ -26,6 +26,7 @@ Map<String, Object> _speechBody(
   int? numSteps,
   bool? tashkeel,
   bool? normalize,
+  int? expressiveness,
 ) =>
     {
       'text': text,
@@ -36,6 +37,7 @@ Map<String, Object> _speechBody(
         'numSteps': numSteps,
         'tashkeel': tashkeel,
         'normalize': normalize,
+        'expressiveness': expressiveness,
       }),
     };
 
@@ -77,6 +79,7 @@ final class TextToSpeech {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     Duration? waitForSlot,
   }) =>
       streaming.connectTts(
@@ -87,6 +90,7 @@ final class TextToSpeech {
         numSteps: numSteps,
         tashkeel: tashkeel,
         normalize: normalize,
+        expressiveness: expressiveness,
         waitForSlot: waitForSlot,
       );
 
@@ -100,6 +104,7 @@ final class TextToSpeech {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     Duration? waitForSlot,
   }) =>
       streaming.speak(
@@ -111,6 +116,7 @@ final class TextToSpeech {
         numSteps: numSteps,
         tashkeel: tashkeel,
         normalize: normalize,
+        expressiveness: expressiveness,
         waitForSlot: waitForSlot,
       );
 
@@ -147,11 +153,12 @@ final class TextToSpeech {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     RequestOptions? options,
   }) =>
       _context.callSync(
         _request(ttsGenerate, text, voiceId, speed, cfg, numSteps, tashkeel,
-            normalize, options),
+            normalize, expressiveness, options),
         _parseResult,
         _syncJob,
       );
@@ -166,11 +173,12 @@ final class TextToSpeech {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     RequestOptions? options,
   }) =>
       _context.callSyncRaw(
         _request(ttsGenerate, text, voiceId, speed, cfg, numSteps, tashkeel,
-            normalize, options),
+            normalize, expressiveness, options),
         _parseResult,
         _syncJob,
       );
@@ -184,12 +192,13 @@ final class TextToSpeech {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     RequestOptions? options,
   ) =>
       _context.request(
         operation,
-        json: _speechBody(
-            text, voiceId, speed, cfg, numSteps, tashkeel, normalize),
+        json: _speechBody(text, voiceId, speed, cfg, numSteps, tashkeel,
+            normalize, expressiveness),
         options: options,
       );
 }
@@ -222,6 +231,13 @@ final class TtsJobs {
 
   /// Starts an async synthesis job. Get the result with [wait] or a
   /// `job.completed` webhook.
+  ///
+  /// Every call sends an `Idempotency-Key` (a new one, or
+  /// [RequestOptions.idempotencyKey]), so it is retried safely after a lost
+  /// response or a server error, and sent again every 5 s while the API
+  /// says the first request with the key is still running, for up to
+  /// [RequestOptions.waitTimeout] (20 minutes); running out of it throws
+  /// [RequestInProgressException].
   Future<JobInitiated> create(
     String text, {
     required String voiceId,
@@ -230,11 +246,12 @@ final class TtsJobs {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     RequestOptions? options,
   }) =>
       _context.call(
-        _create(
-            text, voiceId, speed, cfg, numSteps, tashkeel, normalize, options),
+        _create(text, voiceId, speed, cfg, numSteps, tashkeel, normalize,
+            expressiveness, options),
         _parseInitiated,
       );
 
@@ -247,11 +264,12 @@ final class TtsJobs {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     RequestOptions? options,
   }) =>
       _context.callRaw(
-        _create(
-            text, voiceId, speed, cfg, numSteps, tashkeel, normalize, options),
+        _create(text, voiceId, speed, cfg, numSteps, tashkeel, normalize,
+            expressiveness, options),
         _parseInitiated,
       );
 
@@ -263,12 +281,13 @@ final class TtsJobs {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     RequestOptions? options,
   ) =>
       _context.request(
         ttsJobsCreate,
-        json: _speechBody(
-            text, voiceId, speed, cfg, numSteps, tashkeel, normalize),
+        json: _speechBody(text, voiceId, speed, cfg, numSteps, tashkeel,
+            normalize, expressiveness),
         options: options,
       );
 

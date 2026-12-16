@@ -37,6 +37,8 @@ final calls = <String, Future<Object?> Function(EchoNova client)>{
         numSteps: 64,
         tashkeel: true,
         normalize: false,
+        expressiveness: 2,
+        options: key,
       ),
   'textToSpeech.generate': (c) => c.textToSpeech.generate(
         'مرحبا',
@@ -46,6 +48,7 @@ final calls = <String, Future<Object?> Function(EchoNova client)>{
         numSteps: 64,
         tashkeel: true,
         normalize: false,
+        expressiveness: 2,
         options: key,
       ),
   'textToSpeech.voices.list': (c) => c.textToSpeech.voices.list(),
@@ -59,6 +62,7 @@ final calls = <String, Future<Object?> Function(EchoNova client)>{
         numbersAsDigits: false,
         identifySpeakers: true,
         terminology: terminology,
+        options: key,
       ),
   'speechToText.transcribe': (c) => c.speechToText.transcribe(
         AudioFile.fromBytes(mp3, 'call.mp3'),
@@ -145,8 +149,13 @@ void main() {
     };
     expect(fromSdk, fromSpec);
     expect(allOperations, hasLength(20));
-    expect(allOperations.where((op) => op.acceptsIdempotencyKey),
-        [ttsGenerate, sttTranscribe, cleanClean]);
+    expect(allOperations.where((op) => op.acceptsIdempotencyKey), [
+      ttsJobsCreate,
+      ttsGenerate,
+      sttJobsCreate,
+      sttTranscribe,
+      cleanClean,
+    ]);
   });
 
   test('excluded operations say why, and the SDK has none of them', () {
@@ -154,7 +163,8 @@ void main() {
       for (final op in all.values.cast<Map<Object?, Object?>>())
         if (op['excluded'] case final String reason) (op, reason),
     ];
-    expect(excluded, hasLength(32));
+    // Every operation is either in the SDK or excluded with a reason.
+    expect(excluded, hasLength(all.length - allOperations.length));
     for (final (op, reason) in excluded) {
       expect(reason, isNotEmpty);
       expect(

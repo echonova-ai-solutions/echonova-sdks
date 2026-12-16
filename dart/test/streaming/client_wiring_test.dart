@@ -37,6 +37,37 @@ void main() {
     expect(server.attempts.first.path, '/v1/text-to-speech/stream');
   });
 
+  test('normalize and expressiveness: session defaults, per call and speak',
+      () async {
+    final client = EchoNova(apiKey: 'ek_test', baseUrl: _httpBase(server));
+    addTearDown(client.close);
+    final tts = await client.textToSpeech
+        .connect(voiceId: 'v1', normalize: true, expressiveness: 1);
+    await tts.synthesize('one').result;
+    await tts.synthesize('two', normalize: false, expressiveness: 3).result;
+    await tts.enqueue('three', expressiveness: 2).result;
+    await tts.close();
+    await client.textToSpeech
+        .speak('four', voiceId: 'v1', normalize: false, expressiveness: 2);
+    List<Map<String, Object?>> frames(int conn) => [
+          for (final frame in server.ttsConns[conn].received)
+            if (frame is Map<String, Object?> && frame['type'] == 'synthesize')
+              {
+                'text': frame['text'],
+                'normalize': frame['normalize'],
+                'expressiveness': frame['expressiveness'],
+              },
+        ];
+    expect(frames(0), [
+      {'text': 'one', 'normalize': true, 'expressiveness': 1},
+      {'text': 'two', 'normalize': false, 'expressiveness': 3},
+      {'text': 'three', 'normalize': true, 'expressiveness': 2},
+    ]);
+    expect(frames(1), [
+      {'text': 'four', 'normalize': false, 'expressiveness': 2},
+    ]);
+  });
+
   test('textToSpeech.speak returns Audio', () async {
     final client = EchoNova(apiKey: 'ek_test', baseUrl: _httpBase(server));
     addTearDown(client.close);

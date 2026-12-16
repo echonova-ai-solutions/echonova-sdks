@@ -141,20 +141,41 @@ void main() {
   });
 
   test('only set options are sent and defaults merge', () {
-    final h = Harness(defaults: const SynthesisOptions(speed: 0.9));
-    h.synth(
-      'x',
-      const SynthesisOptions(numSteps: 32, voiceId: 'v2', extraBody: {'z': 1}),
+    final h = Harness(
+      defaults: const SynthesisOptions(
+          speed: 0.9, normalize: true, expressiveness: 1),
     );
+    final first = h.synth(
+      'x',
+      const SynthesisOptions(
+        numSteps: 32,
+        voiceId: 'v2',
+        expressiveness: 3,
+        extraBody: {'z': 1},
+      ),
+    );
+    expect(first.frame, {
+      'type': 'synthesize',
+      'requestId': 'r1',
+      'text': 'x',
+      'voiceId': 'v2',
+      'speed': 0.9,
+      'numSteps': 32,
+      'normalize': true,
+      'expressiveness': 3,
+      'z': 1,
+    });
+    // An option left unset takes the session default.
+    h.synth('y');
     expect(h.flush(), [
       {
         'type': 'synthesize',
-        'requestId': 'r1',
-        'text': 'x',
-        'voiceId': 'v2',
+        'requestId': 'r2',
+        'text': 'y',
+        'voiceId': 'v1',
         'speed': 0.9,
-        'numSteps': 32,
-        'z': 1,
+        'normalize': true,
+        'expressiveness': 1,
       },
     ]);
   });

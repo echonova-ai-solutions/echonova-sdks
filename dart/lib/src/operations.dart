@@ -41,9 +41,9 @@ final class Operation {
   final bool secretResponse;
 
   /// The operation accepts an `Idempotency-Key` (`"idempotency_key": true`
-  /// in `spec/mapping.json`): every call sends one, retries use the
-  /// `POST_IDEMPOTENT` column, and a `202 Processing` answer is waited out
-  /// by polling the job (ADR 0014).
+  /// in `spec/mapping.json`): every call sends one, and retries use the
+  /// `POST_IDEMPOTENT` column. For a synchronous call, a `202 Processing`
+  /// answer is waited out by polling the job (ADR 0014).
   final bool acceptsIdempotencyKey;
 
   /// [path] with each `{name}` replaced by its percent-encoded value.
@@ -79,8 +79,12 @@ const ttsGenerate = Operation(
 );
 
 /// `textToSpeech.jobs.create`.
-const ttsJobsCreate =
-    Operation('textToSpeech.jobs.create', 'POST', '/v1/text-to-speech');
+const ttsJobsCreate = Operation(
+  'textToSpeech.jobs.create',
+  'POST',
+  '/v1/text-to-speech',
+  acceptsIdempotencyKey: true,
+);
 
 /// `textToSpeech.voices.list`.
 const ttsVoicesList =
@@ -113,6 +117,7 @@ const sttJobsCreate = Operation(
   'POST',
   '/v1/speech-to-text',
   profile: TimeoutProfile.upload,
+  acceptsIdempotencyKey: true,
 );
 
 /// `speechToText.jobs.list`.

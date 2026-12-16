@@ -273,6 +273,7 @@ final Map<String, Invoker> invokers = {
         numSteps: a.integer('numSteps'),
         tashkeel: a.flag('tashkeel'),
         normalize: a.flag('normalize'),
+        expressiveness: a.integer('expressiveness'),
         options: a.idempotency('RequestOptions.idempotencyKey'),
       ),
   'textToSpeech.jobs.create': (c, a) => c.textToSpeech.jobs.create(
@@ -283,6 +284,8 @@ final Map<String, Invoker> invokers = {
         numSteps: a.integer('numSteps'),
         tashkeel: a.flag('tashkeel'),
         normalize: a.flag('normalize'),
+        expressiveness: a.integer('expressiveness'),
+        options: a.idempotency('RequestOptions.idempotencyKey'),
       ),
   'textToSpeech.voices.list': (c, a) => c.textToSpeech.voices.list(),
   'textToSpeech.jobs.list': (c, a) => c.textToSpeech.jobs
@@ -305,6 +308,7 @@ final Map<String, Invoker> invokers = {
         numbersAsDigits: a.flag('numbersAsDigits'),
         identifySpeakers: a.flag('identifySpeakers'),
         terminology: a.terminology('terminology'),
+        options: a.idempotency('RequestOptions.idempotencyKey'),
       ),
   'speechToText.jobs.list': (c, a) => c.speechToText.jobs
       .list(offset: a.integer('offset'), limit: a.integer('limit')),
