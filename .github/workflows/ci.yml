@@ -29,6 +29,7 @@ jobs:
       dart: ${{ steps.areas.outputs.dart }}
       docs: ${{ steps.areas.outputs.docs }}
       flutter: ${{ steps.areas.outputs.flutter }}
+      flutter_package: ${{ steps.areas.outputs.flutter_package }}
       fastapi: ${{ steps.areas.outputs.fastapi }}
       express: ${{ steps.areas.outputs.express }}
       workflows: ${{ steps.areas.outputs.workflows }}
@@ -295,6 +296,35 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  flutter-package:
+    name: Flutter package
+    needs: changes
+    if: needs.changes.outputs.flutter_package == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: 3.47.9
+          cache: true
+      - run: flutter --disable-analytics
+      # Against the core package in this checkout (pubspec_overrides.yaml).
+      - run: flutter pub get
+      - run: flutter analyze --fatal-infos
+      - run: dart format --output=none --set-exit-if-changed lib test
+      - run: flutter test
+      # Against the published core package, as apps get it.
+      - name: Tests with the published echonova_ai
+        run: |
+          rm pubspec_overrides.yaml
+          flutter pub get
+          flutter test
+      - run: dart pub publish --dry-run
+
   flutter-sample:
     name: Flutter sample app
     needs: changes
@@ -335,6 +365,14 @@ jobs:
       - run: flutter --disable-analytics
       - run: flutter pub get --enforce-lockfile
       - run: flutter build apk --debug
+      # The debug build, to install on a phone and try the Interview screen against a test agent.
+      # It holds no secrets: the proxy URL, demo token and agent ID are typed in the app.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: echonova-sample-debug-apk
+          path: samples/flutter/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
 
   flutter-ios:
     name: Flutter sample app (iOS build)
@@ -415,6 +453,7 @@ jobs:
       - js-runtimes
       - dart
       - docs
+      - flutter-package
       - flutter-sample
       - flutter-android
       - proxy-fastapi
