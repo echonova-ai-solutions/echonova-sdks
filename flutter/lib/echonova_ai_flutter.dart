@@ -1,9 +1,12 @@
 /// Voice calls with EchoNova agents in Flutter apps.
 ///
-/// Builds on `package:echonova_ai`: start a session there (or on your
-/// server), then join it here to talk to the agent, get its events and
-/// answer its client tools.
+/// Builds on `package:echonova_ai`: `client.agents.sessions.connect` starts
+/// a session and joins its call, and `AgentCall.join` joins a session your
+/// server started. Listen to `AgentCall.events` for what the agent says
+/// and does, and answer its client tools with your handlers.
 library;
 
+export 'src/call.dart' show AgentCall;
 export 'src/config.dart';
+export 'src/connect.dart' show AgentCalls;
 export 'src/events.dart';

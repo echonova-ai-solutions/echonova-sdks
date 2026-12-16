@@ -1,0 +1,122 @@
+import 'dart:convert';
+
+import 'package:echonova_ai/echonova_ai.dart';
+import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
+import 'package:echonova_ai_flutter/src/connect.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'fake_room.dart';
+
+void main() {
+  late FakeRoom room;
+  late List<http.Request> requests;
+  late Map<String, Object?> startBody;
+
+  setUp(() {
+    room = FakeRoom();
+    requests = [];
+    startBody = {
+      'id': 'ses_1',
+      'agentId': 'agt_1',
+      'channel': 'voice',
+      'status': 'active',
+      'token': 'secret-token',
+      'wsUrl': 'wss://room.example',
+    };
+  });
+
+  EchoNova client() => EchoNova.proxy(
+    baseUrl: Uri.parse('https://proxy.example'),
+    auth: () => {'Authorization': 'Bearer user'},
+    maxRetries: 0,
+    httpClient: MockClient((request) async {
+      requests.add(request);
+      final body = request.url.path.endsWith('/end')
+          ? {...startBody, 'status': 'ended', 'token': null}
+          : startBody;
+      final envelope = {
+        'data': body,
+        'success': true,
+        'statusCode': 200,
+        'errorMessage': null,
+      };
+      return http.Response(
+        jsonEncode(envelope),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }),
+  );
+
+  Future<AgentCall> connect({
+    AgentSessionConfig config = const AgentSessionConfig(),
+  }) => connectWithRoom(
+    client().agents.sessions,
+    'agt_1',
+    room: room,
+    config: config,
+  );
+
+  test(
+    'opens the microphone, starts a voice session, then joins its room',
+    () async {
+      final call = await connect();
+      expect(room.log.first, 'prepareMicrophone');
+      final start = requests.single;
+      expect(start.method, 'POST');
+      expect(start.url.path, '/v1/agents/agt_1/sessions');
+      expect(jsonDecode(start.body), {'channel': 'voice'});
+      expect(room.log, contains('connect:wss://room.example'));
+      expect(call.sessionId, 'ses_1');
+    },
+  );
+
+  test('hangUp ends the session', () async {
+    final call = await connect();
+    await call.hangUp();
+    expect(requests.map((r) => r.url.path), [
+      '/v1/agents/agt_1/sessions',
+      '/v1/agents/agt_1/sessions/ses_1/end',
+    ]);
+  });
+
+  test('a failed join ends the session', () async {
+    room.connectError = Exception('no network');
+    await expectLater(connect(), throwsException);
+    expect(requests.last.url.path, '/v1/agents/agt_1/sessions/ses_1/end');
+  });
+
+  test('a denied microphone starts nothing', () async {
+    room.prepareError = Exception('permission denied');
+    await expectLater(connect(), throwsException);
+    expect(requests, isEmpty);
+    expect(room.log, contains('dispose'));
+  });
+
+  test('invalid tools start nothing', () async {
+    await expectLater(
+      connect(
+        config: AgentSessionConfig(
+          clientTools: [ClientTool('Bad', (_) => null)],
+        ),
+      ),
+      throwsArgumentError,
+    );
+    expect(requests, isEmpty);
+  });
+
+  test('a session without a room address is ended', () async {
+    startBody.remove('wsUrl');
+    await expectLater(connect(), throwsStateError);
+    expect(requests.last.url.path, '/v1/agents/agt_1/sessions/ses_1/end');
+  });
+
+  test('the extension is on client.agents.sessions', () {
+    // Compiles only if the extension applies; not called (it needs LiveKit).
+    final Future<AgentCall> Function(String) f =
+        client().agents.sessions.connect;
+    expect(f, isNotNull);
+  });
+}
