@@ -19,11 +19,13 @@ FAMILY = {
     402: errors.InsufficientBalanceError,
     403: errors.PermissionDeniedError,
     404: errors.NotFoundError,
+    410: errors.VoiceNotFoundError,  # a withdrawn voice
     # Agent call/chat limits are capacity limits; a request with the same Idempotency-Key still running is in progress.
     409: (errors.InvalidRequestError, errors.ConcurrencyLimitError, errors.RequestInProgressError),
     413: errors.InvalidRequestError,
     415: errors.InvalidRequestError,
-    429: (errors.RateLimitError, errors.SpendingLimitError),
+    # A plan without the product is a feature that isn't enabled, not a rate limit.
+    429: (errors.RateLimitError, errors.SpendingLimitError, errors.FeatureNotEnabledError),
     500: errors.ServerError,
     503: errors.ServiceUnavailableError,
     504: errors.GatewayError,

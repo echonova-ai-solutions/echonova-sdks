@@ -48,6 +48,11 @@ describe('status table', () => {
     ['insufficient_balance', 'POST', false],
     ['unauthorized', 'GET', false],
     ['unavailable_refunded', 'POST', true],
+    ['start_timeout_refunded', 'POST', true],
+    ['start_timeout_refunded', 'GET', true],
+    ['plan_excludes_product', 'POST', false],
+    ['plan_excludes_product', 'GET', false],
+    ['voice_withdrawn', 'POST', false],
     ['unavailable_other', 'POST', false],
     ['unavailable_other', 'GET', true],
     ['storage_delete_failed', 'DELETE', true],
@@ -157,6 +162,7 @@ describe('POST_IDEMPOTENT: a POST sent with an Idempotency-Key (ADR 0014)', () =
     ['unavailable_other', true],
     ['ingress_unavailable', true],
     ['unavailable_refunded', true],
+    ['start_timeout_refunded', true],
     ['throttled', true],
     ['request_timeout', true],
     ['idempotency_in_progress', true],
@@ -166,6 +172,8 @@ describe('POST_IDEMPOTENT: a POST sent with an Idempotency-Key (ADR 0014)', () =
     ['unauthorized', false],
     ['insufficient_balance', false],
     ['spending_limit', false],
+    ['plan_excludes_product', false],
+    ['voice_withdrawn', false],
     ['forbidden', false],
     ['server_error_other', false],
     ['storage_delete_failed', false],
@@ -228,7 +236,7 @@ describe('WebSocket handshake', () => {
     expect(policy().decideStatus('WS', r, { retriesDone: 0, retryAfter: 31 }).retry).toBe(false);
   });
 
-  it.each(['unauthorized', 'insufficient_balance', 'spending_limit', 'streaming_disabled'])(
+  it.each(['unauthorized', 'insufficient_balance', 'spending_limit', 'streaming_disabled', 'plan_excludes_product'])(
     'never retries account problems (%s)',
     (id) => {
       expect(policy().decideStatus('WS', rule(id), { retriesDone: 0, retryAfter: 1 }).retry).toBe(false);

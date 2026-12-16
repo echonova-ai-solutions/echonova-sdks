@@ -20,13 +20,17 @@ final family = <int, bool Function(Object)>{
   402: (e) => e is InsufficientBalanceException,
   403: (e) => e is PermissionDeniedException,
   404: (e) => e is NotFoundException,
+  410: (e) => e is NotFoundException, // a withdrawn voice
   409: (e) =>
       e is InvalidRequestException || // including a reused Idempotency-Key
       e is ConcurrencyLimitException || // agent limits
       e is RequestInProgressException, // a request with the key still runs
   413: (e) => e is InvalidRequestException,
   415: (e) => e is InvalidRequestException,
-  429: (e) => e is RateLimitException || e is SpendingLimitException,
+  429: (e) =>
+      e is RateLimitException ||
+      e is SpendingLimitException ||
+      e is FeatureNotEnabledException, // the plan excludes the product
   500: (e) => e is ServerException,
   503: (e) => e is ServiceUnavailableException,
   504: (e) => e is GatewayException,
