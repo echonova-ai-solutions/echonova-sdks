@@ -37,6 +37,7 @@ const VALUES: Record<string, unknown> = {
   numSteps: 32,
   tashkeel: true,
   normalize: false,
+  expressiveness: 2,
   offset: 40,
   limit: 20,
   jobId: JOB_ID,
@@ -156,7 +157,13 @@ describe('the operation table', () => {
     const fromMapping = Object.values(mapping).filter((o) => o.idempotency_key).map((o) => o.sdk.ts).sort();
     const fromTable = Object.values(OPS).filter((o) => 'idempotencyKey' in o && o.idempotencyKey).map((o) => o.name).sort();
     expect(fromTable).toEqual(fromMapping);
-    expect(fromTable).toEqual(['soundCleaning.clean', 'speechToText.transcribe', 'textToSpeech.generate']);
+    expect(fromTable).toEqual([
+      'soundCleaning.clean',
+      'speechToText.jobs.create',
+      'speechToText.transcribe',
+      'textToSpeech.generate',
+      'textToSpeech.jobs.create',
+    ]);
   });
 
   it('sends only the parameters that are set', async () => {

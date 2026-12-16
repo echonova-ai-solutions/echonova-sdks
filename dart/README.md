@@ -7,7 +7,7 @@ Official Dart and Flutter SDK for the [EchoNova API](https://echonova.ai/docs/de
 - One pure-Dart package for server-side Dart and for Flutter on Android, iOS, desktop and the web.
 - Proxy mode for apps: your backend keeps the API key; the app never holds it.
 - Typed results, with the API's JSON kept on every result as `raw`.
-- Retries that never charge you twice (idempotency keys on synchronous calls), client-side rate limiting, job polling and safe downloads.
+- Retries that never charge you twice (idempotency keys on synchronous calls and job creation), client-side rate limiting, job polling and safe downloads.
 
 ## Install
 
@@ -111,7 +111,7 @@ await client.textToSpeech.jobs.get(
 final fast = client.withOptions(timeout: const Duration(seconds: 10)); // shares connections and rate limits
 ```
 
-`textToSpeech.generate`, `speechToText.transcribe` and `soundCleaning.clean` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
+`textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean` and both `jobs.create` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
 
 Default time limits per attempt (`package:http` has one deadline per request, so each is the connect, write and read limits added together):
 
@@ -256,6 +256,7 @@ import 'package:echonova_ai/echonova_ai.dart';
 final client = EchoNova();
 const text = 'أهلاً بك في إيكونوڤا';
 const voiceId = '...'; // a voice ID from client.textToSpeech.voices.list()
+const agentId = '...';
 
 try {
   await client.textToSpeech.generate(text, voiceId: voiceId);
@@ -277,20 +278,20 @@ try {
 }
 
 try {
-  await client.textToSpeech.jobs.create(text, voiceId: voiceId);
+  await client.agents.sessions.start(agentId);
 } on APIConnectionException catch (e) {
   if (e.mayHaveExecuted ?? true) {
-    // Sent, but the response was lost: it may have run and been charged.
-    final candidates = await client.textToSpeech.jobs.findCandidates(e.sentAt!, text: text);
+    // Sent, but the response was lost: a session may have opened. Not sent again.
+    print('No response to the request sent at ${e.sentAt}');
   }
 }
 ```
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff.
 
-`textToSpeech.generate`, `speechToText.transcribe` and `soundCleaning.clean` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within the same `waitTimeout` as a `202`, and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
+`textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and `soundCleaning.clean` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within `waitTimeout` (shared with the wait after a `202`), and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
 
-Any other request that may already have run, such as creating a job or starting an agent session, is **never resent**, because a second attempt could be charged again. Such errors have `mayHaveExecuted == true` and `sentAt`; `findCandidates()` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
+Any other request that may already have run, such as starting an agent session, is **never resent**, because a second attempt could open a second session or be charged again. Such errors have `mayHaveExecuted == true` and `sentAt`. For a job whose key you no longer have, `jobs.findCandidates(sentAt)` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
 
 After a `429` with `Retry-After`, the client holds further calls to that endpoint until the wait is over, instead of sending more. A wait longer than 60 s, or past the call's `deadline`, throws `RateLimitException` without sending.
 

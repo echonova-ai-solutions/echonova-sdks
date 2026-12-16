@@ -156,7 +156,8 @@ base class APIConnectionException extends EchoNovaException {
   final String? retryDisabledReason;
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
-  /// `speechToText.transcribe` and `soundCleaning.clean`), or `null`.
+  /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
+  /// `speechToText.jobs.create` and `soundCleaning.clean`), or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;
@@ -297,7 +298,8 @@ base class APIStatusException extends EchoNovaException {
   final String? retryDisabledReason;
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
-  /// `speechToText.transcribe` and `soundCleaning.clean`), or `null`.
+  /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
+  /// `speechToText.jobs.create` and `soundCleaning.clean`), or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;

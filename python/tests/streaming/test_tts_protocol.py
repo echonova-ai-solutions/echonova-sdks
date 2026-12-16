@@ -175,6 +175,20 @@ def test_only_set_options_are_sent_and_defaults_merge() -> None:
         p.synthesize("x", {"pitch": 2}, T0)
 
 
+@pytest.mark.parametrize(
+    ("defaults", "options", "sent"), [({"expressiveness": 1}, {}, 1), ({"expressiveness": 1}, {"expressiveness": 3}, 3)]
+)
+def test_expressiveness_is_sent_from_defaults_and_per_call(
+    defaults: dict[str, Any], options: dict[str, Any], sent: int
+) -> None:
+    p = TtsProtocol(voice_id="v1", defaults=defaults, new_request_id=lambda: "a")
+    p.connection_opened(T0)
+    p.synthesize("x", options, T0)
+    item = p.next_outbound(T0)
+    assert item is not None
+    assert json.loads(item.text)["expressiveness"] == sent
+
+
 def test_oversized_frame_is_a_usage_error_and_nothing_is_queued() -> None:
     h = Harness()
     with pytest.raises(UsageError):

@@ -73,10 +73,10 @@ CASES = [
     ),
     Case(
         "tts.jobs.create",
-        lambda c: c.text_to_speech.jobs.create("hi", voice_id="v1", cfg=3, normalize=False),
+        lambda c: c.text_to_speech.jobs.create("hi", voice_id="v1", cfg=3, normalize=False, expressiveness=2),
         "POST",
         "/v1/text-to-speech",
-        json={"text": "hi", "voiceId": "v1", "cfg": 3, "normalize": False},
+        json={"text": "hi", "voiceId": "v1", "cfg": 3, "normalize": False, "expressiveness": 2},
         result=types.JobInitiated,
     ),
     Case(

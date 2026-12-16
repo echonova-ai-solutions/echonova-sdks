@@ -1,5 +1,6 @@
 // Retries through the resources: a POST that may have run is never sent
-// again (unless it carries an Idempotency-Key: see idempotency_test.dart),
+// again (unless it carries an Idempotency-Key, as job creation and the
+// synchronous calls do: see idempotency_test.dart),
 // uploads are replayed only when they can be, throttles are shared, and
 // deadlines are kept.
 import 'dart:async';
@@ -26,10 +27,6 @@ void main() {
       'a POST without an Idempotency-Key whose response was lost is not '
       'sent again', () {
     final posts = <String, Future<Object?> Function(EchoNova client)>{
-      'textToSpeech.jobs.create': (c) =>
-          c.textToSpeech.jobs.create('hi', voiceId: 'v1'),
-      'speechToText.jobs.create': (c) => c.speechToText.jobs
-          .create(AudioFile.fromBytes(mp3, 'a.mp3'), language: 'ar'),
       'widgets.createTicket': (c) => c.widgets.createTicket('wdg_1'),
       'agents.sessions.start': (c) => c.agents.sessions.start('agent-1'),
       'agents.sessions.end': (c) => c.agents.sessions.end('agent-1', 's-1'),
@@ -136,7 +133,7 @@ void main() {
       http.Response('<html>504 Gateway Time-out</html>', 504),
     ]) {
       final h = makeClient((_, __) => response);
-      await expectLater(h.client.textToSpeech.jobs.create('x', voiceId: 'v'),
+      await expectLater(h.client.agents.sessions.start('agent-1'),
           throwsA(isA<ServerException>()));
       expect(h.api.requests, hasLength(1));
     }
@@ -360,7 +357,7 @@ void main() {
     test('a POST without a key is not retried and may have run', () async {
       final h = makeClient((_, __) => http.Response('not json', 200));
       await expectLater(
-        h.client.textToSpeech.jobs.create('hi', voiceId: 'v1'),
+        h.client.agents.sessions.start('agent-1'),
         throwsA(isA<ProtocolException>()
             .having((e) => e.mayHaveExecuted, 'mayHaveExecuted', isTrue)),
       );
@@ -402,7 +399,30 @@ void main() {
     });
   });
 
-  test('an upload is sent again only when it cannot have run', () async {
+  test('a POST without a key is sent again only when it cannot have run',
+      () async {
+    for (var status = 400; status < 600; status++) {
+      final h = makeClient((_, __) => http.Response.bytes(
+            utf8.encode('{"success":false,"errorMessage":"x"}'),
+            status,
+          ));
+      try {
+        await h.client.agents.sessions.start('agent-1');
+        fail('HTTP $status succeeded');
+      } on APIStatusException catch (error) {
+        final rule = errorRules.ruleById(error.rule!)!;
+        if (h.api.requests.length > 1) {
+          expect(rule.mayHaveExecuted, Executed.no, reason: 'HTTP $status');
+        }
+        if (rule.mayHaveExecuted != Executed.no) {
+          expect(h.api.requests, hasLength(1), reason: 'HTTP $status');
+        }
+      }
+    }
+  });
+
+  test('an upload sent again carries the same key and the whole file',
+      () async {
     for (var status = 400; status < 600; status++) {
       final h = makeClient((_, __) => http.Response.bytes(
             utf8.encode('{"success":false,"errorMessage":"x"}'),
@@ -414,12 +434,14 @@ void main() {
             language: 'ar');
         fail('HTTP $status succeeded');
       } on APIStatusException catch (error) {
-        final rule = errorRules.ruleById(error.rule!)!;
-        if (h.api.requests.length > 1) {
-          expect(rule.mayHaveExecuted, Executed.no, reason: 'HTTP $status');
-        }
-        if (rule.mayHaveExecuted != Executed.no) {
-          expect(h.api.requests, hasLength(1), reason: 'HTTP $status');
+        final key = h.api.requests.first.headers['idempotency-key'];
+        expect(key, isNotNull, reason: 'HTTP $status');
+        expect(error.idempotencyKey, key, reason: 'HTTP $status');
+        for (final request in h.api.requests) {
+          expect(request.headers['idempotency-key'], key,
+              reason: 'HTTP $status');
+          expect(multipartParts(request)['file']!.value, mp3,
+              reason: 'HTTP $status');
         }
       }
     }

@@ -27,6 +27,7 @@ Future<TtsSession> connectTts(
   int? numSteps,
   bool? tashkeel,
   bool? normalize,
+  int? expressiveness,
   Duration? waitForSlot,
 }) =>
     openTtsSession(
@@ -38,6 +39,7 @@ Future<TtsSession> connectTts(
         numSteps: numSteps,
         tashkeel: tashkeel,
         normalize: normalize,
+        expressiveness: expressiveness,
       ),
       waitForSlot: waitForSlot,
     );
@@ -54,6 +56,7 @@ Future<Audio> speak(
   int? numSteps,
   bool? tashkeel,
   bool? normalize,
+  int? expressiveness,
   Map<String, Object?>? extraBody,
   Duration? waitForSlot,
 }) async {
@@ -70,6 +73,7 @@ Future<Audio> speak(
       numSteps: numSteps,
       tashkeel: tashkeel,
       normalize: normalize,
+      expressiveness: expressiveness,
       extraBody: extraBody,
     );
     final audio = await synthesis.collect();

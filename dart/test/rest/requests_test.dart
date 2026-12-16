@@ -34,7 +34,11 @@ void main() {
     expect(result.requestId, 'req-1');
 
     await h.client.textToSpeech.jobs.create('hi',
-        voiceId: 'v1', speed: 1.5, numSteps: 16, normalize: false);
+        voiceId: 'v1',
+        speed: 1.5,
+        numSteps: 16,
+        normalize: false,
+        expressiveness: 0);
     expect(h.api.last.url.path, '/v1/text-to-speech');
     expect(jsonBody(h.api.last.body), {
       'text': 'hi',
@@ -42,7 +46,13 @@ void main() {
       'speed': 1.5,
       'numSteps': 16,
       'normalize': false,
+      'expressiveness': 0,
     });
+
+    await h.client.textToSpeech
+        .generate('hi', voiceId: 'v1', expressiveness: 3);
+    expect(jsonBody(h.api.last.body),
+        {'text': 'hi', 'voiceId': 'v1', 'expressiveness': 3});
   });
 
   test(

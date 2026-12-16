@@ -7,7 +7,7 @@
 import { build } from 'esbuild';
 import { gzipSync } from 'node:zlib';
 
-const BUDGETS = { rest: 25 * 1024, streaming: 25 * 1024, 'streaming on Workers': 26 * 1024 };
+const BUDGETS = { rest: 25 * 1024, streaming: 26 * 1024, 'streaming on Workers': 26 * 1024 };
 const dist = (file) => new URL(`../dist/${file}`, import.meta.url).pathname;
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 

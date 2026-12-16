@@ -118,17 +118,27 @@ class SttJobs(SyncResource):
         numbers_as_digits: bool | None = None,
         identify_speakers: bool | None = None,
         terminology: TerminologyInput | None = None,
+        idempotency_key: str | None = None,
+        wait_timeout: float | None = None,
         **options: Unpack[RequestOptions],
     ) -> JobInitiated:
         """Upload audio for an async transcription job. Get the result with ``wait()`` or a webhook.
 
         Without ``language`` the API detects Arabic or English (``auto``).
+
+        Every call sends an Idempotency-Key, so it is retried safely after a lost response
+        or a server error. Pass your own ``idempotency_key`` to send the same request again
+        later (within 24 hours) and get the first job, never a second charge. While an earlier
+        request with the same key still runs, it sends the call again every 5 s, for up to
+        ``wait_timeout`` seconds (1,200 by default, and never past ``deadline``).
         """
         spec = RequestSpec(
             ops.STT_JOBS_CREATE,
             form=_form(language, numbers_as_digits, identify_speakers, terminology),
             file=prepare_file(file),
             options=options,
+            idempotency_key=idempotency_key,
+            in_progress_wait=check_wait_timeout(wait_timeout),
         )
         return self._client._request(spec, model_parser(JobInitiated))
 
@@ -346,17 +356,27 @@ class AsyncSttJobs(AsyncResource):
         numbers_as_digits: bool | None = None,
         identify_speakers: bool | None = None,
         terminology: TerminologyInput | None = None,
+        idempotency_key: str | None = None,
+        wait_timeout: float | None = None,
         **options: Unpack[RequestOptions],
     ) -> JobInitiated:
         """Upload audio for an async transcription job. Get the result with ``wait()`` or a webhook.
 
         Without ``language`` the API detects Arabic or English (``auto``).
+
+        Every call sends an Idempotency-Key, so it is retried safely after a lost response
+        or a server error. Pass your own ``idempotency_key`` to send the same request again
+        later (within 24 hours) and get the first job, never a second charge. While an earlier
+        request with the same key still runs, it sends the call again every 5 s, for up to
+        ``wait_timeout`` seconds (1,200 by default, and never past ``deadline``).
         """
         spec = RequestSpec(
             ops.STT_JOBS_CREATE,
             form=_form(language, numbers_as_digits, identify_speakers, terminology),
             file=prepare_file(file),
             options=options,
+            idempotency_key=idempotency_key,
+            in_progress_wait=check_wait_timeout(wait_timeout),
         )
         return await self._client._request(spec, model_parser(JobInitiated))
 

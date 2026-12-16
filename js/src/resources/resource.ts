@@ -18,7 +18,7 @@ import { Page, PagePromise } from '../core/pagination.js';
 import { DEFAULT_WAIT_TIMEOUT_MS, WaitBudget, waitForJob, type PollLimiter } from '../core/polling.js';
 import { randomId, type Runtime } from '../core/runtime.js';
 import type { DeleteResult, SyncProcessing } from '../types/models.js';
-import type { ListParams, RequestOptions, SyncRequestOptions } from '../types/params.js';
+import type { IdempotentRequestOptions, ListParams, RequestOptions, SyncRequestOptions } from '../types/params.js';
 import type { StreamOptions } from '../streaming/options.js';
 
 /** What a resource needs from its client. Internal. */
@@ -102,7 +102,7 @@ function parseProcessing(data: unknown): Processing {
 const KEY_PATTERN = /^[!-~](?:[ -~]*[!-~])?$/;
 
 /** The call's key: the caller's (the option, else an `Idempotency-Key` header), or a new one. `null` when the header was removed. */
-function idempotencyKeyOf(options: SyncRequestOptions): string | null {
+function idempotencyKeyOf(options: IdempotentRequestOptions): string | null {
   let key: unknown = options.idempotencyKey;
   if (key === undefined) {
     for (const [name, value] of Object.entries(options.headers ?? {})) {
@@ -178,11 +178,19 @@ export abstract class APIResource {
   }
 
   /**
-   * A synchronous call that makes a job (ADR 0014). It sends an `Idempotency-Key`, the
-   * same on every attempt, so the transport retries it like a request that can't run
-   * twice, and waits out a first request with the key that is still running. When the
-   * API answers `202 Processing`, it polls the job and returns what a `200` would have.
-   * Errors from the call carry the key.
+   * A call to an operation that accepts an `Idempotency-Key` (ADR 0014). It sends a key,
+   * the same on every attempt, so the transport retries it like a request that can't run
+   * twice, and waits out a first request with the key that is still running. Errors from
+   * the call carry the key.
+   */
+  protected _idempotent<T>(operation: Operation, call: Call<T>, options: IdempotentRequestOptions = {}): APIPromise<T> {
+    return new APIPromise(this.#keyed(operation, options, (rest, sent) => this._send(operation, call, rest, sent)));
+  }
+
+  /**
+   * A synchronous call that makes a job (ADR 0014): an idempotent call that, when the API
+   * answers `202 Processing`, polls the job and returns what a `200` would have.
+   * JobFailedError and JobWaitTimeoutError carry the job.
    */
   protected _sync<T, J extends PolledJob>(
     operation: Operation,
@@ -190,14 +198,24 @@ export abstract class APIResource {
     job: SyncJob<J>,
     options: SyncRequestOptions = {},
   ): APIPromise<T> {
-    return new APIPromise(this.#sendSync(operation, call, job, options));
+    return new APIPromise(
+      this.#keyed(operation, options, async (rest, sent) => {
+        const parse = (data: unknown, meta: ResponseMeta): T | Processing =>
+          meta.status === 202 ? parseProcessing(data) : call.parse(data, meta);
+        const first = await this._send<T | Processing>(operation, { ...call, parse }, rest, sent);
+        if (!(first.data instanceof Processing)) return first as APIResponse<T>;
+        const now = this._client.runtime.clock() * 1000;
+        const polls = { signal: rest.signal, headers: withoutKey(rest.headers) };
+        return this.#jobResult<T, J>(first.data.jobId, job, Math.max(0, sent.waitBudget.endsAt(now) - now), polls);
+      }),
+    );
   }
 
-  async #sendSync<T, J extends PolledJob>(
+  /** Make the call's key and wait budget, run `send` with them, and put the key on its status and connection errors. */
+  async #keyed<T>(
     operation: Operation,
-    call: Call<T>,
-    job: SyncJob<J>,
-    options: SyncRequestOptions,
+    options: IdempotentRequestOptions,
+    send: (rest: RequestOptions, sent: { idempotencyKey: string | undefined; waitBudget: WaitBudget }) => Promise<APIResponse<T>>,
   ): Promise<APIResponse<T>> {
     const { idempotencyKey: _, waitTimeout = DEFAULT_WAIT_TIMEOUT_MS, ...rest } = options;
     if (typeof waitTimeout !== 'number' || !(waitTimeout >= 0)) {
@@ -208,14 +226,7 @@ export abstract class APIResource {
     // and polling the job after a 202. It starts at the first of them, within the deadline.
     const budget = new WaitBudget(waitTimeout);
     try {
-      const parse = (data: unknown, meta: ResponseMeta): T | Processing =>
-        meta.status === 202 ? parseProcessing(data) : call.parse(data, meta);
-      const sent = { idempotencyKey: key ?? undefined, waitBudget: budget };
-      const first = await this._send<T | Processing>(operation, { ...call, parse }, rest, sent);
-      if (!(first.data instanceof Processing)) return first as APIResponse<T>;
-      const now = this._client.runtime.clock() * 1000;
-      const polls = { signal: rest.signal, headers: withoutKey(rest.headers) };
-      return await this.#jobResult<T, J>(first.data.jobId, job, Math.max(0, budget.endsAt(now) - now), polls);
+      return await send(rest, { idempotencyKey: key ?? undefined, waitBudget: budget });
     } catch (error) {
       // Status and connection errors carry the key; JobFailedError and JobWaitTimeoutError carry the job.
       if (key !== null && (error instanceof APIStatusError || error instanceof APIConnectionError)) {

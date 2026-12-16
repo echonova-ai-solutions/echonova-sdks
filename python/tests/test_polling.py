@@ -247,7 +247,7 @@ def test_find_candidates_after_a_lost_post() -> None:
 
     client = make_client(handler, time=time)
     with pytest.raises(APIConnectionError) as info:
-        client.text_to_speech.jobs.create("hi", voice_id="v")  # no Idempotency-Key: never sent again
+        client.text_to_speech.jobs.create("hi", voice_id="v", max_retries=0)  # a lost POST, not sent again
     assert info.value.sent_at == time.start
     assert [j.id for j in client.text_to_speech.jobs.find_candidates(info.value.sent_at, text="hi")] == ["x"]
 

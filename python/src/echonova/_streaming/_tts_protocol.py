@@ -60,6 +60,7 @@ OPTION_FIELDS = {
     "num_steps": "numSteps",
     "tashkeel": "tashkeel",
     "normalize": "normalize",
+    "expressiveness": "expressiveness",
 }
 MAX_RESENDS = 1
 RECENT_LIMIT = 64

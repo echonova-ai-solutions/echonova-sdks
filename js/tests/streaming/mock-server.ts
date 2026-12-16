@@ -24,7 +24,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { WebSocketServer, type RawData, type WebSocket } from 'ws';
 
-const TTS_FIELDS = new Set(['type', 'requestId', 'text', 'voiceId', 'speed', 'cfg', 'numSteps', 'tashkeel', 'normalize']);
+const TTS_FIELDS = new Set(['type', 'requestId', 'text', 'voiceId', 'speed', 'cfg', 'numSteps', 'tashkeel', 'normalize', 'expressiveness']);
 const MAX_FRAME = 65_536;
 
 export interface Rejection {

@@ -44,7 +44,8 @@ final class RequestOptions {
   final Map<String, String> headers;
 
   /// The `Idempotency-Key` for `textToSpeech.generate`,
-  /// `speechToText.transcribe` or `soundCleaning.clean`, which accept one.
+  /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
+  /// `speechToText.jobs.create` or `soundCleaning.clean`, which accept one.
   ///
   /// Those calls always send a key, so the SDK can retry them safely: by
   /// default a new random one per call, the same on every retry. Pass your
@@ -58,7 +59,8 @@ final class RequestOptions {
   /// `soundCleaning.clean` wait for their job: after the API answers that
   /// it is still processing (`202`, after 220 s), and while it answers that
   /// the first request with the call's key is still running (a `409`; the
-  /// request is sent again every 5 s). Both waits share it.
+  /// request is sent again every 5 s). Both waits share it. The `jobs.create`
+  /// calls that take an [idempotencyKey] wait only for the `409`.
   ///
   /// Default: 20 minutes, as for `jobs.wait`, and never past the call's
   /// total [deadline] (or the client's). Past it, the call throws

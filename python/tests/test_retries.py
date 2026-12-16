@@ -1,6 +1,6 @@
 """Retries end to end: what is retried, after how long, and what the error says when it isn't.
 
-A plain POST here is async job creation (``text_to_speech.jobs.create``), which takes no
+A plain POST here is starting an agent session (``agents.sessions.start``), which takes no
 Idempotency-Key, so ADR 0004 applies. The calls that send a key are in test_idempotency.py.
 """
 
@@ -26,7 +26,7 @@ from echonova import (
     SpendingLimitError,
 )
 
-RESULT = {"jobId": JOB_ID, "id": JOB_ID, "status": "completed", "deleted": True}
+RESULT = {"jobId": JOB_ID, "id": JOB_ID, "status": "completed", "deleted": True, "token": "room-token"}
 
 
 def sequence(*steps: Any) -> Recorder:
@@ -44,7 +44,7 @@ def sequence(*steps: Any) -> Recorder:
 
 def generate(client: Any) -> Any:
     """A POST without an Idempotency-Key."""
-    return client.text_to_speech.jobs.create("hello", voice_id="v1")
+    return client.agents.sessions.start("agt_1")
 
 
 def test_post_read_timeout_is_not_retried_and_may_have_executed() -> None:
@@ -92,7 +92,7 @@ def test_get_gives_up_after_max_retries() -> None:
 )
 def test_post_connect_failure_is_retried(exc: type[Exception], kind: str | None) -> None:
     recorder = sequence(exc)
-    assert generate(make_client(recorder)).job_id == JOB_ID
+    assert generate(make_client(recorder)).id == JOB_ID
     assert len(recorder.requests) == 2
 
 
@@ -114,7 +114,7 @@ def test_throttle_429_is_retried_after_retry_after() -> None:
     time = FakeTime()
     throttled = fail(429, "ThrottlerException: Too Many Requests", headers={"Retry-After": "7"})
     recorder = sequence(throttled)
-    assert generate(make_client(recorder, time=time)).job_id == JOB_ID
+    assert generate(make_client(recorder, time=time)).id == JOB_ID
     assert len(recorder.requests) == 2
     assert time.sleeps == [7.5]  # Retry-After + U(0, 1)
 
@@ -138,7 +138,7 @@ def test_spending_limit_429_is_never_retried() -> None:
 
 def test_503_temporarily_unavailable_post_is_retried() -> None:
     recorder = sequence(fail(503, "Speech service temporarily unavailable. Try again."))
-    assert generate(make_client(recorder)).job_id == JOB_ID
+    assert generate(make_client(recorder)).id == JOB_ID
     assert len(recorder.requests) == 2
 
 
@@ -240,8 +240,8 @@ def test_malformed_success_get_is_retried_once() -> None:
 
 
 def test_missing_required_field_is_a_protocol_error() -> None:
-    recorder = sequence(ok({"status": "completed"}))
-    with pytest.raises(ProtocolError, match="jobId"):
+    recorder = sequence(ok({"status": "active", "token": "room-token"}))
+    with pytest.raises(ProtocolError, match="missing 'id'"):
         generate(make_client(recorder))
 
 
@@ -304,7 +304,7 @@ def test_async_post_read_timeout_is_not_retried() -> None:
     recorder = sequence(httpx.ReadTimeout)
 
     async def run() -> None:
-        await make_async_client(recorder).text_to_speech.jobs.create("hi", voice_id="v")
+        await make_async_client(recorder).agents.sessions.start("agt_1")
 
     with pytest.raises(APITimeoutError) as info:
         asyncio.run(run())

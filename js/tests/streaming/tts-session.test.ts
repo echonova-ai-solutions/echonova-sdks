@@ -89,10 +89,11 @@ describe('TtsSession', () => {
           voiceId: 'v1',
           speed: 1.1,
           numSteps: 32,
+          expressiveness: 1,
         });
       },
       {},
-      { speed: 1.1 },
+      { speed: 1.1, expressiveness: 1 },
     );
     const headers = server.attempts[0]!.headers;
     expect(headers['Authorization']).toBe(`Bearer ${TEST_KEY}`);
@@ -535,9 +536,10 @@ describe('speak', () => {
     expect(audio.sampleRate).toBe(22_050);
     expect(audio.pcm.length).toBe(3 * 960);
     expect(audio.duration).toBeCloseTo((3 * 960) / 44_100);
-    const again = await speak(optionsFor(server), 'hello', { voiceId: 'v1', speed: 1.5 });
+    const again = await speak(optionsFor(server), 'hello', { voiceId: 'v1', speed: 1.5, expressiveness: 3 });
     expect(again.pcm).toEqual(audio.pcm);
     expect(synthFrames(1)[0]!['speed']).toBe(1.5);
+    expect(synthFrames(1)[0]!['expressiveness']).toBe(3);
     await waitFor(() => server.ttsConns.every((c) => c.closeCode !== null));
     expect(server.ttsConns.map((c) => c.closeCode)).toEqual([1000, 1000]);
   });

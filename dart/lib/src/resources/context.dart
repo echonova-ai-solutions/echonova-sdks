@@ -121,7 +121,8 @@ final class ClientContext {
           key,
           'idempotencyKey',
           '${operation.name} does not accept one; only '
-              'textToSpeech.generate, speechToText.transcribe and '
+              'textToSpeech.generate, textToSpeech.jobs.create, '
+              'speechToText.transcribe, speechToText.jobs.create and '
               'soundCleaning.clean do',
         );
       }

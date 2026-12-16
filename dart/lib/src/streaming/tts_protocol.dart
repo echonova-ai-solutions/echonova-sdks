@@ -59,6 +59,7 @@ final class SynthesisOptions {
     this.numSteps,
     this.tashkeel,
     this.normalize,
+    this.expressiveness,
     this.extraBody,
   });
 
@@ -81,6 +82,10 @@ final class SynthesisOptions {
   /// them.
   final bool? normalize;
 
+  /// How strongly the emotions tagged in the text are performed (0 to 3).
+  /// Text without an emotion tag sounds the same at any value.
+  final int? expressiveness;
+
   /// Extra fields sent as they are, for options newer than this SDK.
   final Map<String, Object?>? extraBody;
 
@@ -92,6 +97,7 @@ final class SynthesisOptions {
         numSteps: numSteps ?? defaults.numSteps,
         tashkeel: tashkeel ?? defaults.tashkeel,
         normalize: normalize ?? defaults.normalize,
+        expressiveness: expressiveness ?? defaults.expressiveness,
         extraBody: extraBody ?? defaults.extraBody,
       );
 }
@@ -433,6 +439,8 @@ final class TtsProtocol {
       if (merged.numSteps != null) 'numSteps': merged.numSteps,
       if (merged.tashkeel != null) 'tashkeel': merged.tashkeel,
       if (merged.normalize != null) 'normalize': merged.normalize,
+      if (merged.expressiveness != null)
+        'expressiveness': merged.expressiveness,
       ...?merged.extraBody,
     };
     return SynthesisCore(requestId, frame, encodeJson(frame), origin, now);

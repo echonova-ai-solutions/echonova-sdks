@@ -106,7 +106,8 @@ export class APIConnectionError extends EchoNovaError {
   readonly retryDisabledReason: string | null;
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
-   * `speechToText.transcribe` and `soundCleaning.clean`; `undefined` elsewhere.
+   * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`
+   * and `soundCleaning.clean`; `undefined` elsewhere.
    * Send the request again with it (`idempotencyKey` in the request options) to
    * get the first result without a second charge.
    */
@@ -217,7 +218,8 @@ export class APIStatusError extends EchoNovaError {
   readonly retryDisabledReason: string | null;
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
-   * `speechToText.transcribe` and `soundCleaning.clean`; `undefined` elsewhere.
+   * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`
+   * and `soundCleaning.clean`; `undefined` elsewhere.
    * Send the request again with it (`idempotencyKey` in the request options) to
    * get the first result without a second charge.
    */

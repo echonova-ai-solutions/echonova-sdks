@@ -4,8 +4,8 @@ text_to_speech.generate sends an Idempotency-Key, so the SDK retries it safely
 after a lost response or a server error. If it still fails, sending it again with
 the same key returns the first result, without a second charge.
 
-(Async job creation takes no key. A lost response there may mean it ran and was
-charged, so the SDK never sends it again; see find_candidates() in the README.)
+(agents.sessions.start takes no key. A lost response there may mean a session
+started, so the SDK never sends it again.)
 
     ECHONOVA_API_KEY=ek_... python examples/error_handling.py VOICE_ID
 """

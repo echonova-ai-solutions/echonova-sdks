@@ -42,6 +42,7 @@ def synthesis_options(
     num_steps: int | None,
     tashkeel: bool | None,
     normalize: bool | None,
+    expressiveness: int | None,
     extra_body: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
     return {
@@ -51,6 +52,7 @@ def synthesis_options(
         "num_steps": num_steps,
         "tashkeel": tashkeel,
         "normalize": normalize,
+        "expressiveness": expressiveness,
         "extra_body": dict(extra_body) if extra_body else None,
     }
 
@@ -272,6 +274,7 @@ class AsyncTtsSession:
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         extra_body: Mapping[str, Any] | None = None,
     ) -> AsyncSynthesis:
         """Speak ``text`` now, replacing whatever is running and dropping anything queued."""
@@ -282,6 +285,7 @@ class AsyncTtsSession:
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             extra_body=extra_body,
         )
         core = self._protocol.synthesize(text, options, self._clock())
@@ -298,6 +302,7 @@ class AsyncTtsSession:
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         extra_body: Mapping[str, Any] | None = None,
     ) -> AsyncSynthesis:
         """Queue ``text``. It is sent once everything before it has finished."""
@@ -308,6 +313,7 @@ class AsyncTtsSession:
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             extra_body=extra_body,
         )
         core = self._protocol.enqueue(text, options, self._clock())
@@ -334,6 +340,7 @@ class AsyncTtsSession:
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         deltas: bool | None = None,
     ) -> AsyncIterator[bytes]:
         """Speak text as one continuous PCM stream, sentence by sentence.
@@ -351,6 +358,7 @@ class AsyncTtsSession:
             "num_steps": num_steps,
             "tashkeel": tashkeel,
             "normalize": normalize,
+            "expressiveness": expressiveness,
         }
         handles: deque[AsyncSynthesis] = deque()
         feed_done = False
@@ -709,6 +717,7 @@ class TtsSession:
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         extra_body: Mapping[str, Any] | None = None,
     ) -> Synthesis:
         """Speak ``text`` now, replacing whatever is running and dropping anything queued."""
@@ -719,6 +728,7 @@ class TtsSession:
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             extra_body=extra_body,
         )
         with self._lock:
@@ -737,6 +747,7 @@ class TtsSession:
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         extra_body: Mapping[str, Any] | None = None,
     ) -> Synthesis:
         """Queue ``text``. It is sent once everything before it has finished."""
@@ -747,6 +758,7 @@ class TtsSession:
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             extra_body=extra_body,
         )
         with self._lock:
@@ -778,6 +790,7 @@ class TtsSession:
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         deltas: bool = False,
     ) -> Iterator[bytes]:
         """Speak text as one continuous PCM stream, sentence by sentence.
@@ -794,6 +807,7 @@ class TtsSession:
             "num_steps": num_steps,
             "tashkeel": tashkeel,
             "normalize": normalize,
+            "expressiveness": expressiveness,
         }
         handles: deque[Synthesis] = deque()
         state: dict[str, Any] = {"done": False, "error": None, "stop": False}

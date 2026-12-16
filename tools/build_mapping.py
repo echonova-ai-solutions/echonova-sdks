@@ -49,6 +49,9 @@ SDK_METHODS: dict[str, tuple[str, str]] = {
 # The agent-management API (agents, conversations, knowledge, tools, test runs, LLM models,
 # secrets) was added to the published spec on 2026-11-15 and is planned for the 0.1.0 releases.
 AGENTS_MANAGEMENT = "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+# Added to the published spec on 2026-12-16 (subscription, dialect classification,
+# live speech-to-text stream); not in the SDKs yet.
+NOT_YET = "added to the published spec on 2026-12-16; not in the SDKs yet"
 EXCLUDED: dict[str, str] = {
     "V1AgentsController_listAgents": AGENTS_MANAGEMENT,
     "V1AgentsWriteController_createAgent": AGENTS_MANAGEMENT,
@@ -82,6 +85,24 @@ EXCLUDED: dict[str, str] = {
     "V1ToolsController_getTool": AGENTS_MANAGEMENT,
     "V1ToolsController_listSecrets": AGENTS_MANAGEMENT,
     "V1ToolsController_listAuthConnections": AGENTS_MANAGEMENT,
+    "V1SubscriptionController_getSubscription": NOT_YET,
+    "V1DialectClassificationController_classify": NOT_YET,
+    "V1DialectClassificationController_listDialects": NOT_YET,
+    "V1DialectClassificationController_listJobs": NOT_YET,
+    "V1DialectClassificationController_getJob": NOT_YET,
+    "V1DialectClassificationController_deleteJob": NOT_YET,
+    "V1DialectClassificationController_getAudio": NOT_YET,
+}
+
+# Stream channels and messages deliberately not exposed yet, with the reason.
+EXCLUDED_CHANNELS: dict[str, str] = {
+    "sttLiveStream": NOT_YET,
+}
+EXCLUDED_STREAM_MESSAGES: dict[str, str] = {
+    "sttLiveSessionStarted": NOT_YET,
+    "sttTranscriptPartial": NOT_YET,
+    "sttLiveTranscript": NOT_YET,
+    "sttLiveEndSegment": NOT_YET,
 }
 
 # AsyncAPI message -> (python, typescript/dart) SDK surface
@@ -186,6 +207,9 @@ def main() -> int:
 
     messages = {}
     for message in asyncapi["components"]["messages"]:
+        if message in EXCLUDED_STREAM_MESSAGES:
+            messages[message] = {"excluded": EXCLUDED_STREAM_MESSAGES[message]}
+            continue
         if message not in STREAM_MESSAGES:
             problems.append(f"stream message {message} has no SDK surface")
             continue
@@ -193,7 +217,9 @@ def main() -> int:
         messages[message] = {"python": python_name, "ts": ts_name, "dart": ts_name}
 
     stream_query = []
-    for channel in asyncapi["channels"].values():
+    for channel_id, channel in asyncapi["channels"].items():
+        if channel_id in EXCLUDED_CHANNELS:
+            continue
         query = channel.get("bindings", {}).get("ws", {}).get("query", {})
         for prop in query.get("properties", {}):
             stream_query.append({"channel": channel["address"], "api": prop,

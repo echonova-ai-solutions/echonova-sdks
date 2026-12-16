@@ -239,6 +239,7 @@ final class TtsSession {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     Map<String, Object?>? extraBody,
   }) {
     final core = _protocol.synthesize(
@@ -250,6 +251,7 @@ final class TtsSession {
         numSteps: numSteps,
         tashkeel: tashkeel,
         normalize: normalize,
+        expressiveness: expressiveness,
         extraBody: extraBody,
       ),
       _clock(),
@@ -269,6 +271,7 @@ final class TtsSession {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     Map<String, Object?>? extraBody,
   }) {
     final core = _protocol.enqueue(
@@ -280,6 +283,7 @@ final class TtsSession {
         numSteps: numSteps,
         tashkeel: tashkeel,
         normalize: normalize,
+        expressiveness: expressiveness,
         extraBody: extraBody,
       ),
       _clock(),
@@ -319,6 +323,7 @@ final class TtsSession {
     int? numSteps,
     bool? tashkeel,
     bool? normalize,
+    int? expressiveness,
     bool? deltas,
   }) {
     if (texts is! String && texts is! Iterable<String> && texts is! Stream) {
@@ -389,6 +394,7 @@ final class TtsSession {
             numSteps: numSteps,
             tashkeel: tashkeel,
             normalize: normalize,
+            expressiveness: expressiveness,
           ));
         }
       } on Object catch (error, stack) {
