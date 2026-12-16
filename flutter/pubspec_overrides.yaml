@@ -1,0 +1,6 @@
+# Monorepo development: use the core package from this checkout. Pub reads
+# this file only in the package you run it in, so apps that depend on
+# echonova_ai_flutter get echonova_ai from pub.dev as pubspec.yaml says.
+dependency_overrides:
+  echonova_ai:
+    path: ../dart
