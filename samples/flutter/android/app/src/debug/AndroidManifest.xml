@@ -4,4 +4,7 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug builds only: lets a phone reach a reference proxy on your network over
+         plain http (http://192.168.x.x:8080/echonova). Release builds need https. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

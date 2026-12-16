@@ -1,4 +1,5 @@
-/// The app shell: two screens, Text to Speech and Speech to Text.
+/// The app shell: three screens, Text to Speech, Speech to Text and an
+/// interview call with an agent.
 library;
 
 import 'dart:async';
@@ -6,6 +7,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'audio/microphone.dart';
+import 'interview/interview_call.dart';
+import 'interview/interview_controller.dart';
+import 'interview/interview_page.dart';
 import 'audio/pcm_player.dart';
 import 'speech_service.dart';
 import 'stt/stt_controller.dart';
@@ -22,6 +26,8 @@ class EchoNovaSampleApp extends StatefulWidget {
     required this.speech,
     required this.createPlayer,
     required this.createMicrophone,
+    required this.startInterviewCall,
+    required this.interviewSettings,
   });
 
   /// The proxy the app calls, shown to the user.
@@ -36,6 +42,12 @@ class EchoNovaSampleApp extends StatefulWidget {
   /// Creates the microphone.
   final Microphone Function() createMicrophone;
 
+  /// Starts an interview call, or a fake one in tests.
+  final StartInterviewCall startInterviewCall;
+
+  /// The interview screen's starting connection settings.
+  final InterviewSettings interviewSettings;
+
   @override
   State<EchoNovaSampleApp> createState() => _EchoNovaSampleAppState();
 }
@@ -43,7 +55,10 @@ class EchoNovaSampleApp extends StatefulWidget {
 class _EchoNovaSampleAppState extends State<EchoNovaSampleApp> {
   late final TtsController _tts;
   late final SttController _stt;
+  late final InterviewController _interview;
   int _screen = 0;
+
+  static const _titles = ['Text to Speech', 'Speech to Text', 'Interview'];
 
   @override
   void initState() {
@@ -53,6 +68,10 @@ class _EchoNovaSampleAppState extends State<EchoNovaSampleApp> {
       speech: widget.speech,
       microphone: widget.createMicrophone(),
     );
+    _interview = InterviewController(
+      startCall: widget.startInterviewCall,
+      settings: widget.interviewSettings,
+    );
     unawaited(_tts.loadVoices());
   }
 
@@ -60,6 +79,7 @@ class _EchoNovaSampleAppState extends State<EchoNovaSampleApp> {
   void dispose() {
     _tts.dispose();
     _stt.dispose();
+    _interview.dispose();
     widget.speech.close();
     super.dispose();
   }
@@ -67,7 +87,11 @@ class _EchoNovaSampleAppState extends State<EchoNovaSampleApp> {
   void _select(int screen) {
     // Leaving a screen stops it, so nothing plays or listens out of sight.
     if (screen != _screen) {
-      unawaited(_screen == 0 ? _tts.stop() : _stt.stop());
+      unawaited(switch (_screen) {
+        0 => _tts.stop(),
+        1 => _stt.stop(),
+        _ => _interview.hangUp(),
+      });
     }
     setState(() => _screen = screen);
   }
@@ -83,7 +107,7 @@ class _EchoNovaSampleAppState extends State<EchoNovaSampleApp> {
       ),
       home: Scaffold(
         appBar: AppBar(
-          title: Text(_screen == 0 ? 'Text to Speech' : 'Speech to Text'),
+          title: Text(_titles[_screen]),
           bottom: PreferredSize(
             preferredSize: const Size.fromHeight(24),
             child: Padding(
@@ -102,6 +126,7 @@ class _EchoNovaSampleAppState extends State<EchoNovaSampleApp> {
             children: [
               TtsPage(controller: _tts),
               SttPage(controller: _stt),
+              InterviewPage(controller: _interview),
             ],
           ),
         ),
@@ -118,6 +143,11 @@ class _EchoNovaSampleAppState extends State<EchoNovaSampleApp> {
               icon: Icon(Icons.mic_none),
               selectedIcon: Icon(Icons.mic),
               label: 'Speech to Text',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.support_agent_outlined),
+              selectedIcon: Icon(Icons.support_agent),
+              label: 'Interview',
             ),
           ],
         ),

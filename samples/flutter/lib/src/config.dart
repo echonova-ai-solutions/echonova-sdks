@@ -45,8 +45,8 @@ final class AppConfig {
   );
 
   /// Checks the values. With no [proxyUrl], uses a reference proxy running
-  /// on this computer (see [localProxyUrl]).
-  @visibleForTesting
+  /// on this computer (see [localProxyUrl]). The interview screen uses it
+  /// for the connection settings typed on screen.
   factory AppConfig.parse({
     required String proxyUrl,
     required String demoToken,

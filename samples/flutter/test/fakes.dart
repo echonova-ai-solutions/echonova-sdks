@@ -1,12 +1,15 @@
-// Fakes for the SDK surface (SpeechService), the player and the microphone.
+// Fakes for the SDK surface (SpeechService, InterviewCall), the player and the
+// microphone.
 // Nothing here touches the network or an audio device.
 
 import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:echonova_ai/echonova_ai.dart';
+import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 import 'package:echonova_sample/src/audio/microphone.dart';
 import 'package:echonova_sample/src/audio/pcm_player.dart';
+import 'package:echonova_sample/src/interview/interview_call.dart';
 import 'package:echonova_sample/src/speech_service.dart';
 
 final List<Voice> testVoices = [
@@ -335,4 +338,58 @@ List<int> pcm(int samples, {int value = 0}) {
     data.setInt16(i * 2, value, Endian.little);
   }
   return data.buffer.asUint8List();
+}
+
+/// A call the test plays the agent in.
+class FakeInterviewCall implements InterviewCall {
+  final _events = StreamController<CallEvent>();
+  bool micEnabled = false;
+  int hangUps = 0;
+
+  /// The client tools the screen offered, by name.
+  late final Map<String, ClientTool> tools;
+
+  @override
+  Stream<CallEvent> get events => _events.stream;
+
+  @override
+  bool get isMicrophoneEnabled => micEnabled;
+
+  @override
+  Future<void> setMicrophoneEnabled(bool enabled) async => micEnabled = enabled;
+
+  @override
+  Future<void> hangUp() async {
+    hangUps++;
+    if (!_events.isClosed) {
+      emit(CallEnded(DateTime(2026), reason: CallEndReason.userLeft));
+      await _events.close();
+    }
+  }
+
+  void emit(CallEvent event) => _events.add(event);
+
+  Future<void> end(CallEndReason reason) async {
+    emit(CallEnded(DateTime(2026), reason: reason));
+    await _events.close();
+  }
+}
+
+/// Starts [FakeInterviewCall]s, or fails with [error].
+class FakeInterviewStarter {
+  final List<FakeInterviewCall> calls = [];
+  final List<InterviewSettings> settings = [];
+  Object? error;
+
+  Future<InterviewCall> call(
+    InterviewSettings settings,
+    AgentSessionConfig config,
+  ) async {
+    this.settings.add(settings);
+    if (error != null) throw error!;
+    final call = FakeInterviewCall()
+      ..tools = {for (final tool in config.clientTools) tool.name: tool};
+    calls.add(call);
+    return call;
+  }
 }

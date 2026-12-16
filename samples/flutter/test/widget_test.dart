@@ -1,6 +1,7 @@
 // A smoke test of the whole app on fakes: voices, speak, transcribe.
 
 import 'package:echonova_sample/src/app.dart';
+import 'package:echonova_sample/src/interview/interview_call.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,6 +25,12 @@ void main() {
         speech: speech,
         createPlayer: () => player,
         createMicrophone: () => microphone,
+        startInterviewCall: FakeInterviewStarter().call,
+        interviewSettings: const InterviewSettings(
+          proxyUrl: 'http://127.0.0.1:8080/echonova',
+          demoToken: '',
+          agentId: 'agt_1',
+        ),
       ),
     );
     await tester.pumpAndSettle();

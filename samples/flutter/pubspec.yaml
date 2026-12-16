@@ -1,7 +1,8 @@
 name: echonova_sample
 description: >-
   EchoNova Flutter sample: Text to Speech and Speech to Text streaming on
-  Android, iOS and the web, through your own backend proxy.
+  Android, iOS and the web, and an interview voice call with an agent, through
+  your own backend proxy.
 publish_to: none
 version: 0.1.0+1
 
@@ -12,6 +13,9 @@ environment:
 dependencies:
   echonova_ai:
     path: ../../dart
+  # Voice calls with agents (the Interview screen).
+  echonova_ai_flutter:
+    path: ../../flutter
   flutter:
     sdk: flutter
   # Text to Speech playback on Android and iOS: raw PCM16 fed as it arrives.
@@ -22,6 +26,11 @@ dependencies:
   record: ^7.1.2
   # Text to Speech playback on the web (Web Audio).
   web: ^1.1.0
+
+# echonova_ai_flutter asks for echonova_ai from pub.dev; use this checkout's.
+dependency_overrides:
+  echonova_ai:
+    path: ../../dart
 
 dev_dependencies:
   fake_async: ^1.3.0
