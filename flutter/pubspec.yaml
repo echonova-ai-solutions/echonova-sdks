@@ -1,0 +1,33 @@
+name: echonova_ai_flutter
+description: >-
+  Voice calls with EchoNova agents in Flutter apps: joins the call, plays the
+  agent, gates the microphone, types the agent's events and answers client
+  tools. Builds on the echonova_ai package.
+version: 0.0.1
+repository: https://github.com/echonova-ai-solutions/echonova-sdks/tree/main/flutter
+issue_tracker: https://github.com/echonova-ai-solutions/echonova-sdks/issues
+homepage: https://echonova.ai
+documentation: https://echonova.ai/docs/developers
+topics:
+  - voice
+  - agents
+  - speech
+  - arabic
+
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.38.0"
+
+dependencies:
+  echonova_ai: ^0.0.3
+  flutter:
+    sdk: flutter
+  livekit_client: ^2.15.0
+  meta: ^1.15.0
+
+dev_dependencies:
+  fake_async: ^1.3.0
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  http: ^1.5.0

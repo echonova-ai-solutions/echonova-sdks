@@ -17,8 +17,9 @@ For a bug fix or a small improvement, open a pull request. For anything larger, 
 ```text
 spec/             the shared contract: vendored API specs, error rules, mapping, fixtures
 python/           Python SDK (PyPI: echonova)
-js/               JavaScript/TypeScript SDK (npm: echonova)
-dart/             Dart/Flutter SDK (pub.dev: echonova)
+js/               JavaScript/TypeScript SDK (npm: @echonova/ai)
+dart/             Dart/Flutter SDK (pub.dev: echonova_ai)
+flutter/          Flutter voice call client for agents (echonova_ai_flutter)
 proxy-examples/   reference backend proxies (FastAPI, Express)
 tools/            spec sync, generators, the traffic recorder, publishing checks
 docs/             architecture decision records and shared guides
@@ -64,6 +65,26 @@ dart pub get
 dart test
 dart analyze
 dart format --output=none --set-exit-if-changed .
+```
+
+### Flutter call client
+
+Requires Flutter 3.38 or later. To build against the core package in this checkout rather than the one on pub.dev, create `flutter/pubspec_overrides.yaml` (git-ignored; CI writes the same file):
+
+```yaml
+dependency_overrides:
+  echonova_ai:
+    path: ../dart
+```
+
+Then:
+
+```bash
+cd flutter
+flutter pub get
+flutter test
+flutter analyze
+dart format --output=none --set-exit-if-changed lib test
 ```
 
 ### Reference proxies

@@ -33,7 +33,8 @@ AREAS: dict[str, list[str]] = {
     "dart": ["dart/*", *SDKS],
     # Code samples are type-checked against all three SDKs; the API references build from them.
     "docs": ["*.md", "docs/*", "python/*", "js/*", "dart/*", *SDKS],
-    "flutter": ["samples/flutter/*", "dart/*", *SDKS],
+    "flutter": ["samples/flutter/*", "flutter/*", "dart/*", *SDKS],  # the sample app
+    "flutter_package": ["flutter/*", "dart/*", *SDKS],
     "fastapi": ["proxy-examples/fastapi/*"],
     "express": ["proxy-examples/express/*"],
     "workflows": [".github/workflows/*", ".github/actions/*"],

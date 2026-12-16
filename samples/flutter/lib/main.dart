@@ -8,6 +8,7 @@ import 'src/app.dart';
 import 'src/audio/microphone.dart';
 import 'src/audio/pcm_player.dart';
 import 'src/config.dart';
+import 'src/interview/interview_call.dart';
 import 'src/proxy_auth.dart';
 import 'src/speech_service.dart';
 
@@ -33,6 +34,12 @@ void main() {
       speech: EchoNovaSpeechService(client),
       createPlayer: createPcmPlayer,
       createMicrophone: RecordMicrophone.new,
+      startInterviewCall: startEchoNovaCall,
+      interviewSettings: InterviewSettings(
+        proxyUrl: config.proxyUrl.toString(),
+        demoToken: config.demoToken,
+        agentId: const String.fromEnvironment('ECHONOVA_AGENT_ID'),
+      ),
     ),
   );
 }
