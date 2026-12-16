@@ -87,11 +87,17 @@ Apps that can set headers (server-side, mobile, desktop) just send their `Author
 
 ## What the proxy does
 
-**Forwards only the EchoNova speech API (an allow-list, never an open proxy).**
-- 13 REST routes of Text to Speech, Speech to Text and Sound Cleaning, each with its own method. A test checks the list against [`spec/openapi.json`](../spec/openapi.json).
+**Forwards only the EchoNova speech API and agent calls (an allow-list, never an open proxy).**
+- 13 REST routes of Text to Speech, Speech to Text and Sound Cleaning, and the 3 agent session routes (start, get, end), each with its own method. A test checks the list against [`spec/openapi.json`](../spec/openapi.json).
 - The three job lists (`GET /v1/text-to-speech/jobs`, `/v1/speech-to-text/jobs`, `/v1/sound-cleaning/jobs`) are left out on purpose: every user's calls reach EchoNova with the same key, so a list would show each user everyone's jobs. `jobs.list()` and `find_candidates()` / `findCandidates()` therefore get `404` through the proxy. `generate`, `transcribe` and `clean` still retry safely, with their `Idempotency-Key`. To show a user their jobs, list them from your own records (see the `jobs` store below).
 - The 2 streams: `/v1/text-to-speech/stream` and `/v1/speech-to-text/stream`. Only the documented Speech to Text query parameters (`sample_rate`, `language`, `encoding`) are passed on.
-- Widget tickets (`POST /v1/widgets/{publicId}/tickets`) and agent sessions (`/v1/agents/{agentId}/sessions...`) are left out on purpose. Your backend calls them directly, after deciding which of your users may start a session: starting one spends workspace credits and returns a room token for that user.
+- Agent sessions, for voice calls in apps (`client.agents.sessions.connect` in the Flutter package):
+  - forwarded only for the agents you list in `ECHONOVA_AGENT_IDS`, none by default;
+  - a session is only its starter's to read or end, like a job; anyone else gets the API's `404 Session not found`;
+  - the start body keeps only the fields apps may set (today `channel`), so an app can't pass other settings upstream.
+
+  Starting a session spends workspace credits and returns a room token, which goes only to the app that started it. Keep the request quota in mind: each start is one call.
+- Widget tickets (`POST /v1/widgets/{publicId}/tickets`) are left out on purpose. Your backend mints them directly for a visitor.
 - Anything else is `404`. A known route with the wrong method is `405`, with an `Allow` header. Path parameters must be a single plain segment (`[A-Za-z0-9_-]`), so an encoded `../` can't reach another route.
 
 **Authenticates your user, then applies a quota.** Both are hooks you replace (see each proxy's README):
@@ -163,6 +169,7 @@ Errors the proxy produces itself use the EchoNova error shape, `{"data": null, "
 | `PROXY_MAX_STREAMS_PER_USER` | `2` | Demo quota: concurrent streams per user. |
 | `PROXY_MAX_STREAMS_TOTAL` | `10` | Demo quota: concurrent streams for the whole proxy. |
 | `PROXY_MAX_UPLOAD_BYTES` | `167772160` (160 MiB) | Largest request body accepted. |
+| `ECHONOVA_AGENT_IDS` | none | Comma-separated agent IDs whose sessions apps may start, read and end. Without it, the agent session routes answer `404`. |
 | `HOST`, `PORT` | `127.0.0.1`, `8080` | Where the proxy listens. Use `HOST=0.0.0.0` in a container. |
 
 ## Security checklist
@@ -171,7 +178,8 @@ Before you deploy:
 
 - [ ] **Allow-list:** delete the routes your app doesn't use from the route table. Never add a catch-all route.
 - [ ] **User auth:** replace the demo `authenticate` hook with your real session or token check. Unset `PROXY_DEMO_TOKEN`.
-- [ ] **Job ownership:** replace `InMemoryJobOwners` with a store in your database, so every instance knows who owns each job and nothing is forgotten on restart. Never add the job list routes back: list a user's jobs from your own records.
+- [ ] **Job ownership:** replace `InMemoryJobOwners` with a store in your database, so every instance knows who owns each job and agent session, and nothing is forgotten on restart. Never add the job list routes back: list a user's jobs from your own records.
+- [ ] **Agents:** list only the agents your app calls in `ECHONOVA_AGENT_IDS`, and decide in `authenticate` (or the quota) which users may start a call.
 - [ ] **Quotas:** set limits that match what one user should be able to spend. With more than one proxy instance, move the counters to a shared store (Redis, your database). Remember the workspace-wide limit of 10 concurrent streams.
 - [ ] **Origins:** list your exact web origins in `PROXY_ALLOWED_ORIGINS`. Never use a wildcard. Set session cookies with `Secure`, `HttpOnly` and `SameSite=Lax` (or `Strict`).
 - [ ] **HTTPS only:** serve the proxy over HTTPS and the streams over `wss://`, behind a load balancer or reverse proxy that terminates TLS. Allow long requests (several minutes) and long-lived WebSockets (up to 30 minutes) there.
