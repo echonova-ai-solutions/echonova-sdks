@@ -52,11 +52,19 @@ def _speech_body(
     num_steps: int | None,
     tashkeel: bool | None,
     normalize: bool | None,
+    expressiveness: int | None,
 ) -> dict[str, Any]:
     return {
         "text": text,
         "voiceId": voice_id,
-        **compact(speed=speed, cfg=cfg, numSteps=num_steps, tashkeel=tashkeel, normalize=normalize),
+        **compact(
+            speed=speed,
+            cfg=cfg,
+            numSteps=num_steps,
+            tashkeel=tashkeel,
+            normalize=normalize,
+            expressiveness=expressiveness,
+        ),
     }
 
 
@@ -99,12 +107,29 @@ class TtsJobs(SyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
+        idempotency_key: str | None = None,
+        wait_timeout: float | None = None,
         **options: Unpack[RequestOptions],
     ) -> JobInitiated:
-        """Start an async synthesis job. Get the result with ``wait()`` or a ``job.completed`` webhook."""
-        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize)
+        """Start an async synthesis job. Get the result with ``wait()`` or a ``job.completed`` webhook.
+
+        Every call sends an Idempotency-Key, so it is retried safely after a lost response
+        or a server error. Pass your own ``idempotency_key`` to send the same request again
+        later (within 24 hours) and get the first job, never a second charge. While an earlier
+        request with the same key still runs, it sends the call again every 5 s, for up to
+        ``wait_timeout`` seconds (1,200 by default, and never past ``deadline``).
+        """
+        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize, expressiveness)
         return self._client._request(
-            RequestSpec(ops.TTS_JOBS_CREATE, json=body, options=options), model_parser(JobInitiated)
+            RequestSpec(
+                ops.TTS_JOBS_CREATE,
+                json=body,
+                options=options,
+                idempotency_key=idempotency_key,
+                in_progress_wait=check_wait_timeout(wait_timeout),
+            ),
+            model_parser(JobInitiated),
         )
 
     def get(self, job_id: JobRef, **options: Unpack[RequestOptions]) -> TtsJob:
@@ -200,6 +225,7 @@ class TextToSpeech(SyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         idempotency_key: str | None = None,
         wait_timeout: float | None = None,
         **options: Unpack[RequestOptions],
@@ -214,7 +240,7 @@ class TextToSpeech(SyncResource):
         it sends the call again every 5 s. It waits up to ``wait_timeout`` seconds in all
         (1,200 by default, and never past ``deadline``).
         """
-        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize)
+        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize, expressiveness)
         spec = _generate_spec(body, idempotency_key, wait_timeout, options)
         return self._client._request(spec, model_parser(TtsResult))
 
@@ -227,6 +253,7 @@ class TextToSpeech(SyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         wait_for_slot: float | None = None,
     ) -> TtsSession:
         """Open a streaming Text to Speech session. The options apply to every synthesis on it.
@@ -244,6 +271,7 @@ class TextToSpeech(SyncResource):
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             wait_for_slot=wait_for_slot,
         )
 
@@ -257,6 +285,7 @@ class TextToSpeech(SyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         wait_for_slot: float | None = None,
     ) -> Audio:
         """Synthesize ``text`` over a stream and return the PCM audio (lower latency than ``generate``)."""
@@ -271,6 +300,7 @@ class TextToSpeech(SyncResource):
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             wait_for_slot=wait_for_slot,
         )
 
@@ -295,12 +325,29 @@ class AsyncTtsJobs(AsyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
+        idempotency_key: str | None = None,
+        wait_timeout: float | None = None,
         **options: Unpack[RequestOptions],
     ) -> JobInitiated:
-        """Start an async synthesis job. Get the result with ``wait()`` or a ``job.completed`` webhook."""
-        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize)
+        """Start an async synthesis job. Get the result with ``wait()`` or a ``job.completed`` webhook.
+
+        Every call sends an Idempotency-Key, so it is retried safely after a lost response
+        or a server error. Pass your own ``idempotency_key`` to send the same request again
+        later (within 24 hours) and get the first job, never a second charge. While an earlier
+        request with the same key still runs, it sends the call again every 5 s, for up to
+        ``wait_timeout`` seconds (1,200 by default, and never past ``deadline``).
+        """
+        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize, expressiveness)
         return await self._client._request(
-            RequestSpec(ops.TTS_JOBS_CREATE, json=body, options=options), model_parser(JobInitiated)
+            RequestSpec(
+                ops.TTS_JOBS_CREATE,
+                json=body,
+                options=options,
+                idempotency_key=idempotency_key,
+                in_progress_wait=check_wait_timeout(wait_timeout),
+            ),
+            model_parser(JobInitiated),
         )
 
     async def get(self, job_id: JobRef, **options: Unpack[RequestOptions]) -> TtsJob:
@@ -397,6 +444,7 @@ class AsyncTextToSpeech(AsyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         idempotency_key: str | None = None,
         wait_timeout: float | None = None,
         **options: Unpack[RequestOptions],
@@ -411,7 +459,7 @@ class AsyncTextToSpeech(AsyncResource):
         it sends the call again every 5 s. It waits up to ``wait_timeout`` seconds in all
         (1,200 by default, and never past ``deadline``).
         """
-        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize)
+        body = _speech_body(text, voice_id, speed, cfg, num_steps, tashkeel, normalize, expressiveness)
         spec = _generate_spec(body, idempotency_key, wait_timeout, options)
         return await self._client._request(spec, model_parser(TtsResult))
 
@@ -424,6 +472,7 @@ class AsyncTextToSpeech(AsyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         wait_for_slot: float | None = None,
     ) -> AsyncConnecting[AsyncTtsSession]:
         """Open a streaming Text to Speech session: ``async with client.text_to_speech.connect(...) as tts``.
@@ -441,6 +490,7 @@ class AsyncTextToSpeech(AsyncResource):
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             wait_for_slot=wait_for_slot,
         )
 
@@ -454,6 +504,7 @@ class AsyncTextToSpeech(AsyncResource):
         num_steps: int | None = None,
         tashkeel: bool | None = None,
         normalize: bool | None = None,
+        expressiveness: int | None = None,
         wait_for_slot: float | None = None,
     ) -> Audio:
         """Synthesize ``text`` over a stream and return the PCM audio (lower latency than ``generate``)."""
@@ -468,6 +519,7 @@ class AsyncTextToSpeech(AsyncResource):
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             wait_for_slot=wait_for_slot,
         )
 

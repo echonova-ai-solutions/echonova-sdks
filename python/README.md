@@ -264,6 +264,7 @@ client = echonova.EchoNova()
 text = "أهلاً بك في إيكونوڤا"
 voice_id = "..."  # a voice ID from client.text_to_speech.voices.list()
 key = str(uuid.uuid4())  # optional: your own key, kept with the request, to retry it after a restart
+agent_id = "..."  # your agent's ID
 
 try:
     client.text_to_speech.generate(text, voice_id=voice_id, idempotency_key=key)
@@ -279,17 +280,19 @@ except echonova.APIStatusError as e:
     print(e.status_code, e.error_message, e.request_id)
 
 try:
-    job = client.text_to_speech.jobs.create(text, voice_id=voice_id)  # takes no key
+    session = client.agents.sessions.start(agent_id)  # takes no key
 except echonova.APIConnectionError as e:
-    if e.may_have_executed is not False and e.sent_at:  # True or None (unknown): it may have run and been charged
-        candidates = client.text_to_speech.jobs.find_candidates(e.sent_at, text=text)
+    if e.may_have_executed is not False:  # True or None (unknown): a session may have started
+        ...  # don't start another blindly: a second session would run alongside the first
 ```
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff.
 
-`text_to_speech.generate`, `speech_to_text.transcribe` and `sound_cleaning.clean` send an `Idempotency-Key`: a new one for each call (or yours, from `idempotency_key=`), the same on every retry of that call. Within 24 hours, the API answers a repeated key with the first result and charges once, so the SDK also retries these calls after a lost response or a `500`, `502`, `503` or `504`. Their errors carry `idempotency_key`: sending the call again with it, from any process, returns the first result without a second charge. `RequestInProgressError` (`409`) means the first request with the key was still running when `wait_timeout` ran out ([Long synchronous calls](#long-synchronous-calls)): send it again later with the same key. A key already used for a different request raises `InvalidRequestError` (`409`), and is never retried.
+`text_to_speech.generate`, `speech_to_text.transcribe`, `sound_cleaning.clean` and both `jobs.create` send an `Idempotency-Key`: a new one for each call (or yours, from `idempotency_key=`), the same on every retry of that call. Within 24 hours, the API answers a repeated key with the first result and charges once, so the SDK also retries these calls after a lost response or a `500`, `502`, `503` or `504`. Their errors carry `idempotency_key`: sending the call again with it, from any process, returns the first result without a second charge. `RequestInProgressError` (`409`) means the first request with the key was still running when `wait_timeout` ran out ([Long synchronous calls](#long-synchronous-calls)): send it again later with the same key. A key already used for a different request raises `InvalidRequestError` (`409`), and is never retried.
 
-Other POSTs take no key, so the SDK **never resends one that may already have run**: a second attempt could be charged again. That covers async job creation (`jobs.create`) and `agents.sessions.start`. Such errors carry `may_have_executed=True` and `sent_at`; `find_candidates()` lists the jobs created since then so you can decide (skipping jobs made on a stream). It never picks one for you.
+`agents.sessions.start` takes no key, so the SDK **never resends a start that may already have run**: a second attempt would open a second session. Its errors carry `may_have_executed=True` and `sent_at`.
+
+To recover a job without its key, `jobs.find_candidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
 
 After a `429` with `Retry-After`, the client holds further calls to that endpoint until the wait is over, instead of sending more.
 

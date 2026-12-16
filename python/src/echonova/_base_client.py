@@ -110,6 +110,7 @@ class RequestSpec:
     options: Mapping[str, Any] = field(default_factory=dict)
     idempotency_key: str | None = None  # the caller's key; None makes a new one when the operation accepts keys
     processing: Processing | None = None  # how to wait out a 202, for an operation that can answer one
+    in_progress_wait: float | None = None  # seconds to wait out a 409 in progress, for a keyed call without a 202
 
 
 def read_error_body(response: httpx.Response) -> None:
@@ -652,7 +653,7 @@ class BaseClient(Generic[HttpT]):
                     raise protocol_error from exc
                 assert processing is not None  # every other 2xx has returned or raised
                 if wait_until is None:
-                    wait_until = self._wait_until(processing, deadline_at)
+                    wait_until = self._wait_until(processing.timeout, deadline_at)
                 outcome = yield from self._processing_flow(spec, processing, job_id, wait_until, raw=raw)
                 return outcome
 
@@ -680,11 +681,12 @@ class BaseClient(Generic[HttpT]):
             )
             if rule.blocks_bucket and retry_after is not None:
                 self._limits.tracker.block(bucket, retry_after)
-            if rule.error == "RequestInProgressError" and idempotency_key is not None and spec.processing is not None:
+            budget = spec.processing.timeout if spec.processing is not None else spec.in_progress_wait
+            if rule.error == "RequestInProgressError" and idempotency_key is not None and budget is not None:
                 # The first request with this key is still running, and will answer a resend once it ends.
                 # Resend every 5 s (or after Retry-After) within the wait budget, outside max_retries.
                 if wait_until is None:
-                    wait_until = self._wait_until(spec.processing, deadline_at)
+                    wait_until = self._wait_until(budget, deadline_at)
                 pause = max(IN_PROGRESS_INTERVAL, retry_after or 0.0)
                 if not replayable:
                     status_error.retry_disabled_reason = "body_not_replayable"
@@ -706,9 +708,9 @@ class BaseClient(Generic[HttpT]):
                 status_error.retry_disabled_reason = "body_not_replayable"
             raise status_error
 
-    def _wait_until(self, processing: Processing, deadline_at: float | None) -> float:
-        """When a call's wait budget ends: ``wait_timeout`` from now, never past the call's deadline."""
-        until = self._runtime.clock() + processing.timeout
+    def _wait_until(self, budget: float, deadline_at: float | None) -> float:
+        """When a call's wait budget ends: ``budget`` seconds from now, never past the call's deadline."""
+        until = self._runtime.clock() + budget
         return until if deadline_at is None else min(until, deadline_at)
 
     def _processing_flow(

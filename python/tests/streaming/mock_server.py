@@ -40,7 +40,18 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
-TTS_FIELDS = {"type", "requestId", "text", "voiceId", "speed", "cfg", "numSteps", "tashkeel", "normalize"}
+TTS_FIELDS = {
+    "type",
+    "requestId",
+    "text",
+    "voiceId",
+    "speed",
+    "cfg",
+    "numSteps",
+    "tashkeel",
+    "normalize",
+    "expressiveness",
+}
 MAX_FRAME = 65_536
 
 

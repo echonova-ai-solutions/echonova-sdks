@@ -40,7 +40,7 @@ def _op(
 
 # Read 240 s: above the 220 s after which the API answers 202 Processing, so the 202 arrives first (ADR 0014).
 TTS_GENERATE = _op("text_to_speech.generate", "POST", "/v1/text-to-speech/sync", read=240, idempotency_key=True)
-TTS_JOBS_CREATE = _op("text_to_speech.jobs.create", "POST", "/v1/text-to-speech")
+TTS_JOBS_CREATE = _op("text_to_speech.jobs.create", "POST", "/v1/text-to-speech", idempotency_key=True)
 TTS_VOICES_LIST = _op("text_to_speech.voices.list", "GET", "/v1/text-to-speech/voices")
 TTS_JOBS_LIST = _op("text_to_speech.jobs.list", "GET", "/v1/text-to-speech/jobs")
 TTS_JOBS_GET = _op("text_to_speech.jobs.get", "GET", "/v1/text-to-speech/jobs/{jobId}")
@@ -49,7 +49,9 @@ TTS_JOBS_DELETE = _op("text_to_speech.jobs.delete", "DELETE", "/v1/text-to-speec
 STT_TRANSCRIBE = _op(
     "speech_to_text.transcribe", "POST", "/v1/speech-to-text/sync", write=60, read=600, idempotency_key=True
 )
-STT_JOBS_CREATE = _op("speech_to_text.jobs.create", "POST", "/v1/speech-to-text", write=60, read=120)
+STT_JOBS_CREATE = _op(
+    "speech_to_text.jobs.create", "POST", "/v1/speech-to-text", write=60, read=120, idempotency_key=True
+)
 STT_JOBS_LIST = _op("speech_to_text.jobs.list", "GET", "/v1/speech-to-text/jobs")
 STT_JOBS_GET = _op("speech_to_text.jobs.get", "GET", "/v1/speech-to-text/jobs/{jobId}")
 STT_JOBS_DELETE = _op("speech_to_text.jobs.delete", "DELETE", "/v1/speech-to-text/jobs/{jobId}")

@@ -96,7 +96,7 @@ class APIConnectionError(EchoNovaError):
     it again. ``False`` means it definitely did not run. ``None`` means unknown.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean``): sending the call again with
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean`` and both ``jobs.create``): sending the call again with
     ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
     """
 
@@ -139,7 +139,7 @@ class APIStatusError(EchoNovaError):
     commas, because single messages can contain them.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean``): sending the call again with
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean`` and both ``jobs.create``): sending the call again with
     ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
     """
 

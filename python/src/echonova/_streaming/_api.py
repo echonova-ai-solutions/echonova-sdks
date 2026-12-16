@@ -54,6 +54,7 @@ def _tts_defaults(
     num_steps: int | None,
     tashkeel: bool | None,
     normalize: bool | None,
+    expressiveness: int | None,
 ) -> dict[str, Any]:
     defaults = synthesis_options(
         voice_id=None,
@@ -62,6 +63,7 @@ def _tts_defaults(
         num_steps=num_steps,
         tashkeel=tashkeel,
         normalize=normalize,
+        expressiveness=expressiveness,
         extra_body=None,
     )
     return {k: v for k, v in defaults.items() if v is not None}
@@ -79,13 +81,14 @@ def connect_tts(
     num_steps: int | None = None,
     tashkeel: bool | None = None,
     normalize: bool | None = None,
+    expressiveness: int | None = None,
     wait_for_slot: float | None = None,
 ) -> AsyncConnecting[AsyncTtsSession]:
     """Open a Text to Speech stream. The options given here apply to every synthesis on it."""
     session = AsyncTtsSession(
         options,
         voice_id=voice_id,
-        defaults=_tts_defaults(speed, cfg, num_steps, tashkeel, normalize),
+        defaults=_tts_defaults(speed, cfg, num_steps, tashkeel, normalize, expressiveness),
         wait_for_slot=wait_for_slot,
     )
     return AsyncConnecting(session._start)
@@ -100,13 +103,14 @@ def connect_tts_sync(
     num_steps: int | None = None,
     tashkeel: bool | None = None,
     normalize: bool | None = None,
+    expressiveness: int | None = None,
     wait_for_slot: float | None = None,
 ) -> TtsSession:
     """Open a Text to Speech stream (blocking)."""
     session = TtsSession(
         options,
         voice_id=voice_id,
-        defaults=_tts_defaults(speed, cfg, num_steps, tashkeel, normalize),
+        defaults=_tts_defaults(speed, cfg, num_steps, tashkeel, normalize, expressiveness),
         wait_for_slot=wait_for_slot,
     )
     return session._start()
@@ -122,6 +126,7 @@ async def speak(
     num_steps: int | None = None,
     tashkeel: bool | None = None,
     normalize: bool | None = None,
+    expressiveness: int | None = None,
     extra_body: Mapping[str, Any] | None = None,
     wait_for_slot: float | None = None,
 ) -> Audio:
@@ -134,6 +139,7 @@ async def speak(
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             extra_body=extra_body,
         )
         audio = await synthesis.collect()
@@ -151,6 +157,7 @@ def speak_sync(
     num_steps: int | None = None,
     tashkeel: bool | None = None,
     normalize: bool | None = None,
+    expressiveness: int | None = None,
     extra_body: Mapping[str, Any] | None = None,
     wait_for_slot: float | None = None,
 ) -> Audio:
@@ -163,6 +170,7 @@ def speak_sync(
             num_steps=num_steps,
             tashkeel=tashkeel,
             normalize=normalize,
+            expressiveness=expressiveness,
             extra_body=extra_body,
         )
         audio = synthesis.collect()
