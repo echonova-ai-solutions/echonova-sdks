@@ -157,7 +157,8 @@ base class APIConnectionException extends EchoNovaException {
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create` and `soundCleaning.clean`), or `null`.
+  /// `speechToText.jobs.create`, `soundCleaning.clean` and
+  /// `agents.sessions.start`), or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;
@@ -299,7 +300,8 @@ base class APIStatusException extends EchoNovaException {
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create` and `soundCleaning.clean`), or `null`.
+  /// `speechToText.jobs.create`, `soundCleaning.clean` and
+  /// `agents.sessions.start`), or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;
@@ -686,7 +688,8 @@ base class RateLimitException extends APIStatusException {
   String get _name => 'RateLimitException';
 }
 
-/// 429 `Too many concurrent streams`: the workspace has no free stream slot.
+/// The limit on what runs at once is reached: no free stream slot, or a busy
+/// agent (try again after [retryAfter]).
 base class ConcurrencyLimitException extends APIStatusException {
   /// Creates the exception. See [APIStatusException.new].
   ConcurrencyLimitException({

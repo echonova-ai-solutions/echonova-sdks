@@ -134,6 +134,11 @@ _ISO = re.compile(
 )
 
 
+def to_values(value: Any) -> dict[str, Any] | None:
+    """A JSON object of plain values, such as an agent's variables."""
+    return dict(value) if isinstance(value, dict) else None
+
+
 def to_datetime(value: Any) -> datetime | None:
     """Parse an ISO 8601 timestamp. A timestamp without an offset is read as UTC."""
     if isinstance(value, datetime):

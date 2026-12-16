@@ -1,5 +1,5 @@
 {
-  "$comment": "EchoNova webhook contract for the SDKs' verify helpers. The gateway's OpenAPI and AsyncAPI documents do not describe webhooks, so this file is maintained here, checked against the gateway's delivery code (Standard Webhooks v1 since 2026-11-10) and the public docs.",
+  "$comment": "EchoNova webhook contract for the SDKs' verify helpers. openapi.json lists every event's body under x-webhooks, but not the signing scheme, so this file is maintained here, checked against the gateway's delivery code (Standard Webhooks v1 since 2026-11-10) and the public docs.",
   "version": 2,
   "signing": {
     "scheme": "Standard Webhooks v1 (https://www.standardwebhooks.com)",
@@ -20,16 +20,18 @@
       "webhook-id is the delivery's id. It stays the same when a delivery is retried, so it is the dedupe key.",
       "Each delivery attempt is signed again with a new timestamp.",
       "X-Webhook-Event names the event but is not covered by the signature. The verifiers check that the body has the shape of the event it is sent as.",
-      "Rotating a secret in the portal keeps the previous one active for 24 hours, and the gateway signs with every active secret during that time. Verifiers also accept a list of secrets."
+      "Rotating a secret in the portal keeps the previous one active for 24 hours, and the gateway signs with every active secret during that time. Verifiers also accept a list of secrets.",
+      "session.* events and webhook.test also name themselves in the body: {type, timestamp, data}. The verifiers check that the type in the body is the event they were sent as."
     ]
   },
   "delivery": {
-    "attempts": 3,
+    "attempts": 8,
     "timeout_seconds": 10,
     "success": "any 2xx status",
     "redirects_followed": false,
     "delivery_id_header": "webhook-id",
-    "duplicates": "The same delivery can arrive more than once (retries). Deduplicate with webhook-id (dedupe_key)."
+    "duplicates": "The same delivery can arrive more than once: from retries, and when someone sends it again in the portal, up to 30 days later. webhook-id and the body stay the same; the timestamp and signature are new. Deduplicate with webhook-id (dedupe_key) and keep seen ids for 30 days.",
+    "retry_span_hours": 27
   },
   "events": {
     "job.completed": {
@@ -99,6 +101,58 @@
         "creditLimit": "number"
       },
       "optional": {},
+      "dedupe_key": [
+        "webhook-id"
+      ]
+    },
+    "session.ended": {
+      "envelope": {
+        "type": "the event name",
+        "timestamp": "ISO 8601 date-time"
+      },
+      "required": {
+        "data.session_id": "string",
+        "data.agent_id": "string",
+        "data.close_reason": "string (open: accept a value you do not know)"
+      },
+      "optional": {
+        "data.channel": "string|null",
+        "data.started_at": "ISO 8601 date-time",
+        "data.ended_at": "ISO 8601 date-time",
+        "data.duration_seconds": "number",
+        "data.recording_available": "boolean"
+      },
+      "dedupe_key": [
+        "webhook-id"
+      ]
+    },
+    "session.transcript_ready": {
+      "envelope": {
+        "type": "the event name",
+        "timestamp": "ISO 8601 date-time"
+      },
+      "required": {
+        "data.session_id": "string",
+        "data.agent_id": "string",
+        "data.transcript_url": "string (an API address: read it with the API key)"
+      },
+      "optional": {
+        "data.channel": "string|null",
+        "data.recording_available": "boolean"
+      },
+      "dedupe_key": [
+        "webhook-id"
+      ]
+    },
+    "webhook.test": {
+      "envelope": {
+        "type": "the event name",
+        "timestamp": "ISO 8601 date-time"
+      },
+      "required": {},
+      "optional": {
+        "data.message": "string"
+      },
       "dedupe_key": [
         "webhook-id"
       ]

@@ -46,14 +46,36 @@ export const SESSION_START_ROUTE = 'POST /v1/agents/{agentId}/sessions';
 export const AGENT_SESSIONS = 'agent-sessions';
 
 /**
- * The start-session fields an app may send; any other field is dropped before the call goes
- * upstream. Add new fields here once your app should be able to set them.
+ * The start-session fields an app may send; a start with any other field is refused. Remove the
+ * ones your backend should decide: an app user can send any value here. Left out on purpose:
+ * draft_workflow (testing) and call_type (avatar calls cost more).
  * @type {ReadonlySet<string>}
  */
-export const SESSION_START_FIELDS = new Set(['channel']);
+export const SESSION_START_FIELDS = new Set([
+  'channel',
+  'language',
+  'variables',
+  'first_message',
+  'idle_timeout_seconds',
+  'max_pause_seconds',
+  'client_tools',
+]);
 
-/** A start-session body is a small JSON object. */
-export const MAX_SESSION_START_BODY = 16 * 1024;
+/**
+ * The agent variables an app may set in `variables`; none by default. Your backend should set the ones that
+ * say who the user is (a customer id a tool acts on, say) from its own sign-in, never take them from the app:
+ * an app user can send any value. Names starting with `secret__` are refused even when listed.
+ * @type {ReadonlySet<string>}
+ */
+export const APP_VARIABLES = new Set([]);
+
+/** Variables with this prefix hold secrets for your tools: only your backend may set them. */
+export const SECRET_VARIABLE_PREFIX = 'secret__';
+
+/** A start-session body is a small JSON object; client tool definitions are its largest part. */
+export const MAX_SESSION_START_BODY = 64 * 1024;
+
+const NOT_AN_OBJECT = 'The request body must be a JSON object';
 
 export const AGENT_NOT_FOUND = 'Agent not found';
 export const SESSION_NOT_FOUND = 'Session not found';
@@ -138,26 +160,29 @@ export function sessionIdOf(template, path) {
 }
 
 /**
- * The start-session body with only SESSION_START_FIELDS, or null when it isn't a JSON object.
+ * The start-session body to send upstream, or why it is refused.
  * @param {Buffer} body
- * @returns {Buffer | null}
+ * @returns {{ body: Buffer } | { error: string }}
  */
 export function sessionStartBody(body) {
   const text = body.toString('utf8');
-  if (!text.trim()) return Buffer.from('{}');
+  if (!text.trim()) return { body: Buffer.from('{}') };
   let request;
   try {
     request = JSON.parse(text);
   } catch {
-    return null;
+    return { error: NOT_AN_OBJECT };
   }
-  if (request === null || typeof request !== 'object' || Array.isArray(request)) return null;
-  /** @type {Record<string, unknown>} */
-  const kept = {};
-  for (const [key, value] of Object.entries(request)) {
-    if (SESSION_START_FIELDS.has(key)) kept[key] = value;
-  }
-  return Buffer.from(JSON.stringify(kept));
+  if (request === null || typeof request !== 'object' || Array.isArray(request)) return { error: NOT_AN_OBJECT };
+  const refused = Object.keys(request).find((name) => !SESSION_START_FIELDS.has(name));
+  if (refused !== undefined) return { error: `${refused.slice(0, 64)} can't be set from the app` };
+  const variables = request.variables;
+  const names = variables !== null && typeof variables === 'object' ? Object.keys(variables) : [];
+  const refusedVariable = names.find((name) => !APP_VARIABLES.has(name) || name.startsWith(SECRET_VARIABLE_PREFIX));
+  if (refusedVariable !== undefined)
+    return { error: `variables.${refusedVariable.slice(0, 64)} can't be set from the app` };
+  // Serialised again, so upstream reads exactly the object checked here.
+  return { body: Buffer.from(JSON.stringify(request)) };
 }
 
 /**

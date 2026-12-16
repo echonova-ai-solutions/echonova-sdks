@@ -723,6 +723,22 @@
           "python": "ttl_seconds",
           "ts": "ttlSeconds",
           "dart": "ttlSeconds"
+        },
+        {
+          "api": "variables",
+          "in": "json",
+          "required": false,
+          "python": "variables",
+          "ts": "variables",
+          "dart": "variables"
+        },
+        {
+          "api": "first_message",
+          "in": "json",
+          "required": false,
+          "python": "first_message",
+          "ts": "firstMessage",
+          "dart": "firstMessage"
         }
       ],
       "idempotency_key": false
@@ -782,6 +798,11 @@
       "path": "/v1/agents/{agentId}/tools",
       "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
     },
+    "V1AgentsController_variableUsage": {
+      "method": "GET",
+      "path": "/v1/agents/{agentId}/variable-usage",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
     "V1AgentsController_listTestRuns": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/test-runs",
@@ -812,6 +833,11 @@
       "path": "/v1/llm/models",
       "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
     },
+    "V1AgentsWriteController_renameVariable": {
+      "method": "POST",
+      "path": "/v1/agents/{agentId}/variables/{name}/rename",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
     "V1AgentsWriteController_duplicateAgent": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/duplicate",
@@ -830,6 +856,11 @@
     "V1AgentsWriteController_attachTools": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/tools/attach",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentsWriteController_setToolAssignments": {
+      "method": "PUT",
+      "path": "/v1/agents/{agentId}/tools/{toolId}/assignments",
       "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
     },
     "V1AgentsWriteController_detachTools": {
@@ -852,6 +883,66 @@
       "path": "/v1/agents/{agentId}/rag",
       "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
     },
+    "V1AgentClientToolsController_list": {
+      "method": "GET",
+      "path": "/v1/agents/{agentId}/client-tools",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentClientToolsController_create": {
+      "method": "POST",
+      "path": "/v1/agents/{agentId}/client-tools",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentClientToolsController_update": {
+      "method": "PATCH",
+      "path": "/v1/agents/{agentId}/client-tools/{name}",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentClientToolsController_remove": {
+      "method": "DELETE",
+      "path": "/v1/agents/{agentId}/client-tools/{name}",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1GreetingPresetsController_list": {
+      "method": "GET",
+      "path": "/v1/agents/{agentId}/greeting-presets",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1GreetingPresetsController_put": {
+      "method": "PUT",
+      "path": "/v1/agents/{agentId}/greeting-presets/{key}",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1GreetingPresetsController_remove": {
+      "method": "DELETE",
+      "path": "/v1/agents/{agentId}/greeting-presets/{key}",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentWorkflowController_get": {
+      "method": "GET",
+      "path": "/v1/agents/{agentId}/workflow",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentWorkflowController_remove": {
+      "method": "DELETE",
+      "path": "/v1/agents/{agentId}/workflow",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentWorkflowController_saveDraft": {
+      "method": "PUT",
+      "path": "/v1/agents/{agentId}/workflow/draft",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentWorkflowController_publish": {
+      "method": "POST",
+      "path": "/v1/agents/{agentId}/workflow/publish",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
+    "V1AgentWorkflowController_discard": {
+      "method": "POST",
+      "path": "/v1/agents/{agentId}/workflow/discard",
+      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+    },
     "V1AgentSessionsController_startSession": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/sessions",
@@ -870,12 +961,112 @@
           "dart": "agentId"
         },
         {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
+        {
           "api": "channel",
           "in": "json",
           "required": false,
           "python": "channel",
           "ts": "channel",
           "dart": "channel"
+        },
+        {
+          "api": "language",
+          "in": "json",
+          "required": false,
+          "python": "language",
+          "ts": "language",
+          "dart": "language"
+        },
+        {
+          "api": "variables",
+          "in": "json",
+          "required": false,
+          "python": "variables",
+          "ts": "variables",
+          "dart": "variables"
+        },
+        {
+          "api": "first_message",
+          "in": "json",
+          "required": false,
+          "python": "first_message",
+          "ts": "firstMessage",
+          "dart": "firstMessage"
+        },
+        {
+          "api": "idle_timeout_seconds",
+          "in": "json",
+          "required": false,
+          "python": "idle_timeout_seconds",
+          "ts": "idleTimeoutSeconds",
+          "dart": "idleTimeoutSeconds"
+        },
+        {
+          "api": "max_pause_seconds",
+          "in": "json",
+          "required": false,
+          "python": "max_pause_seconds",
+          "ts": "maxPauseSeconds",
+          "dart": "maxPauseSeconds"
+        },
+        {
+          "api": "client_tools",
+          "in": "json",
+          "required": false,
+          "python": "client_tools",
+          "ts": "clientTools",
+          "dart": "clientTools"
+        },
+        {
+          "api": "call_type",
+          "in": "json",
+          "required": false,
+          "python": "call_type",
+          "ts": "callType",
+          "dart": "callType"
+        },
+        {
+          "api": "draft_workflow",
+          "in": "json",
+          "required": false,
+          "python": "draft_workflow",
+          "ts": "draftWorkflow",
+          "dart": "draftWorkflow"
+        }
+      ],
+      "idempotency_key": true
+    },
+    "V1AgentSessionsController_listSessions": {
+      "method": "GET",
+      "path": "/v1/agents/{agentId}/sessions",
+      "sdk": {
+        "python": "agents.sessions.list",
+        "ts": "agents.sessions.list",
+        "dart": "agents.sessions.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "status",
+          "in": "query",
+          "required": true,
+          "python": "status",
+          "ts": "status",
+          "dart": "status"
         }
       ],
       "idempotency_key": false

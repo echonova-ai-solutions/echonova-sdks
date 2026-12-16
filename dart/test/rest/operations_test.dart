@@ -101,9 +101,25 @@ final calls = <String, Future<Object?> Function(EchoNova client)>{
         user: const WidgetUser(id: 'user_8431', name: 'Sara'),
         channel: AgentChannel.chat,
         ttlSeconds: 300,
+        variables: {'name': 'Sara'},
+        firstMessage: const FirstMessage.none(),
       ),
-  'agents.sessions.start': (c) =>
-      c.agents.sessions.start('agent-1', channel: AgentChannel.chat),
+  'agents.sessions.start': (c) => c.agents.sessions.start(
+        'agent-1',
+        channel: AgentChannel.voice,
+        language: 'ar',
+        variables: {'name': 'Sara', 'visits': 3, 'vip': false},
+        firstMessage: const FirstMessage.preset('resume'),
+        idleTimeoutSeconds: 120,
+        maxPauseSeconds: 0,
+        clientTools: const [
+          ClientToolSpec('open_cart', description: 'Opens the cart'),
+        ],
+        callType: AgentCallType.avatar,
+        draftWorkflow: false,
+        options: key,
+      ),
+  'agents.sessions.list': (c) => c.agents.sessions.list('agent-1'),
   'agents.sessions.get': (c) => c.agents.sessions.get('agent-1', 'session-1'),
   'agents.sessions.end': (c) => c.agents.sessions.end('agent-1', 'session-1'),
 };
@@ -148,13 +164,14 @@ void main() {
         op.name: (op.method, op.path, op.acceptsIdempotencyKey),
     };
     expect(fromSdk, fromSpec);
-    expect(allOperations, hasLength(20));
+    expect(allOperations, hasLength(21));
     expect(allOperations.where((op) => op.acceptsIdempotencyKey), [
       ttsJobsCreate,
       ttsGenerate,
       sttJobsCreate,
       sttTranscribe,
       cleanClean,
+      agentSessionsStart,
     ]);
   });
 

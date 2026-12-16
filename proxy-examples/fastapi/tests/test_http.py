@@ -373,12 +373,12 @@ async def test_agent_sessions_are_off_until_agents_are_listed(start_proxy: Start
         assert h.fake.requests == []
 
 
-async def test_the_start_body_is_cut_to_the_fields_apps_may_set(harness: Harness) -> None:
-    sent = {"channel": "voice", "variables": {"secret__token": "x"}, "max_pause_seconds": 0}
+async def test_the_start_body_is_forwarded(harness: Harness) -> None:
+    sent = {"channel": "voice", "language": "ar", "max_pause_seconds": 0}
     response = await harness.client.post(f"{harness.base}/v1/agents/{AGENT_ID}/sessions", json=sent)
     assert response.status_code == 200
     seen = harness.fake.requests[-1]
-    expected = json.dumps({"channel": "voice"}).encode()
+    expected = json.dumps(sent).encode()
     assert seen.body_sha256 == hashlib.sha256(expected).hexdigest()
     assert seen.headers["content-type"] == "application/json"
     assert seen.headers["authorization"] == f"Bearer {API_KEY}"
@@ -388,7 +388,10 @@ async def test_a_bad_or_large_start_body_is_refused(harness: Harness) -> None:
     url = f"{harness.base}/v1/agents/{AGENT_ID}/sessions"
     bad = await harness.client.post(url, content=b"[1]", headers={"content-type": "application/json"})
     assert bad.status_code == 400
-    large = await harness.client.post(url, json={"channel": "x" * 20_000})
+    refused = await harness.client.post(url, json={"variables": {"secret__token": "x"}})
+    assert refused.status_code == 400
+    assert refused.json()["errorMessage"] == "variables.secret__token can't be set from the app"
+    large = await harness.client.post(url, json={"channel": "x" * 70_000})
     assert large.status_code == 413
     assert harness.fake.requests == []
 

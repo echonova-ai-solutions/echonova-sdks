@@ -30,8 +30,8 @@ RESPONSES: list[tuple[str, str, type[Model]]] = [
     ("/v1/sound-cleaning/jobs/{jobId}", "DELETE", types.DeleteResult),
     ("/v1/widgets/{publicId}/tickets", "POST", types.WidgetTicket),
     ("/v1/agents/{agentId}/sessions", "POST", types.StartedAgentSession),
-    ("/v1/agents/{agentId}/sessions/{sessionId}", "GET", types.AgentSession),
-    ("/v1/agents/{agentId}/sessions/{sessionId}/end", "POST", types.AgentSession),
+    ("/v1/agents/{agentId}/sessions/{sessionId}", "GET", types.AgentSessionDetail),
+    ("/v1/agents/{agentId}/sessions/{sessionId}/end", "POST", types.AgentSessionDetail),
 ]
 LISTS: list[tuple[str, type[Model]]] = [
     ("/v1/text-to-speech/jobs", types.TtsJob),
@@ -154,6 +154,10 @@ def test_widget_ticket_is_kept_out_of_repr() -> None:
     assert "wt-do-not-print" not in repr(ticket)
     assert "wt-do-not-print" not in str(ticket)
     assert operations.WIDGETS_CREATE_TICKET.secret_response
+
+
+def test_active_sessions_are_documented() -> None:
+    assert_covers(types.ActiveAgentSession, data_schema("/v1/agents/{agentId}/sessions", "GET")["items"])
 
 
 def test_started_session_token_is_kept_out_of_repr() -> None:

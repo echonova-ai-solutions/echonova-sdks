@@ -12,7 +12,13 @@ export class Widgets extends APIResource {
    * server; `publicId` is the widget ID from its settings (it starts with `wdg_`).
    */
   createTicket(publicId: string, params: CreateTicketParams = {}, options?: RequestOptions): APIPromise<WidgetTicket> {
-    const body = compact({ user: params.user ? compact({ ...params.user }) : undefined, channel: params.channel, ttlSeconds: params.ttlSeconds });
+    const body = compact({
+      user: params.user ? compact({ ...params.user }) : undefined,
+      channel: params.channel,
+      ttlSeconds: params.ttlSeconds,
+      variables: params.variables,
+      first_message: params.firstMessage,
+    });
     return this._request(
       OPS.widgetsCreateTicket,
       { path: { publicId }, json: body, parse: model<WidgetTicket>('WidgetTicket', ['ticket']) },

@@ -49,12 +49,31 @@ SESSION_START_ROUTE = ("POST", "/v1/agents/{agentId}/sessions")
 # The owner records of agent sessions live next to the jobs', under this name.
 AGENT_SESSIONS = "agent-sessions"
 
-# The start-session fields an app may send; any other field is dropped before the call goes
-# upstream. Add new fields here once your app should be able to set them.
-SESSION_START_FIELDS = frozenset({"channel"})
+# The start-session fields an app may send; a start with any other field is refused. Remove the
+# ones your backend should decide: an app user can send any value here. Left out on purpose:
+# draft_workflow (testing) and call_type (avatar calls cost more).
+SESSION_START_FIELDS = frozenset(
+    {
+        "channel",
+        "language",
+        "variables",
+        "first_message",
+        "idle_timeout_seconds",
+        "max_pause_seconds",
+        "client_tools",
+    }
+)
 
-# A start-session body is a small JSON object.
-MAX_SESSION_START_BODY = 16 * 1024
+# The agent variables an app may set in `variables`; none by default. Your backend should set the ones that say
+# who the user is (a customer id a tool acts on, say) from its own sign-in, never take them from the app: an app
+# user can send any value. Names starting with secret__ are refused even when listed.
+APP_VARIABLES: frozenset[str] = frozenset()
+
+# Variables with this prefix hold secrets for your tools: only your backend may set them.
+SECRET_VARIABLE_PREFIX = "secret__"  # noqa: S105 - the prefix of a name, not a secret
+
+# A start-session body is a small JSON object; client tool definitions are its largest part.
+MAX_SESSION_START_BODY = 64 * 1024
 
 AGENT_NOT_FOUND = "Agent not found"
 SESSION_NOT_FOUND = "Session not found"
@@ -118,17 +137,29 @@ def session_id_of(template: str, path: str) -> str | None:
     return parts[5] if "{sessionId}" in template and len(parts) > 5 else None
 
 
-def session_start_body(body: bytes) -> bytes | None:
-    """The start-session body with only SESSION_START_FIELDS, or None when it isn't a JSON object."""
+class StartRefused(ValueError):
+    """A start-session body the app may not send; the message says why."""
+
+
+def session_start_body(body: bytes) -> bytes:
+    """The start-session body to send upstream. Raises StartRefused for one the app may not send."""
     if not body.strip():
         return b"{}"
     try:
         request = json.loads(body)
     except ValueError:
-        return None
+        request = None
     if not isinstance(request, dict):
-        return None
-    return json.dumps({k: v for k, v in request.items() if k in SESSION_START_FIELDS}).encode()
+        raise StartRefused("The request body must be a JSON object")
+    for name in request:
+        if name not in SESSION_START_FIELDS:
+            raise StartRefused(f"{name[:64]} can't be set from the app")
+    variables = request.get("variables")
+    for name in variables if isinstance(variables, dict) else ():
+        if name not in APP_VARIABLES or name.startswith(SECRET_VARIABLE_PREFIX):
+            raise StartRefused(f"variables.{name[:64]} can't be set from the app")
+    # Serialised again, so upstream reads exactly the object checked here.
+    return json.dumps(request).encode()
 
 
 def is_job_id(value: object) -> bool:

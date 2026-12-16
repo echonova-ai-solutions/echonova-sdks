@@ -48,6 +48,12 @@ def on_delivery(raw_body: bytes, headers: dict[str, str]) -> int:
             print(f"key {event.api_key_id} has used {event.percentage_used}% of its Credit Limit")
         case webhooks.SpendingExhausted():
             print(f"key {event.api_key_id} reached its Credit Limit")
+        case webhooks.AgentSessionEnded():
+            print(f"session {event.session_id} ended: {event.close_reason}, {event.duration_seconds} s")
+        case webhooks.AgentTranscriptReady():
+            print(f"transcript of session {event.session_id}: {event.transcript_url}")  # read it with your API key
+        case webhooks.WebhookTest():
+            pass  # "Send test event" in the portal
         case webhooks.UnknownEvent():
             pass  # an event this SDK version doesn't know: acknowledge it
     return 200
@@ -84,6 +90,13 @@ async function onDelivery(rawBody: Uint8Array, headers: Headers): Promise<number
     case 'spending.exhausted':
       console.log(`key ${event.apiKeyId} reached its Credit Limit`);
       break;
+    case 'session.ended':
+      console.log(`session ${event.sessionId} ended: ${event.closeReason}, ${event.durationSeconds} s`);
+      break;
+    case 'session.transcript_ready':
+      console.log(`transcript of session ${event.sessionId}: ${event.transcriptUrl}`); // read it with your API key
+      break;
+    case 'webhook.test': // "Send test event" in the portal
     case 'unknown':
       break; // an event this SDK version doesn't know: acknowledge it
   }
@@ -125,6 +138,11 @@ int onDelivery(List<int> rawBody, Map<String, String> headers) {
       print('key $apiKeyId has used $percentageUsed% of its Credit Limit');
     case SpendingExhausted(:final apiKeyId):
       print('key $apiKeyId reached its Credit Limit');
+    case AgentSessionEnded(:final sessionId, :final closeReason):
+      print('session $sessionId ended: $closeReason');
+    case AgentTranscriptReady(:final sessionId, :final transcriptUrl):
+      print('transcript of session $sessionId: $transcriptUrl'); // read it with your API key
+    case WebhookTest(): // "Send test event" in the portal
     case UnknownWebhookEvent():
       break; // an event this SDK version doesn't know: acknowledge it
   }
@@ -158,9 +176,9 @@ To change a webhook's secret, choose **Rotate secret** on the webhook in the por
 
 ## Handle each event once
 
-The same delivery can arrive more than once: when your server processes it but answers too late, EchoNova sends it again. Every event the SDK parses has a `dedupe_key` (`dedupeKey` in TypeScript and Dart): the delivery's `webhook-id`, which is the same on every retry. It is also available as `webhook_id` (`webhookId`).
+The same delivery can arrive more than once: when your server processes it but answers too late, EchoNova sends it again, and someone can send it again from the portal, up to 30 days later. Every event the SDK parses has a `dedupe_key` (`dedupeKey` in TypeScript and Dart): the delivery's `webhook-id`, which is the same on every retry. It is also available as `webhook_id` (`webhookId`).
 
-Record the key **before** you do the work, in a store that every instance of your server shares and that survives restarts: a unique column in your database, or Redis `SET key value NX` with an expiry of a few days. Skip the event when the key was already there. The recipes below use an in-memory set to stay short; don't use one in production.
+Record the key **before** you do the work, in a store that every instance of your server shares and that survives restarts: a unique column in your database, or Redis `SET key value NX` with an expiry of 30 days. Skip the event when the key was already there. The recipes below use an in-memory set to stay short; don't use one in production.
 
 Two webhooks pointed at the same URL deliver the same event under two different IDs. Subscribe each event once per URL.
 
@@ -172,13 +190,14 @@ As SDK policy, `verify` checks that the body fits the event it is sent as, and r
 
 - a `job.completed` must carry its result (`audioUrl` for Text to Speech, `transcription` for Speech to Text);
 - a `job.failed` must not carry a result;
-- a `spending.warning` or `spending.exhausted` must carry `creditsUsed` and `creditLimit`, which job events never have.
+- a `spending.warning` or `spending.exhausted` must carry `creditsUsed` and `creditLimit`, which job events never have;
+- a `session.ended`, `session.transcript_ready` or `webhook.test` must name itself in the body, which is signed.
 
 A `spending.warning` and a `spending.exhausted` have the same shape, so one can still be passed off as the other. Before you act on a spending event, for example by blocking a key, check the key's usage in the portal or your own records. Before you act on a `job.failed`, for example by refunding a customer, you can also get the job (`jobs.get`) and check that its status is `failed`.
 
 ## Acknowledge fast
 
-EchoNova waits only a few seconds for your answer (10 seconds when this was written; see [Delivery, retries and failures](https://echonova.ai/docs/developers/webhooks-retries)). A late answer counts as a failure, even a `200`, and the delivery is retried. After several deliveries in a row fail, the webhook is disabled, and events that happen while it is disabled are never sent.
+EchoNova waits only a few seconds for your answer (10 seconds when this was written; see [Delivery, retries and failures](https://echonova.ai/docs/developers/webhooks-retries)). A late answer counts as a failure, even a `200`, and the delivery is retried, for about 27 hours. A handler can therefore see an event hours late, and `session.ended` and `session.transcript_ready` can arrive in either order. After several deliveries in a row fail, the webhook is disabled, and events that happen while it is disabled are never sent.
 
 So: verify, record the dedupe key, hand the event to a background task or a queue, and answer `200` at once. Do the slow work, such as downloads and database updates, afterwards:
 

@@ -96,8 +96,9 @@ class APIConnectionError(EchoNovaError):
     it again. ``False`` means it definitely did not run. ``None`` means unknown.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean`` and both ``jobs.create``): sending the call again with
-    ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create`` and ``agents.sessions.start``):
+    sending the call again with ``idempotency_key=`` set to it, within 24 hours (10 minutes for a session start),
+    returns the first result without a second charge.
     """
 
     def __init__(
@@ -139,8 +140,9 @@ class APIStatusError(EchoNovaError):
     commas, because single messages can contain them.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean`` and both ``jobs.create``): sending the call again with
-    ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create`` and ``agents.sessions.start``):
+    sending the call again with ``idempotency_key=`` set to it, within 24 hours (10 minutes for a session start),
+    returns the first result without a second charge.
     """
 
     def __init__(
@@ -261,7 +263,10 @@ class RateLimitError(APIStatusError):
 
 
 class ConcurrencyLimitError(APIStatusError):
-    """429 ``Too many concurrent streams``: the workspace has no free stream slot."""
+    """The limit on what runs at once is reached: no free stream slot, or a busy agent.
+
+    For a busy agent, ``retry_after`` says when to try again.
+    """
 
 
 class RequestInProgressError(APIStatusError):

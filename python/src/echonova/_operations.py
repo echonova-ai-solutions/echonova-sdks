@@ -66,8 +66,10 @@ CLEAN_JOBS_DELETE = _op("sound_cleaning.jobs.delete", "DELETE", "/v1/sound-clean
 
 WIDGETS_CREATE_TICKET = _op("widgets.create_ticket", "POST", "/v1/widgets/{publicId}/tickets", secret_response=True)
 
-# A start is a POST, so it is never resent once it may have reached the server: a retried start opens a second session.
-AGENT_SESSIONS_START = _op("agents.sessions.start", "POST", "/v1/agents/{agentId}/sessions", secret_response=True)
+AGENT_SESSIONS_START = _op(
+    "agents.sessions.start", "POST", "/v1/agents/{agentId}/sessions", secret_response=True, idempotency_key=True
+)
+AGENT_SESSIONS_LIST = _op("agents.sessions.list", "GET", "/v1/agents/{agentId}/sessions")
 AGENT_SESSIONS_GET = _op("agents.sessions.get", "GET", "/v1/agents/{agentId}/sessions/{sessionId}")
 AGENT_SESSIONS_END = _op("agents.sessions.end", "POST", "/v1/agents/{agentId}/sessions/{sessionId}/end")
 
@@ -90,6 +92,7 @@ ALL = (
     CLEAN_JOBS_DELETE,
     WIDGETS_CREATE_TICKET,
     AGENT_SESSIONS_START,
+    AGENT_SESSIONS_LIST,
     AGENT_SESSIONS_GET,
     AGENT_SESSIONS_END,
 )

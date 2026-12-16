@@ -27,6 +27,7 @@ import 'package:crypto/crypto.dart';
 
 import 'core/envelope.dart' show header;
 import 'errors.dart';
+import 'models/base.dart' show readDateTime;
 
 /// The default tolerance between a webhook's timestamp and now.
 const Duration defaultWebhookTolerance = Duration(seconds: 300);
@@ -238,6 +239,131 @@ final class SpendingExhausted extends WebhookEvent {
 
   @override
   String get event => 'spending.exhausted';
+}
+
+/// A session with an agent ended, whoever ended it. Sent once per session.
+final class AgentSessionEnded extends WebhookEvent {
+  /// Creates the event.
+  const AgentSessionEnded({
+    required this.sessionId,
+    required this.agentId,
+    required this.channel,
+    required this.startedAt,
+    required this.endedAt,
+    required this.durationSeconds,
+    required this.closeReason,
+    required this.recordingAvailable,
+    required this.timestamp,
+    required this.raw,
+    required this.webhookId,
+  });
+
+  /// The session; also the conversation ID.
+  final String sessionId;
+
+  /// The agent.
+  final String agentId;
+
+  /// Such as `web_voice`; `null` when it is not known.
+  final String? channel;
+
+  /// When it started, in UTC.
+  final DateTime? startedAt;
+
+  /// When it ended, in UTC.
+  final DateTime? endedAt;
+
+  /// How long it lasted.
+  final double? durationSeconds;
+
+  /// Why it ended, as `AgentSessionDetail.endReason`. Expect values added
+  /// later.
+  final String closeReason;
+
+  /// Whether the call was recorded.
+  final bool recordingAvailable;
+
+  @override
+  final int timestamp;
+
+  @override
+  final Map<String, Object?> raw;
+
+  @override
+  final String webhookId;
+
+  @override
+  String get event => 'session.ended';
+}
+
+/// The transcript of an ended session is complete. Not sent when nobody
+/// spoke.
+final class AgentTranscriptReady extends WebhookEvent {
+  /// Creates the event.
+  const AgentTranscriptReady({
+    required this.sessionId,
+    required this.agentId,
+    required this.channel,
+    required this.transcriptUrl,
+    required this.recordingAvailable,
+    required this.timestamp,
+    required this.raw,
+    required this.webhookId,
+  });
+
+  /// The session; also the conversation ID.
+  final String sessionId;
+
+  /// The agent.
+  final String agentId;
+
+  /// Such as `web_voice`; `null` when it is not known.
+  final String? channel;
+
+  /// An API address, returned in pages: send your API key with it.
+  final String transcriptUrl;
+
+  /// Whether the call was recorded.
+  final bool recordingAvailable;
+
+  @override
+  final int timestamp;
+
+  @override
+  final Map<String, Object?> raw;
+
+  @override
+  final String webhookId;
+
+  @override
+  String get event => 'session.transcript_ready';
+}
+
+/// Someone pressed "Send test event" in the portal. Answer it with a 2xx
+/// and do nothing else.
+final class WebhookTest extends WebhookEvent {
+  /// Creates the event.
+  const WebhookTest({
+    required this.message,
+    required this.timestamp,
+    required this.raw,
+    required this.webhookId,
+  });
+
+  /// Says that this is a test.
+  final String? message;
+
+  @override
+  final int timestamp;
+
+  @override
+  final Map<String, Object?> raw;
+
+  @override
+  final String webhookId;
+
+  @override
+  String get event => 'webhook.test';
 }
 
 /// An event this SDK version doesn't know yet. The signature was valid.
@@ -501,6 +627,40 @@ WebhookEvent _parseEvent(
         raw: data,
         webhookId: webhookId,
       );
+    case 'session.ended':
+      final fields = _eventData(data, name);
+      return AgentSessionEnded(
+        sessionId: _requiredString(fields, 'session_id'),
+        agentId: _requiredString(fields, 'agent_id'),
+        channel: _string(fields['channel']),
+        startedAt: readDateTime(fields['started_at']),
+        endedAt: readDateTime(fields['ended_at']),
+        durationSeconds: _number(fields['duration_seconds']),
+        closeReason: _requiredString(fields, 'close_reason'),
+        recordingAvailable: fields['recording_available'] == true,
+        timestamp: timestamp,
+        raw: data,
+        webhookId: webhookId,
+      );
+    case 'session.transcript_ready':
+      final fields = _eventData(data, name);
+      return AgentTranscriptReady(
+        sessionId: _requiredString(fields, 'session_id'),
+        agentId: _requiredString(fields, 'agent_id'),
+        channel: _string(fields['channel']),
+        transcriptUrl: _requiredString(fields, 'transcript_url'),
+        recordingAvailable: fields['recording_available'] == true,
+        timestamp: timestamp,
+        raw: data,
+        webhookId: webhookId,
+      );
+    case 'webhook.test':
+      return WebhookTest(
+        message: _string(_eventData(data, name)['message']),
+        timestamp: timestamp,
+        raw: data,
+        webhookId: webhookId,
+      );
     default:
       return UnknownWebhookEvent(
         event: name,
@@ -509,6 +669,19 @@ WebhookEvent _parseEvent(
         webhookId: webhookId,
       );
   }
+}
+
+/// The fields of an event that names itself in its body. The name there is
+/// signed; the header's isn't.
+Map<String, Object?> _eventData(Map<String, Object?> body, String name) {
+  final data = body['data'];
+  if (body['type'] != name || data is! Map<String, Object?>) {
+    throw WebhookVerificationException(
+      'webhook payload is not a $name event',
+      reason: WebhookFailure.payload,
+    );
+  }
+  return data;
 }
 
 String _requiredString(Map<String, Object?> data, String key) {

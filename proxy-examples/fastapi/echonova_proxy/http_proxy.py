@@ -35,6 +35,7 @@ from .routes import (
     SESSION_NOT_FOUND,
     SESSION_START_ROUTE,
     STREAM_ROUTES,
+    StartRefused,
     agent_id_of,
     created_job_id,
     job_id_of,
@@ -146,16 +147,17 @@ async def handle_http(request: Request) -> Response:
     body_done = asyncio.Event()
     length = request.headers.get("content-length")
     if starts_session:
-        # Read the small JSON body whole and forward only the fields apps may set.
+        # Read the small JSON body whole, to refuse the fields apps may not set.
         try:
             raw = b"".join([chunk async for chunk in _limited(request, MAX_SESSION_START_BODY, body_done)])
         except BodyTooLarge:
             return done(proxy_error(413, rid))
         except ClientDisconnect:
             return done(Response(status_code=499), outcome="client_closed")
-        body = session_start_body(raw)
-        if body is None:
-            return done(proxy_error(400, rid, "The request body must be a JSON object"))
+        try:
+            body = session_start_body(raw)
+        except StartRefused as refused:
+            return done(proxy_error(400, rid, str(refused)))
         headers["content-type"] = "application/json"
         headers["content-length"] = str(len(body))
         body_done.set()

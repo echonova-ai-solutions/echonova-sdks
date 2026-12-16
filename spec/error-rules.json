@@ -49,6 +49,7 @@
   "rules": [
     {"id": "spending_limit", "row": "R9", "match": {"status": 429, "message_equals": "Monthly spending limit exhausted"}, "error": "SpendingLimitError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": false, "delay": "none"}, "may_have_executed": "no"},
     {"id": "concurrent_streams", "row": "R8", "match": {"status": 429, "message_equals": "Too many concurrent streams"}, "error": "ConcurrencyLimitError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": "opt_in", "delay": "backoff"}, "may_have_executed": "no"},
+    {"id": "agent_busy", "row": "R8", "match": {"status": 429, "message_equals": "This agent is busy. Try again in a moment."}, "error": "ConcurrencyLimitError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": false, "delay": "none"}, "may_have_executed": "no"},
     {"id": "plan_excludes_product", "row": "R6", "match": {"status": 429, "message_contains": "Your plan does not include"}, "error": "FeatureNotEnabledError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": false, "delay": "none"}, "may_have_executed": "no"},
     {"id": "throttled", "row": "R8", "match": {"status": 429, "retry_after": true}, "error": "RateLimitError", "retry": {"GET": true, "DELETE": true, "POST": true, "POST_IDEMPOTENT": true, "WS": true, "delay": "retry_after"}, "may_have_executed": "no", "blocks_bucket": true},
     {"id": "rate_limited_other", "row": "R8", "match": {"status": 429}, "error": "RateLimitError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": false, "delay": "none"}, "may_have_executed": "no"},
@@ -136,6 +137,8 @@
     {"status": 418, "json": true, "retry_after": false, "message": "I'm a teapot", "expect_rule": "client_error_other", "expect_error": "APIStatusError"},
     {"status": 409, "json": true, "retry_after": false, "message": "This Idempotency-Key was already used for a different request.", "expect_rule": "idempotency_key_reused", "expect_error": "InvalidRequestError"},
     {"status": 409, "json": true, "retry_after": false, "message": "A request with this Idempotency-Key is still running.", "expect_rule": "idempotency_in_progress", "expect_error": "RequestInProgressError"},
-    {"status": 409, "json": true, "retry_after": false, "message": "The same request is still being started. Send it again in a few seconds.", "expect_rule": "same_request_starting", "expect_error": "RequestInProgressError"}
+    {"status": 409, "json": true, "retry_after": false, "message": "The same request is still being started. Send it again in a few seconds.", "expect_rule": "same_request_starting", "expect_error": "RequestInProgressError"},
+    {"status": 429, "json": true, "retry_after": true, "message": "This agent is busy. Try again in a moment.", "expect_rule": "agent_busy", "expect_error": "ConcurrencyLimitError"},
+    {"status": 409, "json": true, "retry_after": false, "message": "This agent has reached its call limit for today. Try again tomorrow.", "expect_rule": "agent_limit_reached", "expect_error": "ConcurrencyLimitError"}
   ]
 }

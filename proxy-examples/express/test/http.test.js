@@ -718,8 +718,8 @@ describe('agent sessions', () => {
     assert.equal(h.fake.requests.length, 0);
   });
 
-  test('the start body is cut to the fields apps may set', async () => {
-    const sent = { channel: 'voice', variables: { secret__token: 'x' }, max_pause_seconds: 0 };
+  test('the start body is forwarded', async () => {
+    const sent = { channel: 'voice', language: 'ar', max_pause_seconds: 0 };
     const response = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, {
       method: 'POST',
       headers: { ...AUTH, 'content-type': 'application/json' },
@@ -728,9 +728,7 @@ describe('agent sessions', () => {
     assert.equal(response.status, 200);
     await response.arrayBuffer();
     const seen = h.fake.requests.at(-1);
-    const expected = createHash('sha256')
-      .update(JSON.stringify({ channel: 'voice' }))
-      .digest('hex');
+    const expected = createHash('sha256').update(JSON.stringify(sent)).digest('hex');
     assert.equal(seen?.bodySha256, expected);
     assert.equal(seen?.headers['content-type'], 'application/json');
     assert.equal(seen?.headers.authorization, `Bearer ${API_KEY}`);
@@ -742,7 +740,10 @@ describe('agent sessions', () => {
     const headers = { ...AUTH, 'content-type': 'application/json' };
     const bad = await fetch(url, { method: 'POST', headers, body: '[1]' });
     assert.equal(bad.status, 400);
-    const large = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ channel: 'x'.repeat(20_000) }) });
+    const refused = await fetch(url, { method: 'POST', headers, body: '{"variables":{"secret__token":"x"}}' });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json()).errorMessage, "variables.secret__token can't be set from the app");
+    const large = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ channel: 'x'.repeat(70_000) }) });
     assert.equal(large.status, 413);
     assert.equal(h.fake.requests.length, 0);
   });

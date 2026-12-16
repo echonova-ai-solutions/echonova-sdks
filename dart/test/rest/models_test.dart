@@ -237,16 +237,6 @@ final widgetTicket =
   Field('expiresAt', (m) => m.expiresAt),
 ]);
 
-final agentSession =
-    Shape<AgentSession>('AgentSession', AgentSession.fromJson, [
-  Field('id', (m) => m.id),
-  Field('agentId', (m) => m.agentId),
-  Field('channel', (m) => m.channel),
-  Field('status', (m) => m.status),
-  Field('startedAt', (m) => m.startedAt),
-  Field('endedAt', (m) => m.endedAt),
-]);
-
 final startedAgentSession = Shape<StartedAgentSession>(
     'StartedAgentSession', StartedAgentSession.fromJson, [
   Field('id', (m) => m.id),
@@ -258,6 +248,29 @@ final startedAgentSession = Shape<StartedAgentSession>(
   Field('token', (m) => m.token),
   Field('wsUrl', (m) => m.wsUrl),
   Field('greeting', (m) => m.greeting),
+  Field('callType', (m) => m.callType),
+  Field('avatarUnavailable', (m) => m.avatarUnavailable),
+]);
+
+final agentSessionDetail = Shape<AgentSessionDetail>(
+    'AgentSessionDetail', AgentSessionDetail.fromJson, [
+  Field('id', (m) => m.id),
+  Field('agentId', (m) => m.agentId),
+  Field('channel', (m) => m.channel),
+  Field('status', (m) => m.status),
+  Field('startedAt', (m) => m.startedAt),
+  Field('endedAt', (m) => m.endedAt),
+  Field('language', (m) => m.language),
+  Field('variables', (m) => m.variables),
+  Field('endReason', (m) => m.endReason),
+]);
+
+final activeAgentSession = Shape<ActiveAgentSession>(
+    'ActiveAgentSession', ActiveAgentSession.fromJson, [
+  Field('id', (m) => m.id),
+  Field('status', (m) => m.status),
+  Field('startedAt', (m) => m.startedAt),
+  Field('channel', (m) => m.channel),
 ]);
 
 /// Each 200 response's `data`, and the model the SDK parses it into.
@@ -276,11 +289,15 @@ final responses = <(String, String, Shape<Object>)>[
   ('/v1/sound-cleaning/jobs/{jobId}', 'delete', erase(deleteResult)),
   ('/v1/widgets/{publicId}/tickets', 'post', erase(widgetTicket)),
   ('/v1/agents/{agentId}/sessions', 'post', erase(startedAgentSession)),
-  ('/v1/agents/{agentId}/sessions/{sessionId}', 'get', erase(agentSession)),
+  (
+    '/v1/agents/{agentId}/sessions/{sessionId}',
+    'get',
+    erase(agentSessionDetail)
+  ),
   (
     '/v1/agents/{agentId}/sessions/{sessionId}/end',
     'post',
-    erase(agentSession)
+    erase(agentSessionDetail)
   ),
 ];
 
@@ -305,6 +322,11 @@ void main() {
         shape.verify((props['items']!['items']! as Map).cast());
       });
     }
+  });
+
+  test('GET open agent sessions → ActiveAgentSession', () {
+    final schema = dataSchema('/v1/agents/{agentId}/sessions', 'get');
+    activeAgentSession.verify((schema['items']! as Map).cast());
   });
 
   test('results carry the request ID', () {

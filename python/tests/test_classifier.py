@@ -25,7 +25,13 @@ FAMILY = {
     413: errors.InvalidRequestError,
     415: errors.InvalidRequestError,
     # A plan without the product is a feature that isn't enabled, not a rate limit.
-    429: (errors.RateLimitError, errors.SpendingLimitError, errors.FeatureNotEnabledError),
+    # A busy agent is a capacity limit.
+    429: (
+        errors.RateLimitError,
+        errors.SpendingLimitError,
+        errors.FeatureNotEnabledError,
+        errors.ConcurrencyLimitError,
+    ),
     500: errors.ServerError,
     503: errors.ServiceUnavailableError,
     504: errors.GatewayError,

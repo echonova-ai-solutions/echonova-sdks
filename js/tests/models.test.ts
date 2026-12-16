@@ -151,14 +151,25 @@ const MODELS: Record<string, ModelCase> = {
     fields: fields<M.WidgetTicket>()(['ticket', 'expiresAt']),
     required: required<M.WidgetTicket>()(['ticket', 'expiresAt']),
   },
-  AgentSession: {
-    schema: 'V1AgentSessionResponseDto',
-    fields: fields<M.AgentSession>()(['id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt']),
-    required: required<M.AgentSession>()(['id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt']),
+  AgentSessionDetail: {
+    schema: 'V1SessionDetailResponseDto',
+    fields: fields<M.AgentSessionDetail>()([
+      'id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt', 'language', 'variables', 'endReason',
+    ]),
+    required: required<M.AgentSessionDetail>()([
+      'id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt', 'language', 'variables', 'endReason',
+    ]),
+  },
+  ActiveAgentSession: {
+    schema: 'V1ActiveSessionResponseDto',
+    fields: fields<M.ActiveAgentSession>()(['id', 'status', 'startedAt', 'channel']),
+    required: required<M.ActiveAgentSession>()(['id', 'status', 'startedAt', 'channel']),
   },
   StartedAgentSession: {
     schema: 'V1StartedSessionResponseDto',
-    fields: fields<M.StartedAgentSession>()(['id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt', 'token', 'wsUrl', 'greeting']),
+    fields: fields<M.StartedAgentSession>()([
+      'id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt', 'token', 'wsUrl', 'greeting', 'callType', 'avatarUnavailable',
+    ]),
     required: required<M.StartedAgentSession>()([
       'id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt', 'token', 'wsUrl', 'greeting',
     ]),
@@ -205,7 +216,7 @@ describe('every response schema has a matching interface', () => {
 
   it('covers every schema in the spec except requests, envelopes, errors and excluded operations', () => {
     const covered = new Set([...Object.values(MODELS).map((m) => m.schema), ...excludedOnlySchemas()]);
-    const requests = /^(V1GenerateSpeech|V1GenerateSpeechSync|MintWidgetTicket|MintWidgetTicketUser|V1StartSession)Dto$/;
+    const requests = /^(V1GenerateSpeech|V1GenerateSpeechSync|MintWidgetTicket|MintWidgetTicketUser|V1StartSession|V1StartClientTool|V1StartClientToolParameter|V1FirstMessage)Dto$/;
     const missing = Object.keys(OPENAPI.components.schemas).filter(
       (name) => !covered.has(name) && !requests.test(name) && !/^(GlobalResponseSwagger|V1ErrorResponse)Dto$/.test(name),
     );

@@ -39,7 +39,8 @@ const FAMILY: Record<number, Array<abstract new (...args: never[]) => unknown>> 
   413: [errors.InvalidRequestError],
   415: [errors.InvalidRequestError],
   // "Your plan does not include …" is a FeatureNotEnabledError, never retried.
-  429: [errors.RateLimitError, errors.SpendingLimitError, errors.FeatureNotEnabledError],
+  // A busy agent is a capacity limit.
+  429: [errors.RateLimitError, errors.SpendingLimitError, errors.FeatureNotEnabledError, errors.ConcurrencyLimitError],
   500: [errors.ServerError],
   503: [errors.ServiceUnavailableError],
   504: [errors.GatewayError],

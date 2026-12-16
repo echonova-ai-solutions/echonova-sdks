@@ -67,7 +67,7 @@ def test_same_raw_response_surface() -> None:
 
     assert names(sync_raw) == names(async_raw)
     assert "text_to_speech.jobs.list" in names(sync_raw)
-    assert {"agents.sessions.start", "agents.sessions.get", "agents.sessions.end"} <= names(sync_raw)
+    assert {f"agents.sessions.{name}" for name in ("start", "list", "get", "end")} <= names(sync_raw)
 
 
 @pytest.mark.parametrize("name", ["_ws_base_url", "_user_agent", "_auth_headers", "_async_auth_headers"])

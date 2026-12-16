@@ -94,7 +94,7 @@ Apps that can set headers (server-side, mobile, desktop) just send their `Author
 - Agent sessions, for voice calls in apps (`client.agents.sessions.connect` in the Flutter package):
   - forwarded only for the agents you list in `ECHONOVA_AGENT_IDS`, none by default;
   - a session is only its starter's to read or end, like a job; anyone else gets the API's `404 Session not found`;
-  - the start body keeps only the fields apps may set (today `channel`), so an app can't pass other settings upstream.
+  - the start body may hold only the fields in `SESSION_START_FIELDS` (language, variables, first message, time limits, client tools). Any other field gets `400`, and so does any variable not listed in `APP_VARIABLES` (none by default) or starting with `secret__`. Set the variables that say who the user is on your backend, from its own sign-in. An app user can send any value in an allowed field, so remove the ones your backend should decide.
 
   Starting a session spends workspace credits and returns a room token, which goes only to the app that started it. Keep the request quota in mind: each start is one call.
 - Widget tickets (`POST /v1/widgets/{publicId}/tickets`) are left out on purpose. Your backend mints them directly for a visitor.

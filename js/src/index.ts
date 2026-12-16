@@ -37,8 +37,12 @@ export type { Widgets } from './resources/widgets.js';
 export type { Agents, AgentSessions } from './resources/agents.js';
 
 export type {
+  ActiveAgentSession,
+  AgentCallType,
   AgentChannel,
   AgentSession,
+  AgentSessionDetail,
+  AgentSessionEndReason,
   AgentSessionStatus,
   APIResult,
   CleanJob,
@@ -69,13 +73,18 @@ export type {
   WidgetTicket,
 } from './types/models.js';
 export type {
+  AgentVariables,
   CleanParams,
+  ClientTool,
+  ClientToolParameter,
   CreateTicketParams,
   ExportFormat,
   ExportParams,
+  FirstMessage,
   IdempotentRequestOptions,
   Keyword,
   ListParams,
+  ListSessionsParams,
   RequestOptions,
   SpeechParams,
   StartSessionParams,
@@ -133,6 +142,8 @@ export type {
 
 export { DEFAULT_TOLERANCE_SECONDS, verifyWebhook } from './webhooks.js';
 export type {
+  AgentSessionEnded,
+  AgentTranscriptReady,
   JobCompleted,
   JobFailed,
   SpendingExhausted,
@@ -141,6 +152,7 @@ export type {
   VerifyWebhookOptions,
   WebhookEvent,
   WebhookPayload,
+  WebhookTest,
 } from './webhooks.js';
 
 export { VERSION } from './version.js';

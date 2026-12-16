@@ -106,10 +106,11 @@ export class APIConnectionError extends EchoNovaError {
   readonly retryDisabledReason: string | null;
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
-   * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`
-   * and `soundCleaning.clean`; `undefined` elsewhere.
-   * Send the request again with it (`idempotencyKey` in the request options) to
-   * get the first result without a second charge.
+   * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
+   * `soundCleaning.clean` and `agents.sessions.start`; `undefined` elsewhere.
+   * Send the request again with it (`idempotencyKey` in the request options), within
+   * 24 hours (10 minutes for a session start), to get the first result without a
+   * second charge.
    */
   declare readonly idempotencyKey?: string | undefined;
 
@@ -218,10 +219,11 @@ export class APIStatusError extends EchoNovaError {
   readonly retryDisabledReason: string | null;
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
-   * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`
-   * and `soundCleaning.clean`; `undefined` elsewhere.
-   * Send the request again with it (`idempotencyKey` in the request options) to
-   * get the first result without a second charge.
+   * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
+   * `soundCleaning.clean` and `agents.sessions.start`; `undefined` elsewhere.
+   * Send the request again with it (`idempotencyKey` in the request options), within
+   * 24 hours (10 minutes for a session start), to get the first result without a
+   * second charge.
    */
   declare readonly idempotencyKey?: string | undefined;
 
@@ -358,7 +360,7 @@ export class RateLimitError extends APIStatusError {
   }
 }
 
-/** 429 `Too many concurrent streams`: the workspace has no free stream slot. */
+/** The limit on what runs at once is reached: no free stream slot, or a busy agent (try again after `retryAfter`). */
 export class ConcurrencyLimitError extends APIStatusError {
   static {
     register(this, 'ConcurrencyLimitError');

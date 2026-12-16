@@ -59,6 +59,9 @@ WebhookEvent verifySigned(String event, Object payload) {
 
 String typeName(WebhookEvent event) => switch (event) {
       JobCompleted() => 'JobCompleted',
+      AgentSessionEnded() => 'AgentSessionEnded',
+      AgentTranscriptReady() => 'AgentTranscriptReady',
+      WebhookTest() => 'WebhookTest',
       JobFailed() => 'JobFailed',
       SpendingWarning() => 'SpendingWarning',
       SpendingExhausted() => 'SpendingExhausted',

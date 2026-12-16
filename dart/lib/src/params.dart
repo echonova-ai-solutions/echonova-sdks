@@ -1,4 +1,5 @@
-/// Request parameters with structure: terminology and widget visitors.
+/// Request parameters with structure: terminology, widget visitors and what
+/// an agent session starts with.
 library;
 
 import 'dart:convert';
@@ -116,4 +117,161 @@ final class WidgetUser {
 
   @override
   String toString() => 'WidgetUser(id: $id)';
+}
+
+/// How the agent opens a session.
+final class FirstMessage {
+  /// The agent says [text], with `{{ variables }}` filled in. Up to 500
+  /// characters.
+  const FirstMessage.text(String this.text)
+      : type = 'text',
+        key = null;
+
+  /// The agent uses its saved opening [key].
+  const FirstMessage.preset(String this.key)
+      : type = 'preset',
+        text = null;
+
+  /// The agent waits for the caller to speak first.
+  const FirstMessage.none()
+      : type = 'none',
+        text = null,
+        key = null;
+
+  /// `text`, `preset` or `none`.
+  final String type;
+
+  /// The opening line, for type `text`.
+  final String? text;
+
+  /// The saved opening's key, for type `preset`.
+  final String? key;
+
+  /// The API's JSON.
+  Map<String, Object?> toJson() => {
+        'type': type,
+        if (text case final text?) 'text': text,
+        if (key case final key?) 'key': key,
+      };
+
+  @override
+  String toString() => 'FirstMessage($type)';
+}
+
+/// The type of a [ClientToolParameter].
+enum ClientToolParameterType {
+  /// Text.
+  string,
+
+  /// A number.
+  number,
+
+  /// `true` or `false`.
+  boolean,
+
+  /// One of [ClientToolParameter.enumValues].
+  oneOf('enum');
+
+  const ClientToolParameterType([this._value]);
+
+  final String? _value;
+
+  /// The API's name for it.
+  String get value => _value ?? name;
+}
+
+/// One argument of a client tool.
+final class ClientToolParameter {
+  /// Creates an argument the model fills in.
+  const ClientToolParameter(
+    this.name, {
+    this.type = ClientToolParameterType.string,
+    this.description,
+    this.required = false,
+    this.enumValues,
+  }) : value = null;
+
+  /// Creates an argument whose [value] is fixed: the model never chooses it.
+  /// It may use `{{ variable }}`. Note: the agent doesn't send fixed values to
+  /// the app yet.
+  const ClientToolParameter.fixed(
+    this.name,
+    String this.value, {
+    this.type = ClientToolParameterType.string,
+  })  : description = null,
+        required = false,
+        enumValues = null;
+
+  /// The argument's name.
+  final String name;
+
+  /// The argument's type.
+  final ClientToolParameterType type;
+
+  /// Tells the model what to put here.
+  final String? description;
+
+  /// Whether the model must fill it in.
+  final bool required;
+
+  /// The allowed values, for [ClientToolParameterType.oneOf].
+  final List<String>? enumValues;
+
+  /// The fixed value, or `null` when the model chooses.
+  final String? value;
+
+  /// The API's JSON.
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'type': type.value,
+        if (description case final description?) 'description': description,
+        if (required) 'required': true,
+        if (enumValues case final values?) 'enum_values': values,
+        if (value case final value?) 'value': value,
+      };
+
+  @override
+  String toString() => 'ClientToolParameter($name)';
+}
+
+/// A tool the app that joins a session runs when the agent calls it.
+final class ClientToolSpec {
+  /// Creates a tool.
+  const ClientToolSpec(
+    this.name, {
+    required this.description,
+    this.parameters = const [],
+    this.expectsResponse,
+    this.timeoutSeconds,
+  });
+
+  /// The name the model calls it by: 1 to 64 letters, digits, `_` and `-`.
+  final String name;
+
+  /// Tells the model when to use the tool.
+  final String description;
+
+  /// Its arguments, at most 20.
+  final List<ClientToolParameter> parameters;
+
+  /// `false`: the agent goes on without waiting for an answer. The API's
+  /// default is `true`.
+  final bool? expectsResponse;
+
+  /// How long the agent waits for an answer, 1 to 60. The API's default is
+  /// 10.
+  final int? timeoutSeconds;
+
+  /// The API's JSON.
+  Map<String, Object?> toJson() => {
+        'name': name,
+        'description': description,
+        if (parameters.isNotEmpty)
+          'parameters': [for (final p in parameters) p.toJson()],
+        if (expectsResponse case final expects?) 'expects_response': expects,
+        if (timeoutSeconds case final seconds?) 'timeout_seconds': seconds,
+      };
+
+  @override
+  String toString() => 'ClientToolSpec($name)';
 }

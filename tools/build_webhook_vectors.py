@@ -90,6 +90,19 @@ WARNING = {"apiKeyId": "000000000000000000000a01", "apiKeyName": "production", "
 EXHAUSTED = {"apiKeyId": "000000000000000000000a01", "apiKeyName": "production", "creditsUsed": 10000,
              "creditLimit": 10000}
 
+# These events name themselves in the body, under type, and carry their fields in data.
+SESSION = {"session_id": "000000000000000000000005", "agent_id": "000000000000000000000004"}
+SESSION_ENDED = {"type": "session.ended", "timestamp": "2025-11-05T00:00:00.000Z",
+                 "data": {**SESSION, "channel": "web_voice", "started_at": "2025-11-04T23:55:00.000Z",
+                          "ended_at": "2025-11-05T00:00:00.000Z", "duration_seconds": 300,
+                          "close_reason": "end_call", "recording_available": True}}
+TRANSCRIPT_READY = {"type": "session.transcript_ready", "timestamp": "2025-11-05T00:00:05.000Z",
+                    "data": {**SESSION, "channel": "web_voice",
+                             "transcript_url": "https://api.example.com/v1/agents/a/conversations/s/transcript",
+                             "recording_available": False}}
+TEST_EVENT = {"type": "webhook.test", "timestamp": "2025-11-05T00:00:00.000Z",
+              "data": {"message": "This is a test event from EchoNova."}}
+
 
 def main() -> None:
     signed = sign(SECRET, WEBHOOK_ID, str(NOW), compact(FAILED))
@@ -99,6 +112,13 @@ def main() -> None:
         vector("job.failed", "job.failed", FAILED, expect_type="JobFailed"),
         vector("spending.warning", "spending.warning", WARNING, expect_type="SpendingWarning"),
         vector("spending.exhausted", "spending.exhausted", EXHAUSTED, expect_type="SpendingExhausted"),
+        vector("session.ended", "session.ended", SESSION_ENDED, expect_type="AgentSessionEnded"),
+        vector("session.ended with a close reason from the future", "session.ended",
+               {**SESSION_ENDED, "data": {**SESSION_ENDED["data"], "close_reason": "transferred", "channel": None}},
+               expect_type="AgentSessionEnded"),
+        vector("session.transcript_ready", "session.transcript_ready", TRANSCRIPT_READY,
+               expect_type="AgentTranscriptReady"),
+        vector("webhook.test", "webhook.test", TEST_EVENT, expect_type="WebhookTest"),
         vector("unknown event name parses", "agent.created", {"agentId": "000000000000000000000004"},
                expect_type="UnknownEvent"),
         vector("second secret in the list matches", "job.failed", FAILED, sign_with=OTHER_SECRET,
@@ -150,6 +170,11 @@ def main() -> None:
                reason="payload"),
         vector("job.failed with a null result still parses", "job.failed", {**FAILED, "audioUrl": None},
                expect_type="JobFailed"),
+        vector("session.transcript_ready body sent as session.ended", "session.ended", TRANSCRIPT_READY,
+               expect="invalid", reason="payload"),
+        vector("session.ended without its data", "session.ended", {"type": "session.ended"}, expect="invalid",
+               reason="payload"),
+        vector("job.failed body sent as webhook.test", "webhook.test", FAILED, expect="invalid", reason="payload"),
         # Seconds since the epoch never need more than 15 digits; a longer value is refused before it is parsed.
         vector("timestamp with thousands of leading zeros", "job.failed", FAILED, timestamp="0" * 4990 + str(NOW),
                expect="invalid", reason="timestamp"),

@@ -223,16 +223,22 @@ declare function sendToYourClient(wsUrl: string, token: string): void; // your a
 const client = new EchoNova();
 const agentId = '...'; // your agent's ID
 
-const session = await client.agents.sessions.start(agentId, { channel: 'voice' }); // or 'chat'
+const session = await client.agents.sessions.start(agentId, {
+  channel: 'voice', // or 'chat'
+  language: 'ar',
+  variables: { name: 'Sara' }, // for the agent's {{ name }}
+  firstMessage: { type: 'text', text: 'Welcome back {{ name }}' },
+});
 sendToYourClient(session.wsUrl, session.token); // only the client that joins the room
 
 const { status } = await client.agents.sessions.get(agentId, session.id); // active, ended, failed, out_of_credits
 await client.agents.sessions.end(agentId, session.id); // ending one that already ended is fine
+for (const open of await client.agents.sessions.list(agentId)) console.log(open.id, open.startedAt); // end the ones you no longer use
 ```
 
 The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. The SDK never logs it or copies it into an error, and `console.log(session)` in Node.js shows it as `[secret]`; `JSON.stringify(session)` keeps it. A chat session's first agent message is in `session.greeting`.
 
-`start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws an error with `mayHaveExecuted: true`. An agent at its call or chat limit throws `ConcurrencyLimitError`.
+Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent throws `ConcurrencyLimitError` at once; `retryAfter` says when to try again. `start()` also takes time limits, `clientTools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
 Widget tickets for one visitor: `await client.widgets.createTicket(publicId, { user: { id, name }, channel: 'chat', ttlSeconds: 300 })`.
 
@@ -274,8 +280,8 @@ Every error class is also exported by name (`import { RateLimitError } from '@ec
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff, and **never runs a paid request twice**:
 
-- `textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and `soundCleaning.clean` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
-- The other requests that may have run, such as `agents.sessions.start()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`. To recover a job without its key, `jobs.findCandidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
+- `textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean` and `agents.sessions.start` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours (10 minutes for a session start) the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
+- The other requests that may have run, such as `agents.sessions.end()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`. To recover a job without its key, `jobs.findCandidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
 
 These calls also wait for a request that is still running, for up to `waitTimeout` milliseconds per call (default 20 minutes, within any `deadline`), counted from the first time they have to wait:
 

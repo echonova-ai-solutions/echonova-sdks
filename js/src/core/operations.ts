@@ -65,7 +65,8 @@ export const OPS = {
 
   widgetsCreateTicket: op('widgets.createTicket', 'POST', '/v1/widgets/{publicId}/tickets', 10, 30, sensitive),
 
-  agentSessionsStart: op('agents.sessions.start', 'POST', AGENT_SESSIONS, 10, 30, sensitive),
+  agentSessionsStart: op('agents.sessions.start', 'POST', AGENT_SESSIONS, 10, 30, { ...sensitive, ...idempotencyKey }),
+  agentSessionsList: op('agents.sessions.list', 'GET', AGENT_SESSIONS),
   agentSessionsGet: op('agents.sessions.get', 'GET', `${AGENT_SESSIONS}/{sessionId}`),
   agentSessionsEnd: op('agents.sessions.end', 'POST', `${AGENT_SESSIONS}/{sessionId}/end`),
 } as const satisfies Record<string, Operation>;

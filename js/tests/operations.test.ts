@@ -65,6 +65,16 @@ const VALUES: Record<string, unknown> = {
   agentId: 'agent-1',
   sessionId: 'session/1',
   'Idempotency-Key': 'key-0f8b5c',
+  variables: { name: 'Sara', visits: 3, vip: false },
+  first_message: { type: 'preset', key: 'resume' },
+  idle_timeout_seconds: 120,
+  max_pause_seconds: 0,
+  client_tools: [
+    { name: 'open_cart', description: 'Opens the cart', parameters: [{ name: 'cart_id', type: 'string', required: true }], timeout_seconds: 5 },
+  ],
+  call_type: 'avatar',
+  draft_workflow: false,
+  status: 'active',
 };
 
 /** How a value travels in a multipart field. */
@@ -158,6 +168,7 @@ describe('the operation table', () => {
     const fromTable = Object.values(OPS).filter((o) => 'idempotencyKey' in o && o.idempotencyKey).map((o) => o.name).sort();
     expect(fromTable).toEqual(fromMapping);
     expect(fromTable).toEqual([
+      'agents.sessions.start',
       'soundCleaning.clean',
       'speechToText.jobs.create',
       'speechToText.transcribe',

@@ -27,7 +27,7 @@ EchoNovaError
 │  │  ├─ InsufficientBalanceError   402: not enough credits
 │  │  └─ SpendingLimitError         429: the key reached its Credit Limit
 │  ├─ RateLimitError                429: throttled (.retry_after)
-│  ├─ ConcurrencyLimitError         no free stream slot, or an agent at its limit
+│  ├─ ConcurrencyLimitError         no free stream slot, or a busy agent
 │  ├─ RequestInProgressError        409: the same request is still running
 │  ├─ ServerError                   5xx
 │  │  ├─ ServiceUnavailableError    503
@@ -156,10 +156,10 @@ try {
 
 Most EchoNova `POST` requests are paid: they synthesize, transcribe or clean audio. What the SDK may retry depends on whether the API can recognise a repeat:
 
-- **Synchronous calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text) and `clean` (Sound Cleaning) send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
-- **Other `POST` requests don't.** Creating a job (`jobs.create`) and starting an agent session have no key. Sent twice, they may run twice and be charged twice, so the SDK retries them only when a second attempt can't cost you twice.
+- **These calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text), `clean` (Sound Cleaning), creating a job (`jobs.create`) and starting an agent session send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
+- **Other `POST` requests don't**, such as ending an agent session or minting a widget ticket. The SDK retries them only when the first attempt can't have run.
 
-| Failure | `GET`, `DELETE` | `generate`, `transcribe`, `clean` | Other `POST` |
+| Failure | `GET`, `DELETE` | Calls with a key | Other `POST` |
 | --- | --- | --- | --- |
 | Connecting failed, so nothing was sent (DNS, TCP, TLS) | retried | retried | retried |
 | The body was not fully sent, and the SDK can tell | retried | retried, if the body can be sent again | retried, if the body can be sent again |
@@ -244,14 +244,14 @@ The wait lasts up to 20 minutes, or less if the call has a `deadline`. Change it
 | Value | Meaning | What to do |
 | --- | --- | --- |
 | `False` / `false` | The request did not run. | Handle the error; sending it again is safe. |
-| `True` / `true` | The request was fully sent and the response was lost. It may have run and been charged. | For `generate`, `transcribe` and `clean`, send it again with the error's key. Otherwise look for the job first. |
+| `True` / `true` | The request was fully sent and the response was lost. It may have run and been charged. | For a call with a key, send it again with the error's key. Otherwise look for the job first. |
 | `None` / `null` | Unknown: the server failed after receiving it. | As for `True`. |
 
 It is always false for `GET` and `DELETE`, which are safe to repeat. `sent_at` / `sentAt` records when the request finished sending, so you know where to look.
 
 ## Recovering from a POST that may have run
 
-This is for requests without a key: creating a job, and starting an agent session. For `generate`, `transcribe` and `clean`, send the request again with the same idempotency key instead.
+This is for a job whose idempotency key you no longer have, for example after a restart. When you have the key, send the request again with it instead: within 24 hours you get the first job.
 
 The API docs' advice is: **don't send the `POST` again until you have looked**. Jobs are listed newest first. A Text to Speech job can be matched on its text and creation time; a Speech to Text job, which keeps no reference to the uploaded file, only on its creation time.
 
@@ -343,7 +343,7 @@ client.close();
 
 - **Speech to Text** (`transcribe`, `jobs.create`): `speech_to_text.jobs.find_candidates(sent_at)` matches on time only. Compare the candidates' duration and language with what you sent.
 - **Sound Cleaning** (`clean`): list `sound_cleaning.jobs.list()` and look at the newest jobs' file name and creation time.
-- **Agent sessions** (`agents.sessions.start`): never sent twice, because a second start would open a second session. See [Agents and widgets](agents-and-widgets.md).
+- **Agent sessions** (`agents.sessions.start`): `agents.sessions.list()` shows the open ones. See [Agents and widgets](agents-and-widgets.md).
 - **Streams:** a synthesis that was sent but not started is never resent, because it may already have been charged. Its error says whether it was (`charge_state`, or `chargeStateOf()`). See [Streaming](streaming.md).
 
 ## Rate limits and `Retry-After`
@@ -359,7 +359,7 @@ A `RateLimitError` that reaches your code means the endpoint is busier than the 
 Two other errors also use `429` or concern limits, but **waiting won't clear them the same way**:
 
 - **`SpendingLimitError`** (`429` "Monthly spending limit exhausted", or a stream closed with code `4029`): the key reached its Credit Limit for the billing cycle. It is never retried. Raise or clear the limit on the key, or wait for the next cycle.
-- **`ConcurrencyLimitError`**: the workspace has no free stream slot ("Too many concurrent streams"), or an agent is at its call or chat limit. Close streams you no longer need. When opening a stream, `wait_for_slot` / `waitForSlot` keeps retrying for a while.
+- **`ConcurrencyLimitError`**: the workspace has no free stream slot ("Too many concurrent streams"), or an agent is busy: it has as many calls or chats open as it allows. For a busy agent `retry_after` / `retryAfter` says when to try again. Close streams you no longer need. When opening a stream, `wait_for_slot` / `waitForSlot` keeps retrying for a while.
 
 `InsufficientBalanceError` (`402`, or stream close `4002`) means the workspace has no credits left. A REST call that gets `402` did not run. Add credits.
 

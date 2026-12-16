@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.4 (unreleased)
+
+- `agents.sessions.start` takes `language`, `variables`, `firstMessage`, `idleTimeoutSeconds`, `maxPauseSeconds`, `clientTools`, `callType` and `draftWorkflow`.
+- `agents.sessions.start` sends an `Idempotency-Key`, so it is retried safely after a lost response or a server error. It was never retried before.
+- `agents.sessions.list` returns an agent's open sessions. `agents.sessions.get` also returns the session's language, variables and why it ended.
+- `widgets.createTicket` takes `variables` and `firstMessage`.
+- `verifyWebhook` parses `session.ended`, `session.transcript_ready` and `webhook.test`. **Breaking:** an exhaustive `switch` over `WebhookEvent` needs cases for them.
+- A busy agent throws `ConcurrencyLimitException` with `retryAfter`.
+
 ## 0.0.3
 
 Fixes webhook verification, which rejected every real delivery. Upgrade before you rely on `verifyWebhook`.

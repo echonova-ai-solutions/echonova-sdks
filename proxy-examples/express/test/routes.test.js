@@ -55,6 +55,8 @@ test('the REST allow-list is the speech routes without the job lists, and the ag
   // Everything else in the spec stays server-side only: widget tickets, which your backend mints for
   // a visitor, and the agent-management API, which only your backend uses.
   const MANAGEMENT = ['/v1/agents', '/v1/agent-voices', '/v1/tools', '/v1/secrets', '/v1/auth-connections', '/v1/llm/'];
+  // Not in the SDKs yet, so not forwarded either.
+  MANAGEMENT.push('/v1/subscription', '/v1/dialect-classification');
   const TICKETS = 'POST /v1/widgets/{publicId}/tickets';
   const others = operations.filter((op) => !speech.includes(op) && !AGENT_SESSIONS.includes(op));
   assert.ok(others.includes(TICKETS));
@@ -80,19 +82,39 @@ test('agent session routes name their agent and session', () => {
   assert.deepEqual(matchRest('POST', '/v1/agents/..%2Fx/sessions').allowed, []);
 });
 
-test('the start body keeps only the fields apps may set', () => {
-  const body = JSON.stringify({ channel: 'voice', variables: { secret__key: 'x' }, first_message: { type: 'none' } });
-  assert.deepEqual(JSON.parse(String(sessionStartBody(Buffer.from(body)))), { channel: 'voice' });
-  assert.equal(String(sessionStartBody(Buffer.from(''))), '{}');
-  assert.equal(sessionStartBody(Buffer.from('[1]')), null);
-  assert.equal(sessionStartBody(Buffer.from('null')), null);
-  assert.equal(sessionStartBody(Buffer.from('{')), null);
+test('the start body may hold only the fields apps may set', () => {
+  /** @param {string} text */
+  const start = (text) => {
+    const result = sessionStartBody(Buffer.from(text));
+    return 'error' in result ? result.error : JSON.parse(String(result.body));
+  };
+  const allowed = {
+    channel: 'voice',
+    language: 'ar',
+    variables: {},
+    first_message: { type: 'none' },
+    idle_timeout_seconds: 60,
+    max_pause_seconds: 0,
+    client_tools: [{ name: 'show', description: 'Shows it' }],
+  };
+  assert.deepEqual(start(JSON.stringify(allowed)), allowed);
+  assert.deepEqual(start(''), {});
+  assert.equal(start('{"draft_workflow":true}'), "draft_workflow can't be set from the app");
+  assert.equal(start('{"variables":{"secret__key":"x"}}'), "variables.secret__key can't be set from the app");
+  // A variable may say who the user is: the app sets none unless APP_VARIABLES lists it.
+  assert.equal(start('{"variables":{"user_id":"someone-else"}}'), "variables.user_id can't be set from the app");
+  for (const bad of ['[1]', 'null', '{']) assert.equal(start(bad), 'The request body must be a JSON object');
+  assert.deepEqual(start('{"variables":null}'), { variables: null }); // the API says what is wrong with it
 });
 
 test('the stream allow-list matches the asyncapi channels and their query', { skip }, () => {
   const spec = readSpec('asyncapi.json');
   const channels = new Map(Object.values(spec.channels).map((c) => [c.address, c]));
-  assert.deepEqual(new Set(Object.keys(STREAM_ROUTES)), new Set(channels.keys()));
+  const notInTheSdksYet = '/v1/speech-to-text/stream/live';
+  assert.deepEqual(
+    new Set(Object.keys(STREAM_ROUTES)),
+    new Set([...channels.keys()].filter((a) => a !== notInTheSdksYet)),
+  );
   for (const [address, params] of Object.entries(STREAM_ROUTES)) {
     const query = channels.get(address)?.bindings?.ws?.query?.properties ?? {};
     assert.deepEqual(new Set(params), new Set(Object.keys(query)));

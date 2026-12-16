@@ -188,7 +188,7 @@ export async function handleHttp(req, res, ctx) {
   let body;
   const length = req.headers['content-length'];
   if (startsSession) {
-    // Read the small JSON body whole and forward only the fields apps may set.
+    // Read the small JSON body whole, to refuse the fields apps may not set.
     /** @type {Buffer[]} */
     const chunks = [];
     try {
@@ -198,11 +198,11 @@ export async function handleHttp(req, res, ctx) {
       if (hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
       throw err;
     }
-    const filtered = sessionStartBody(Buffer.concat(chunks));
-    if (filtered === null) return fail(400, { message: 'The request body must be a JSON object' });
-    body = filtered;
+    const start = sessionStartBody(Buffer.concat(chunks));
+    if ('error' in start) return fail(400, { message: start.error });
+    body = start.body;
     headers['content-type'] = 'application/json';
-    headers['content-length'] = String(filtered.length);
+    headers['content-length'] = String(start.body.length);
   } else if (method === 'POST' && (length !== undefined || req.headers['transfer-encoding'] !== undefined)) {
     if (length !== undefined) {
       if (!/^\d+$/.test(length)) return fail(400, { message: 'Invalid Content-Length' });

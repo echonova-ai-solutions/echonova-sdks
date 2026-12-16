@@ -127,7 +127,7 @@ describe('every call sends an Idempotency-Key', () => {
   });
 
   it.each([
-    ['agents.sessions.start', (c: any) => c.agents.sessions.start('agent-1')],
+    ['agents.sessions.end', (c: any) => c.agents.sessions.end('agent-1', 's1')],
     ['textToSpeech.jobs.get', (c: any) => c.textToSpeech.jobs.get(JOB_ID)],
   ])('%s sends none', async (_name, call) => {
     const { client, requests } = makeClient(() => ok({ jobId: JOB_ID, id: JOB_ID, status: 'pending', token: 't' }));
@@ -287,9 +287,9 @@ describe('the idempotency 409s', () => {
     expect(requests).toHaveLength(1);
   });
 
-  it('without a key (agent session start), the in-progress 409 is not retried', async () => {
+  it('without a key (agent session end), the in-progress 409 is not retried', async () => {
     const { client, requests } = makeClient(sequence(fail(409, STARTING), ok({ id: 's1', status: 'active', token: 't' })));
-    expect(await caught(client.agents.sessions.start('agent-1'))).toBeInstanceOf(errors.RequestInProgressError);
+    expect(await caught(client.agents.sessions.end('agent-1', 's1'))).toBeInstanceOf(errors.RequestInProgressError);
     expect(requests).toHaveLength(1);
   });
 

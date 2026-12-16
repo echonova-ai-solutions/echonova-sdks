@@ -230,13 +230,24 @@ final ticket = await client.widgets.createTicket(
   ttlSeconds: 300,
 ); // hand ticket.ticket to that visitor's browser
 
-final session = await client.agents.sessions.start(agentId, channel: AgentChannel.voice);
+final session = await client.agents.sessions.start(
+  agentId,
+  channel: AgentChannel.voice, // or AgentChannel.chat
+  language: 'ar',
+  variables: {'name': 'Sara'}, // for the agent's {{ name }}
+  firstMessage: const FirstMessage.text('Welcome back {{ name }}'),
+);
 sendToYourClient(session.wsUrl, session.token); // only the client that joins the room
 final status = (await client.agents.sessions.get(agentId, session.id)).status;
 await client.agents.sessions.end(agentId, session.id);
+for (final open in await client.agents.sessions.list(agentId)) {
+  print('${open.id} ${open.startedAt}'); // end the ones you no longer use
+}
 ```
 
-The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `toString()`, and a response that carries it is never copied into an exception. `start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws with `mayHaveExecuted == true`. An agent at its call or chat limit throws `ConcurrencyLimitException`.
+The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `toString()`, and a response that carries it is never copied into an exception.
+
+Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent throws `ConcurrencyLimitException` at once; `retryAfter` says when to try again. `start()` also takes time limits, `clientTools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
 ## Jobs, pages and downloads
 
@@ -256,7 +267,6 @@ import 'package:echonova_ai/echonova_ai.dart';
 final client = EchoNova();
 const text = 'أهلاً بك في إيكونوڤا';
 const voiceId = '...'; // a voice ID from client.textToSpeech.voices.list()
-const agentId = '...';
 
 try {
   await client.textToSpeech.generate(text, voiceId: voiceId);
@@ -276,22 +286,13 @@ try {
 } on APIStatusException catch (e) {
   print('${e.statusCode} ${e.errorMessage} ${e.requestId}');
 }
-
-try {
-  await client.agents.sessions.start(agentId);
-} on APIConnectionException catch (e) {
-  if (e.mayHaveExecuted ?? true) {
-    // Sent, but the response was lost: a session may have opened. Not sent again.
-    print('No response to the request sent at ${e.sentAt}');
-  }
-}
 ```
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff.
 
-`textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and `soundCleaning.clean` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within `waitTimeout` (shared with the wait after a `202`), and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
+`textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean` and `agents.sessions.start` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours (10 minutes for a session start) returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within `waitTimeout` (shared with the wait after a `202`), and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
 
-Any other request that may already have run, such as starting an agent session, is **never resent**, because a second attempt could open a second session or be charged again. Such errors have `mayHaveExecuted == true` and `sentAt`. For a job whose key you no longer have, `jobs.findCandidates(sentAt)` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
+Any other request that may already have run, such as ending an agent session, is **never resent**. Such errors have `mayHaveExecuted == true` and `sentAt`. For a job whose key you no longer have, `jobs.findCandidates(sentAt)` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
 
 After a `429` with `Retry-After`, the client holds further calls to that endpoint until the wait is over, instead of sending more. A wait longer than 60 s, or past the call's `deadline`, throws `RateLimitException` without sending.
 
@@ -399,7 +400,13 @@ void onWebhook(List<int> rawBody, Map<String, String> headers) {
       print('$service job $jobId finished');
     case JobFailed(:final jobId, :final error):
       print('job $jobId failed: $error');
-    case SpendingWarning() || SpendingExhausted() || UnknownWebhookEvent():
+    case AgentSessionEnded(:final sessionId, :final closeReason):
+      print('session $sessionId ended: $closeReason');
+    case AgentTranscriptReady() ||
+          WebhookTest() ||
+          SpendingWarning() ||
+          SpendingExhausted() ||
+          UnknownWebhookEvent():
       break;
   }
 }

@@ -29,6 +29,9 @@ const TYPE_NAMES: Record<WebhookEvent['type'], string> = {
   'job.failed': 'JobFailed',
   'spending.warning': 'SpendingWarning',
   'spending.exhausted': 'SpendingExhausted',
+  'session.ended': 'AgentSessionEnded',
+  'session.transcript_ready': 'AgentTranscriptReady',
+  'webhook.test': 'WebhookTest',
   unknown: 'UnknownEvent',
 };
 

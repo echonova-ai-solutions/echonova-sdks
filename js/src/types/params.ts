@@ -5,7 +5,7 @@
 
 import type { HeaderValues } from '../core/http.js';
 import type { Uploadable } from '../core/files.js';
-import type { AgentChannel, Language } from './models.js';
+import type { AgentCallType, AgentChannel, Language } from './models.js';
 
 /** Per-call overrides accepted by every API method (the last argument). */
 export interface RequestOptions {
@@ -23,15 +23,16 @@ export interface RequestOptions {
 
 /**
  * Per-call options for the calls that send an `Idempotency-Key`: `textToSpeech.generate`,
- * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and
- * `soundCleaning.clean`.
+ * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
+ * `soundCleaning.clean` and `agents.sessions.start`.
  */
 export interface IdempotentRequestOptions extends RequestOptions {
   /**
    * The `Idempotency-Key` to send. By default the SDK makes a new random key for
    * each call and sends it on every retry of that call. Pass your own to send the
    * same request again later, from any process: within 24 hours the API answers
-   * with the first result and doesn't charge twice.
+   * with the first result and doesn't charge twice. For `agents.sessions.start` it
+   * answers with the same session and token, within 10 minutes.
    */
   idempotencyKey?: string | undefined;
   /**
@@ -152,9 +153,69 @@ export interface CreateTicketParams {
   user?: WidgetUser | undefined;
   channel?: AgentChannel | undefined;
   ttlSeconds?: number | undefined;
+  /** For the session the ticket starts, as in `agents.sessions.start()`. */
+  variables?: AgentVariables | undefined;
+  /** How the agent opens the session the ticket starts. */
+  firstMessage?: FirstMessage | undefined;
 }
 
+/**
+ * Values for the agent's `{{ variables }}`, up to 50 and 2 KB. A name that starts with
+ * `secret__` reaches tool headers only, never the model.
+ */
+export type AgentVariables = Readonly<Record<string, string | number | boolean>>;
+
+/**
+ * How the agent opens a session: `text` says your line, with `{{ variables }}` filled in;
+ * `preset` uses one of the agent's saved openings; `none` waits for the caller to speak first.
+ */
+export type FirstMessage = { type: 'text'; text: string } | { type: 'preset'; key: string } | { type: 'none' };
+
+/** One argument of a `ClientTool`, in the API's own field names. */
+export interface ClientToolParameter {
+  name: string;
+  type: 'string' | 'number' | 'boolean' | 'enum';
+  description?: string;
+  required?: boolean;
+  /** The allowed values, for type `enum`. */
+  enum_values?: readonly string[];
+  /** A fixed value the model never chooses; may use `{{ variable }}`. Note: the agent doesn't send fixed values to the app yet. */
+  value?: string;
+}
+
+/** A tool the app that joins the session runs when the agent calls it, in the API's own field names. */
+export interface ClientTool {
+  name: string;
+  /** Tells the model when to use the tool. */
+  description: string;
+  parameters?: readonly ClientToolParameter[];
+  /** `false`: the agent goes on without waiting for an answer. Default `true`. */
+  expects_response?: boolean;
+  /** How long the agent waits for an answer, 1 to 60. Default 10. */
+  timeout_seconds?: number;
+}
+
+/** Everything you leave out keeps the agent's own setting. */
 export interface StartSessionParams {
   /** `voice` for a room you speak in, `chat` for a text session. */
   channel?: AgentChannel | undefined;
+  /** Such as `ar`; one of the agent's voices must speak it. */
+  language?: string | undefined;
+  variables?: AgentVariables | undefined;
+  firstMessage?: FirstMessage | undefined;
+  /** 30 to 600: the caller's silence before the agent ends the call. Voice only. */
+  idleTimeoutSeconds?: number | undefined;
+  /** 0 to 600: the longest pause; 0 turns pausing off. Voice only. */
+  maxPauseSeconds?: number | undefined;
+  /** Tools the joining app runs, on top of the agent's saved ones. */
+  clientTools?: readonly ClientTool[] | undefined;
+  /** `avatar` for a video call, when the agent and the plan have it. */
+  callType?: AgentCallType | undefined;
+  /** Run the agent's unpublished workflow, to test it. */
+  draftWorkflow?: boolean | undefined;
+}
+
+export interface ListSessionsParams {
+  /** Only open sessions can be listed. */
+  status?: 'active' | undefined;
 }

@@ -30,7 +30,8 @@ final family = <int, bool Function(Object)>{
   429: (e) =>
       e is RateLimitException ||
       e is SpendingLimitException ||
-      e is FeatureNotEnabledException, // the plan excludes the product
+      e is FeatureNotEnabledException || // the plan excludes the product
+      e is ConcurrencyLimitException, // a busy agent
   500: (e) => e is ServerException,
   503: (e) => e is ServiceUnavailableException,
   504: (e) => e is GatewayException,

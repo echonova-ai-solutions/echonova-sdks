@@ -28,7 +28,7 @@ function sequence(...replies: Array<Response | Error>): Handler {
 describe('a POST without an Idempotency-Key that may have run is never sent again', () => {
   it.each([
     ['widgets.createTicket', (c: any) => c.widgets.createTicket('wdg_1')],
-    ['agents.sessions.start', (c: any) => c.agents.sessions.start('agent-1', { channel: 'voice' })],
+    ['agents.sessions.end', (c: any) => c.agents.sessions.end('agent-1', 's1')],
   ])('%s after a lost response', async (_name, call) => {
     const { client, requests, time } = makeClient(sequence(reset()));
     const error = (await caught(call(client))) as errors.APIConnectionError;
@@ -39,17 +39,27 @@ describe('a POST without an Idempotency-Key that may have run is never sent agai
     expect(requests).toHaveLength(1);
   });
 
-  it('a retried agent session start would open a second session, so it is not retried even with retries left', async () => {
-    const { client, requests } = makeClient(sequence(reset(), ok({ id: 's2', status: 'active', token: 't' })), { maxRetries: 5 });
-    const error = (await caught(client.agents.sessions.start('agent-1'))) as errors.APIConnectionError;
-    expect(error.mayHaveExecuted).toBe(true);
+  it('an agent session start sends a key, so it is retried: the API answers a repeat with the same session', async () => {
+    const started = { id: 's1', status: 'active', token: 't' };
+    const { client, requests } = makeClient(sequence(reset(), fail(500, 'Something went wrong'), ok(started)));
+    expect((await client.agents.sessions.start('agent-1')).id).toBe('s1');
+    expect(new Set(requests.map((r) => r.headers.get('idempotency-key'))).size).toBe(1);
+    expect(requests).toHaveLength(3);
+  });
+
+  it('a busy agent is a ConcurrencyLimitError with its Retry-After, not a silent 30 s wait', async () => {
+    const { client, requests, time } = makeClient(sequence(fail(429, 'This agent is busy. Try again in a moment.', { 'Retry-After': '30' })));
+    const error = (await caught(client.agents.sessions.start('agent-1'))) as errors.APIStatusError;
+    expect(error).toBeInstanceOf(errors.ConcurrencyLimitError);
+    expect(error.retryAfter).toBe(30);
     expect(requests).toHaveLength(1);
+    expect(time.sleeps).toEqual([]);
   });
 
   it('nor after a 500 or an ingress timeout', async () => {
     for (const reply of [fail(500, 'Something went wrong'), new Response('upstream request timeout', { status: 504 })]) {
       const { client, requests } = makeClient(sequence(reply));
-      const error = (await caught(client.agents.sessions.start('agent-1'))) as errors.APIStatusError;
+      const error = (await caught(client.agents.sessions.end('agent-1', 's1'))) as errors.APIStatusError;
       expect(error).toBeInstanceOf(errors.ServerError);
       expect(requests).toHaveLength(1);
     }
