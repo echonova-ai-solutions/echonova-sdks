@@ -27,13 +27,21 @@ from .common import (
 )
 from .log import log_event
 from .routes import (
+    AGENT_NOT_FOUND,
+    AGENT_SESSIONS,
     JOB_CREATING_ROUTES,
     JOB_NOT_FOUND,
+    MAX_SESSION_START_BODY,
+    SESSION_NOT_FOUND,
+    SESSION_START_ROUTE,
     STREAM_ROUTES,
+    agent_id_of,
     created_job_id,
     job_id_of,
     match_rest,
     product_of,
+    session_id_of,
+    session_start_body,
 )
 
 # A job-creating answer is read whole before it is relayed, to record its job for the user before
@@ -103,6 +111,17 @@ async def handle_http(request: Request) -> Response:
     if job_id is not None and not await proxy.jobs.is_owner(product, job_id, user):
         return done(proxy_error(404, rid, JOB_NOT_FOUND[product]), outcome="not_owner")
     creates_job = (request.method, route.template) in JOB_CREATING_ROUTES
+
+    # Agent sessions: only the agents you listed, and a session is only its starter's.
+    agent_id = agent_id_of(str(route.template), path)
+    session_id = session_id_of(str(route.template), path)
+    starts_session = (request.method, route.template) == SESSION_START_ROUTE
+    if agent_id is not None and agent_id not in settings.agent_ids:
+        return done(proxy_error(404, rid, AGENT_NOT_FOUND), outcome="agent_not_allowed")
+    if session_id is not None and not await proxy.jobs.is_owner(AGENT_SESSIONS, session_id, user):
+        return done(proxy_error(404, rid, SESSION_NOT_FOUND), outcome="not_owner")
+    if starts_session:
+        creates_job, product = True, AGENT_SESSIONS
     deletes_job = job_id is not None and request.method == "DELETE"
     if deletes_job and await proxy.jobs.has_other_owners(product, job_id, user):
         # Another user owns this job too (the API returned it for the same input), so it stays at
@@ -123,10 +142,24 @@ async def handle_http(request: Request) -> Response:
             "accept-encoding": "identity",
         }
     )
-    body: AsyncIterator[bytes] | None = None
+    body: AsyncIterator[bytes] | bytes | None = None
     body_done = asyncio.Event()
     length = request.headers.get("content-length")
-    if request.method == "POST" and (length is not None or "transfer-encoding" in request.headers):
+    if starts_session:
+        # Read the small JSON body whole and forward only the fields apps may set.
+        try:
+            raw = b"".join([chunk async for chunk in _limited(request, MAX_SESSION_START_BODY, body_done)])
+        except BodyTooLarge:
+            return done(proxy_error(413, rid))
+        except ClientDisconnect:
+            return done(Response(status_code=499), outcome="client_closed")
+        body = session_start_body(raw)
+        if body is None:
+            return done(proxy_error(400, rid, "The request body must be a JSON object"))
+        headers["content-type"] = "application/json"
+        headers["content-length"] = str(len(body))
+        body_done.set()
+    elif request.method == "POST" and (length is not None or "transfer-encoding" in request.headers):
         if length is not None:
             if not length.isdigit():
                 return done(proxy_error(400, rid, "Invalid Content-Length"))

@@ -37,6 +37,9 @@ class Settings:
     requests_per_minute: int = 60
     max_streams_per_user: int = 2
     max_streams_total: int = 10
+    # Agents whose sessions apps may start, read and end. None by default: the agent session
+    # routes answer 404 until you list your agents (ECHONOVA_AGENT_IDS, comma-separated).
+    agent_ids: frozenset[str] = frozenset()
     # Upload cap. The API takes files up to 150 MiB; this leaves room for multipart overhead.
     max_upload_bytes: int = 160 * 1024 * 1024
     # Upstream timeouts. Long synchronous calls (STT, Sound Cleaning) can take minutes.
@@ -68,6 +71,7 @@ class Settings:
             max_streams_per_user=_int(env, "PROXY_MAX_STREAMS_PER_USER", 2),
             max_streams_total=_int(env, "PROXY_MAX_STREAMS_TOTAL", 10),
             max_upload_bytes=_int(env, "PROXY_MAX_UPLOAD_BYTES", 160 * 1024 * 1024),
+            agent_ids=frozenset(a.strip() for a in env.get("ECHONOVA_AGENT_IDS", "").split(",") if a.strip()),
         )
 
     @property

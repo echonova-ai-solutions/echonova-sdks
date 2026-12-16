@@ -1,8 +1,12 @@
 """The allow-list: the only EchoNova routes the proxy forwards.
 
 These are the speech routes of the public API spec (Text to Speech, Speech to Text and
-Sound Cleaning). A test checks this table against spec/openapi.json and spec/asyncapi.json.
-Delete the rows your app doesn't use.
+Sound Cleaning), and the agent session routes an app needs for a voice call with an agent.
+A test checks this table against spec/openapi.json and spec/asyncapi.json. Delete the rows
+your app doesn't use.
+
+Agent sessions are forwarded only for the agents in ECHONOVA_AGENT_IDS (none by default), and
+a session is only its starter's to read or end.
 
 Deliberately left out: POST /v1/widgets/{publicId}/tickets. Minting a widget ticket is a
 call your own backend makes directly with the API key, never something an app should reach.
@@ -33,7 +37,27 @@ REST_ROUTES: tuple[tuple[str, str], ...] = (
     ("POST", "/v1/sound-cleaning"),
     ("GET", "/v1/sound-cleaning/jobs/{jobId}"),
     ("DELETE", "/v1/sound-cleaning/jobs/{jobId}"),
+    ("POST", "/v1/agents/{agentId}/sessions"),
+    ("GET", "/v1/agents/{agentId}/sessions/{sessionId}"),
+    ("POST", "/v1/agents/{agentId}/sessions/{sessionId}/end"),
 )
+
+# Starting a session answers its id (data.id), which the proxy records as the calling user's, and
+# the room token, which goes to that user's app only.
+SESSION_START_ROUTE = ("POST", "/v1/agents/{agentId}/sessions")
+
+# The owner records of agent sessions live next to the jobs', under this name.
+AGENT_SESSIONS = "agent-sessions"
+
+# The start-session fields an app may send; any other field is dropped before the call goes
+# upstream. Add new fields here once your app should be able to set them.
+SESSION_START_FIELDS = frozenset({"channel"})
+
+# A start-session body is a small JSON object.
+MAX_SESSION_START_BODY = 16 * 1024
+
+AGENT_NOT_FOUND = "Agent not found"
+SESSION_NOT_FOUND = "Session not found"
 
 # Routes whose successful answer creates a job (data.jobId, or data.id for a Sound Cleaning job that
 # finished in the call). The proxy records the job as the calling user's.
@@ -80,6 +104,31 @@ def job_id_of(template: str, path: str) -> str | None:
     """The job a matched route acts on, or None for a route that isn't about one job."""
     parts = path.split("/")
     return parts[4] if "{jobId}" in template and len(parts) > 4 else None
+
+
+def agent_id_of(template: str, path: str) -> str | None:
+    """The agent an agent session route is for, or None for any other route."""
+    parts = path.split("/")
+    return parts[3] if template.startswith("/v1/agents/") and len(parts) > 3 else None
+
+
+def session_id_of(template: str, path: str) -> str | None:
+    """The session a matched route acts on, or None for a route that isn't about one session."""
+    parts = path.split("/")
+    return parts[5] if "{sessionId}" in template and len(parts) > 5 else None
+
+
+def session_start_body(body: bytes) -> bytes | None:
+    """The start-session body with only SESSION_START_FIELDS, or None when it isn't a JSON object."""
+    if not body.strip():
+        return b"{}"
+    try:
+        request = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(request, dict):
+        return None
+    return json.dumps({k: v for k, v in request.items() if k in SESSION_START_FIELDS}).encode()
 
 
 def is_job_id(value: object) -> bool:

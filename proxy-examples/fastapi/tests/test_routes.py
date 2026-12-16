@@ -10,12 +10,16 @@ import pytest
 from echonova_proxy.routes import (
     JOB_CREATING_ROUTES,
     REST_ROUTES,
+    SESSION_START_ROUTE,
     STREAM_ROUTES,
+    agent_id_of,
     created_job_id,
     job_id_of,
     match_rest,
     product_of,
+    session_id_of,
     session_job_id,
+    session_start_body,
 )
 from echonova_proxy.tokens import mint_stream_token, verify_stream_token
 
@@ -27,8 +31,15 @@ SPEECH_PREFIXES = ("/v1/text-to-speech", "/v1/speech-to-text", "/v1/sound-cleani
 JOB_LISTS = {("GET", "/v1/text-to-speech/jobs"), ("GET", "/v1/speech-to-text/jobs"), ("GET", "/v1/sound-cleaning/jobs")}
 
 
+AGENT_SESSIONS = {
+    ("POST", "/v1/agents/{agentId}/sessions"),
+    ("GET", "/v1/agents/{agentId}/sessions/{sessionId}"),
+    ("POST", "/v1/agents/{agentId}/sessions/{sessionId}/end"),
+}
+
+
 @needs_spec
-def test_rest_allow_list_is_exactly_the_speech_routes_of_the_spec_without_the_job_lists() -> None:
+def test_rest_allow_list_is_the_speech_routes_without_the_job_lists_and_the_agent_sessions() -> None:
     spec = json.loads((SPEC / "openapi.json").read_text(encoding="utf-8"))
     operations = {
         (method.upper(), path)
@@ -38,20 +49,15 @@ def test_rest_allow_list_is_exactly_the_speech_routes_of_the_spec_without_the_jo
     }
     speech = {op for op in operations if op[1].startswith(SPEECH_PREFIXES)}
     assert speech >= JOB_LISTS
-    assert set(REST_ROUTES) == speech - JOB_LISTS
-    assert len(REST_ROUTES) == 13
-    # Everything else in the spec stays server-side only: widget tickets and agent sessions, which
-    # your backend calls for the app, and the agent-management API, which only your backend uses.
-    server_side = {
-        "/v1/widgets/{publicId}/tickets",
-        "/v1/agents/{agentId}/sessions",
-        "/v1/agents/{agentId}/sessions/{sessionId}",
-        "/v1/agents/{agentId}/sessions/{sessionId}/end",
-    }
+    assert operations >= AGENT_SESSIONS
+    assert set(REST_ROUTES) == (speech - JOB_LISTS) | AGENT_SESSIONS
+    assert len(REST_ROUTES) == 16
+    # Everything else in the spec stays server-side only: widget tickets, which your backend mints
+    # for a visitor, and the agent-management API, which only your backend uses.
     management = ("/v1/agents", "/v1/agent-voices", "/v1/tools", "/v1/secrets", "/v1/auth-connections", "/v1/llm/")
-    others = {path for _, path in operations - speech}
-    assert server_side <= others
-    assert all(path.startswith(management) for path in others - server_side), others - server_side
+    others = {path for _, path in operations - speech - AGENT_SESSIONS}
+    assert "/v1/widgets/{publicId}/tickets" in others
+    assert all(path.startswith(management) for path in others - {"/v1/widgets/{publicId}/tickets"}), others
 
 
 @needs_spec
@@ -138,3 +144,27 @@ def test_job_ids_are_read_from_routes_answers_and_stream_messages() -> None:
     assert session_job_id(json.dumps({"type": "session.saved", "jobId": "stt-1", "status": "saved"})) == "stt-1"
     assert session_job_id(json.dumps({"type": "transcript.final", "jobId": "stt-1", "text": "session."})) is None
     assert session_job_id(json.dumps({"type": "session.started"})) is None
+
+
+def test_agent_session_routes_name_their_agent_and_session() -> None:
+    start = "/v1/agents/{agentId}/sessions"
+    end = "/v1/agents/{agentId}/sessions/{sessionId}/end"
+    assert ("POST", start) == SESSION_START_ROUTE
+    assert match_rest("POST", "/v1/agents/agt_1/sessions").template == start
+    assert match_rest("POST", "/v1/agents/agt_1/sessions/ses_1/end").template == end
+    assert agent_id_of(start, "/v1/agents/agt_1/sessions") == "agt_1"
+    assert session_id_of(start, "/v1/agents/agt_1/sessions") is None
+    assert session_id_of(end, "/v1/agents/agt_1/sessions/ses_1/end") == "ses_1"
+    assert agent_id_of("/v1/text-to-speech/sync", "/v1/text-to-speech/sync") is None
+    # Other agent routes (the agent-management API) are not forwarded.
+    assert match_rest("GET", "/v1/agents/agt_1").allowed == ()
+    assert match_rest("GET", "/v1/agents/agt_1/sessions").allowed == ("POST",)
+    assert match_rest("POST", "/v1/agents/..%2Fx/sessions").allowed == ()
+
+
+def test_the_start_body_keeps_only_the_fields_apps_may_set() -> None:
+    body = json.dumps({"channel": "voice", "variables": {"secret__key": "x"}, "first_message": {"type": "none"}})
+    assert json.loads(session_start_body(body.encode()) or b"") == {"channel": "voice"}
+    assert session_start_body(b"") == b"{}"
+    assert session_start_body(b"[1]") is None
+    assert session_start_body(b"{") is None
