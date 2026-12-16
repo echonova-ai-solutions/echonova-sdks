@@ -6,6 +6,8 @@ Date: 2026-11-17
 
 Accepted. Amends [ADR 0004](0004-retries-and-idempotency.md) for the operations that accept an `Idempotency-Key`.
 
+*Amended 2026-12-16:* the published spec now documents an `Idempotency-Key` on asynchronous job creation too (`POST /v1/text-to-speech`, `POST /v1/speech-to-text`). Both `jobs.create` calls send a key, use the `POST_IDEMPOTENT` column and wait out a `409` in progress like the calls above; they never answer `202`. Agent sessions still take no key.
+
 ## Context
 
 The published API spec changed on 2026-11-15. For three operations, synchronous Text to Speech (`POST /v1/text-to-speech/sync`), synchronous Speech to Text (`POST /v1/speech-to-text/sync`) and Sound Cleaning (`POST /v1/sound-cleaning`), it now documents:
@@ -26,7 +28,7 @@ For each operation whose spec accepts `Idempotency-Key` (`spec/mapping.json` mar
 
 Errors raised by these calls expose the key (`idempotency_key` / `idempotencyKey`), so a caller can send the request again later with the same key and get the first result, without a second charge.
 
-Asynchronous job creation (`POST /v1/text-to-speech`, `POST /v1/speech-to-text`) and agent sessions don't accept a key. ADR 0004 still applies to them unchanged.
+Asynchronous job creation (`POST /v1/text-to-speech`, `POST /v1/speech-to-text`) and agent sessions don't accept a key. ADR 0004 still applies to them unchanged. (Job creation accepts one since 2026-12-16: see the amendment under Status.)
 
 ### A retry column for idempotent POSTs
 
