@@ -8,12 +8,14 @@ import vm from 'node:vm';
 
 import { ConfigError, InMemoryJobOwners, createProxy, makeSettings, settingsFromEnv } from '../src/index.js';
 import { REST_ROUTES } from '../src/routes.js';
-import { API_KEY, AUTH, MiB, ORIGIN, UPSTREAM_RID, USER_TOKEN, closedPort, startProxy } from './helpers.js';
+import { AGENT_ID, API_KEY, AUTH, MiB, ORIGIN, UPSTREAM_RID, USER_TOKEN, closedPort, startProxy } from './helpers.js';
 
 const JOB_ID = '65a1b2c3d4e5f60718293a4b';
+const SESSION_ID = 'ses_65a1b2c3';
 
 /** @param {string} path */
-const concrete = (path) => path.replace('{jobId}', JOB_ID);
+const concrete = (path) =>
+  path.replace('{jobId}', JOB_ID).replace('{agentId}', AGENT_ID).replace('{sessionId}', SESSION_ID);
 
 /**
  * The Idempotency-Key the proxy sends upstream for a user's key (the tests' secret is 'test-secret').
@@ -105,6 +107,7 @@ describe('REST relay', () => {
     reset();
     for (const [method, path] of REST_ROUTES) {
       if (path.includes('{jobId}')) await h.jobs.record(path.split('/')[2], JOB_ID, 'demo-user'); // DELETE releases it
+      if (path.includes('{sessionId}')) await h.jobs.record('agent-sessions', SESSION_ID, 'demo-user');
       const response = await call(`${h.base}${concrete(path)}?limit=5`, { method });
       assert.equal(response.status, 200, `${method} ${path}`);
       await response.arrayBuffer();
@@ -563,6 +566,31 @@ describe('job ownership', () => {
     assert.equal((await send(path, alice)).status, 404);
   });
 
+  test("a session is only its starter's", async () => {
+    creates({ id: 'ses_alice_1', status: 'active', token: 'room-token', wsUrl: 'wss://room.example' });
+    const started = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, {
+      method: 'POST',
+      headers: { ...alice, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(started.status, 200);
+    assert.equal((await started.json()).data.token, 'room-token'); // for the app that joins
+    h.fake.respond = null;
+    const before = h.fake.requests.length;
+    for (const [method, path] of [
+      ['GET', `/v1/agents/${AGENT_ID}/sessions/ses_alice_1`],
+      ['POST', `/v1/agents/${AGENT_ID}/sessions/ses_alice_1/end`],
+    ]) {
+      const response = await send(path, bob, method);
+      assert.equal(response.status, 404, `${method} ${path}`);
+      assert.equal(JSON.parse(response.body).errorMessage, 'Session not found');
+    }
+    assert.equal(h.fake.requests.length, before); // never reached the API
+    assert.equal((await send(`/v1/agents/${AGENT_ID}/sessions/ses_alice_1`, alice)).status, 200);
+    assert.equal((await send(`/v1/agents/${AGENT_ID}/sessions/ses_alice_1/end`, alice, 'POST')).status, 200);
+    assert.equal(h.fake.requests.length, before + 2);
+  });
+
   test('the job lists are not forwarded', async () => {
     const before = h.fake.requests.length;
     for (const product of ['text-to-speech', 'speech-to-text', 'sound-cleaning']) {
@@ -664,4 +692,75 @@ test('the config refuses unsafe settings', () => {
   });
   assert.deepEqual(settings.allowedOrigins, new Set(['https://a.example.com', 'https://b.example.com']));
   assert.equal(settings.upstreamUrl, 'https://api.echonova.ai');
+});
+
+describe('agent sessions', () => {
+  /** @type {Awaited<ReturnType<typeof startProxy>>} */
+  let h;
+  before(async () => {
+    h = await startProxy();
+  });
+  after(async () => {
+    await h.close();
+  });
+
+  test('only the listed agents are forwarded', async () => {
+    h.fake.requests.length = 0;
+    for (const [method, path] of [
+      ['POST', '/v1/agents/agt_other/sessions'],
+      ['GET', '/v1/agents/agt_other/sessions/ses_1'],
+      ['POST', '/v1/agents/agt_other/sessions/ses_1/end'],
+    ]) {
+      const response = await fetch(h.base + path, { method, headers: AUTH });
+      assert.equal(response.status, 404, path);
+      assert.equal((await response.json()).errorMessage, 'Agent not found');
+    }
+    assert.equal(h.fake.requests.length, 0);
+  });
+
+  test('the start body is cut to the fields apps may set', async () => {
+    const sent = { channel: 'voice', variables: { secret__token: 'x' }, max_pause_seconds: 0 };
+    const response = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, {
+      method: 'POST',
+      headers: { ...AUTH, 'content-type': 'application/json' },
+      body: JSON.stringify(sent),
+    });
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    const seen = h.fake.requests.at(-1);
+    const expected = createHash('sha256')
+      .update(JSON.stringify({ channel: 'voice' }))
+      .digest('hex');
+    assert.equal(seen?.bodySha256, expected);
+    assert.equal(seen?.headers['content-type'], 'application/json');
+    assert.equal(seen?.headers.authorization, `Bearer ${API_KEY}`);
+  });
+
+  test('a bad or large start body is refused', async () => {
+    h.fake.requests.length = 0;
+    const url = `${h.base}/v1/agents/${AGENT_ID}/sessions`;
+    const headers = { ...AUTH, 'content-type': 'application/json' };
+    const bad = await fetch(url, { method: 'POST', headers, body: '[1]' });
+    assert.equal(bad.status, 400);
+    const large = await fetch(url, { method: 'POST', headers, body: JSON.stringify({ channel: 'x'.repeat(20_000) }) });
+    assert.equal(large.status, 413);
+    assert.equal(h.fake.requests.length, 0);
+  });
+});
+
+test('agent sessions are off until agents are listed', async () => {
+  const h = await startProxy({ agentIds: new Set() });
+  try {
+    const response = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, { method: 'POST', headers: AUTH });
+    assert.equal(response.status, 404);
+    assert.equal(h.fake.requests.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('agent ids come from the environment', () => {
+  const settings = settingsFromEnv({ ECHONOVA_API_KEY: 'ek_x', ECHONOVA_AGENT_IDS: ' agt_1, agt_2 ,' });
+  assert.deepEqual(settings.agentIds, new Set(['agt_1', 'agt_2']));
+  assert.deepEqual(settingsFromEnv({ ECHONOVA_API_KEY: 'ek_x' }).agentIds, new Set());
 });

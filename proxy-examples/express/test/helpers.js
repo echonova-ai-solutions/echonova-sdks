@@ -13,6 +13,7 @@ export const API_KEY = 'ek_REDACTED_proxy_test_key_0001'; // made up; must never
 export const USER_TOKEN = 'user-token-1';
 export const ORIGIN = 'https://app.example.com';
 export const UPSTREAM_RID = 'upstream-rid-1';
+export const AGENT_ID = 'agt_interview_1';
 export const MiB = 1024 * 1024;
 
 /**
@@ -200,6 +201,7 @@ export async function startProxy(overrides = {}, hooks = {}) {
     demoToken: USER_TOKEN,
     streamTokenSecret: Buffer.from('test-secret'),
     requestsPerMinute: 1000,
+    agentIds: new Set([AGENT_ID]),
     ...overrides,
   });
   const jobs = hooks.jobs ?? new InMemoryJobOwners();

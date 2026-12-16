@@ -25,13 +25,21 @@ import {
 } from './common.js';
 import { errorName, levelFor } from './log.js';
 import {
+  AGENT_NOT_FOUND,
+  AGENT_SESSIONS,
   JOB_CREATING_ROUTES,
   JOB_NOT_FOUND,
+  MAX_SESSION_START_BODY,
+  SESSION_NOT_FOUND,
+  SESSION_START_ROUTE,
+  agentIdOf,
   createdJobId,
   isStreamRoute,
   jobIdOf,
   matchRest,
   productOf,
+  sessionIdOf,
+  sessionStartBody,
 } from './routes.js';
 
 class BodyTooLarge extends Error {}
@@ -130,12 +138,27 @@ export async function handleHttp(req, res, ctx) {
 
   // One workspace key serves every user: a job is only its creator's to read, export or delete.
   // Someone else's job gets the API's own answer for an unknown job, so its existence stays hidden.
-  const product = productOf(path);
+  let product = productOf(path);
   const jobId = jobIdOf(route.template, path);
   if (jobId !== null && !(await ctx.jobs.isOwner(product, jobId, user))) {
     return fail(404, { message: JOB_NOT_FOUND[product], extra: { outcome: 'not_owner' } });
   }
-  const createsJob = JOB_CREATING_ROUTES.has(`${method} ${route.template}`);
+  let createsJob = JOB_CREATING_ROUTES.has(`${method} ${route.template}`);
+
+  // Agent sessions: only the agents you listed, and a session is only its starter's.
+  const agentId = agentIdOf(route.template, path);
+  const sessionId = sessionIdOf(route.template, path);
+  const startsSession = `${method} ${route.template}` === SESSION_START_ROUTE;
+  if (agentId !== null && !settings.agentIds.has(agentId)) {
+    return fail(404, { message: AGENT_NOT_FOUND, extra: { outcome: 'agent_not_allowed' } });
+  }
+  if (sessionId !== null && !(await ctx.jobs.isOwner(AGENT_SESSIONS, sessionId, user))) {
+    return fail(404, { message: SESSION_NOT_FOUND, extra: { outcome: 'not_owner' } });
+  }
+  if (startsSession) {
+    createsJob = true;
+    product = AGENT_SESSIONS;
+  }
   const deletesJob = jobId !== null && method === 'DELETE';
   if (deletesJob && (await ctx.jobs.hasOtherOwners(product, jobId, user))) {
     // Another user owns this job too (the API returned it for the same input), so it stays at
@@ -161,10 +184,26 @@ export async function handleHttp(req, res, ctx) {
     'accept-encoding': 'identity',
   });
 
-  /** @type {AsyncIterable<Uint8Array> | undefined} */
+  /** @type {AsyncIterable<Uint8Array> | Buffer | undefined} */
   let body;
   const length = req.headers['content-length'];
-  if (method === 'POST' && (length !== undefined || req.headers['transfer-encoding'] !== undefined)) {
+  if (startsSession) {
+    // Read the small JSON body whole and forward only the fields apps may set.
+    /** @type {Buffer[]} */
+    const chunks = [];
+    try {
+      for await (const chunk of limited(req, MAX_SESSION_START_BODY)) chunks.push(Buffer.from(chunk));
+    } catch (err) {
+      if (err instanceof BodyTooLarge) return fail(413);
+      if (hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
+      throw err;
+    }
+    const filtered = sessionStartBody(Buffer.concat(chunks));
+    if (filtered === null) return fail(400, { message: 'The request body must be a JSON object' });
+    body = filtered;
+    headers['content-type'] = 'application/json';
+    headers['content-length'] = String(filtered.length);
+  } else if (method === 'POST' && (length !== undefined || req.headers['transfer-encoding'] !== undefined)) {
     if (length !== undefined) {
       if (!/^\d+$/.test(length)) return fail(400, { message: 'Invalid Content-Length' });
       if (Number(length) > settings.maxUploadBytes) return fail(413);

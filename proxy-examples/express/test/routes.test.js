@@ -8,12 +8,16 @@ import { fileURLToPath } from 'node:url';
 import {
   JOB_CREATING_ROUTES,
   REST_ROUTES,
+  SESSION_START_ROUTE,
   STREAM_ROUTES,
+  agentIdOf,
   createdJobId,
   jobIdOf,
   matchRest,
   productOf,
+  sessionIdOf,
   sessionJobId,
+  sessionStartBody,
 } from '../src/routes.js';
 import { mintStreamToken, verifyStreamToken } from '../src/tokens.js';
 
@@ -27,36 +31,62 @@ const readSpec = (name) => JSON.parse(readFileSync(`${SPEC}${name}`, 'utf8'));
 // Left out on purpose: with one workspace key behind every user, a list would show everyone's jobs.
 const JOB_LISTS = ['GET /v1/text-to-speech/jobs', 'GET /v1/speech-to-text/jobs', 'GET /v1/sound-cleaning/jobs'];
 
-test('the REST allow-list is exactly the speech routes of the spec, without the job lists', { skip }, () => {
+const AGENT_SESSIONS = [
+  'POST /v1/agents/{agentId}/sessions',
+  'GET /v1/agents/{agentId}/sessions/{sessionId}',
+  'POST /v1/agents/{agentId}/sessions/{sessionId}/end',
+];
+
+test('the REST allow-list is the speech routes without the job lists, and the agent sessions', { skip }, () => {
   const spec = readSpec('openapi.json');
   const operations = Object.entries(spec.paths).flatMap(([path, item]) =>
     Object.keys(/** @type {object} */ (item))
       .filter((m) => ['get', 'post', 'put', 'patch', 'delete'].includes(m))
       .map((m) => `${m.toUpperCase()} ${path}`),
   );
-  const SERVER_SIDE_ONLY = [
-    'POST /v1/widgets/{publicId}/tickets',
-    'POST /v1/agents/{agentId}/sessions',
-    'GET /v1/agents/{agentId}/sessions/{sessionId}',
-    'POST /v1/agents/{agentId}/sessions/{sessionId}/end',
-  ];
   const speech = operations.filter((op) => SPEECH_PREFIXES.some((p) => op.split(' ')[1].startsWith(p)));
   for (const op of JOB_LISTS) assert.ok(speech.includes(op), op);
+  for (const op of AGENT_SESSIONS) assert.ok(operations.includes(op), op);
   assert.deepEqual(
     new Set(REST_ROUTES.map(([m, p]) => `${m} ${p}`)),
-    new Set(speech.filter((op) => !JOB_LISTS.includes(op))),
+    new Set([...speech.filter((op) => !JOB_LISTS.includes(op)), ...AGENT_SESSIONS]),
   );
-  assert.equal(REST_ROUTES.length, 13);
-  // Everything else in the spec stays server-side only: widget tickets and agent sessions, which your
-  // backend calls for the app, and the agent-management API, which only your backend uses.
+  assert.equal(REST_ROUTES.length, 16);
+  // Everything else in the spec stays server-side only: widget tickets, which your backend mints for
+  // a visitor, and the agent-management API, which only your backend uses.
   const MANAGEMENT = ['/v1/agents', '/v1/agent-voices', '/v1/tools', '/v1/secrets', '/v1/auth-connections', '/v1/llm/'];
-  const others = operations.filter((op) => !speech.includes(op));
-  for (const op of SERVER_SIDE_ONLY) assert.ok(others.includes(op), op);
-  const rest = others.filter((op) => !SERVER_SIDE_ONLY.includes(op));
+  const TICKETS = 'POST /v1/widgets/{publicId}/tickets';
+  const others = operations.filter((op) => !speech.includes(op) && !AGENT_SESSIONS.includes(op));
+  assert.ok(others.includes(TICKETS));
   assert.deepEqual(
-    rest.filter((op) => !MANAGEMENT.some((p) => op.split(' ')[1].startsWith(p))),
+    others.filter((op) => op !== TICKETS && !MANAGEMENT.some((p) => op.split(' ')[1].startsWith(p))),
     [],
   );
+});
+
+test('agent session routes name their agent and session', () => {
+  const start = '/v1/agents/{agentId}/sessions';
+  const end = '/v1/agents/{agentId}/sessions/{sessionId}/end';
+  assert.equal(SESSION_START_ROUTE, `POST ${start}`);
+  assert.equal(matchRest('POST', '/v1/agents/agt_1/sessions').template, start);
+  assert.equal(matchRest('POST', '/v1/agents/agt_1/sessions/ses_1/end').template, end);
+  assert.equal(agentIdOf(start, '/v1/agents/agt_1/sessions'), 'agt_1');
+  assert.equal(sessionIdOf(start, '/v1/agents/agt_1/sessions'), null);
+  assert.equal(sessionIdOf(end, '/v1/agents/agt_1/sessions/ses_1/end'), 'ses_1');
+  assert.equal(agentIdOf('/v1/text-to-speech/sync', '/v1/text-to-speech/sync'), null);
+  // Other agent routes (the agent-management API) are not forwarded.
+  assert.deepEqual(matchRest('GET', '/v1/agents/agt_1').allowed, []);
+  assert.deepEqual(matchRest('GET', '/v1/agents/agt_1/sessions').allowed, ['POST']);
+  assert.deepEqual(matchRest('POST', '/v1/agents/..%2Fx/sessions').allowed, []);
+});
+
+test('the start body keeps only the fields apps may set', () => {
+  const body = JSON.stringify({ channel: 'voice', variables: { secret__key: 'x' }, first_message: { type: 'none' } });
+  assert.deepEqual(JSON.parse(String(sessionStartBody(Buffer.from(body)))), { channel: 'voice' });
+  assert.equal(String(sessionStartBody(Buffer.from(''))), '{}');
+  assert.equal(sessionStartBody(Buffer.from('[1]')), null);
+  assert.equal(sessionStartBody(Buffer.from('null')), null);
+  assert.equal(sessionStartBody(Buffer.from('{')), null);
 });
 
 test('the stream allow-list matches the asyncapi channels and their query', { skip }, () => {
