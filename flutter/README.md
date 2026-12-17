@@ -8,7 +8,6 @@ Voice calls with [EchoNova](https://echonova.ai) agents in Flutter apps on Andro
 - The microphone turns on when the agent's greeting has finished, so the greeting is never heard as the user.
 - Typed events: transcripts, agent state, tool calls, silence warnings, interruptions and why the call ended.
 - Client tools: the agent calls your Dart handlers and gets their result.
-- Pause and resume: the agent waits while the user is away.
 - Every call ends with exactly one `CallEnded` event.
 
 ## Install
@@ -140,32 +139,7 @@ New event types may be added in minor releases, so keep a `default` branch. Even
 
 `ClientTool.event(name)` marks a tool the agent doesn't wait for; its calls arrive as `ToolCalled` events.
 
-Only the agent can call client tools. A tool without a `description` must already be saved on the agent. With one, the app defines the tool for this call, and `connect` sends it:
-
-```dart
-ClientTool(
-  'save_answer',
-  (p) async => {'saved': true},
-  description: "Saves the user's answer",
-  parameters: const [ClientToolParameter('text', required: true)],
-  timeout: const Duration(seconds: 5), // how long the agent waits; 10 s by default
-)
-```
-
-## How the session starts
-
-`AgentSessionConfig` also sets the call's `language`, `variables` for the agent's `{{ variables }}`, the `firstMessage`, the `idleTimeout` and the longest pause (`maxPause`). `connect` sends them; what you leave out keeps the agent's own setting. With `AgentCall.join`, set them on your server instead. Never put a `secret__` variable in an app, and set the variables that say who the user is on your server: the reference proxies refuse variables from the app unless you list them.
-
-`ClientToolParameter.fixed` values aren't sent to the app yet: the agent drops them for now.
-
-## Pause and resume
-
-```dart
-await call.pause(); // the agent stops talking and listening, and the microphone turns off
-await call.resume(); // the microphone is what it was, and the agent welcomes the user back
-```
-
-`call.isPaused` says which it is, and the `Paused` event has the longest pause allowed. A longer one ends the call with `pauseTimeout`. Paused time counts as call time. Both calls throw `PauseException` when the agent refuses; `disabled` is true when the session doesn't allow pausing.
+Only the agent can call client tools. For now, the tools themselves (names, descriptions, parameters) are set up on the agent.
 
 ## Microphone and audio
 

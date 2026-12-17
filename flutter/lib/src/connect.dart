@@ -51,7 +51,6 @@ Future<AgentCall> connectWithRoom(
   DateTime Function()? clock,
 }) async {
   ClientToolRouter(config.clientTools); // throws for invalid tools
-  final definitions = [for (final tool in config.clientTools) ?tool.definition];
   final StartedAgentSession session;
   try {
     if (config.audio.micOnJoin != MicOnJoin.manual) {
@@ -60,12 +59,6 @@ Future<AgentCall> connectWithRoom(
     session = await sessions.start(
       agentId,
       channel: AgentChannel.voice,
-      language: config.language,
-      variables: config.variables,
-      firstMessage: config.firstMessage,
-      idleTimeoutSeconds: config.idleTimeout?.inSeconds,
-      maxPauseSeconds: config.maxPause?.inSeconds,
-      clientTools: definitions.isEmpty ? null : definitions,
       options: options,
     );
   } on Object {

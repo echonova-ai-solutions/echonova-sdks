@@ -78,22 +78,6 @@ enum CallEndReason {
   }
 }
 
-/// Thrown by `AgentCall.pause` and `AgentCall.resume` when the agent didn't do
-/// it. The call goes on as it was.
-class PauseException implements Exception {
-  /// Internal: the SDK creates it.
-  const PauseException(this.message, {this.disabled = false});
-
-  /// What went wrong.
-  final String message;
-
-  /// Whether the session doesn't allow pausing (its longest pause is 0).
-  final bool disabled;
-
-  @override
-  String toString() => 'PauseException: $message';
-}
-
 /// An event of a call. Switch over the subclasses; new subclasses may be
 /// added in minor releases, so keep a default branch.
 @immutable

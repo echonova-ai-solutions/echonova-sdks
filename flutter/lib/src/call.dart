@@ -2,7 +2,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:developer' as developer;
 
 import 'package:meta/meta.dart';
@@ -41,8 +40,7 @@ class AgentCall {
     _gate = MicGate(
       mode: config.audio.micOnJoin,
       openingTimeout: config.audio.openingTimeout,
-      // In turn with pauses, so a pause never misses a microphone being turned on.
-      enable: () => unawaited(_inTurn(_enableMic)),
+      enable: () => unawaited(_enableMic()),
       onFallback: () => _log(
         'The agent did not say its greeting finished within '
         '${config.audio.openingTimeout.inSeconds} s; turning the microphone on.',
@@ -111,10 +109,6 @@ class AgentCall {
   AgentState? _agentState;
   Future<void>? _hangUp;
   bool _closing = false;
-  bool _paused = false;
-  // Whether the microphone turns on when the pause ends.
-  bool _micAfterPause = false;
-  Future<void> _pauseQueue = Future.value();
 
   late final _events = StreamController<CallEvent>.broadcast(
     onListen: _flushPending,
@@ -137,97 +131,15 @@ class AgentCall {
   /// Whether the microphone is on.
   bool get isMicrophoneEnabled => _room.isMicrophoneEnabled;
 
-  /// Whether the call is paused.
-  bool get isPaused => _paused;
-
   /// The end of the call, once it has ended.
   CallEnded? get ended => _end.ended;
 
   /// Turns the microphone on or off. Turning it on before the greeting is
-  /// done overrides [MicOnJoin.afterOpening]. During a pause it stays off, and
-  /// this sets what it is after the pause.
-  Future<void> setMicrophoneEnabled(bool enabled) {
+  /// done overrides [MicOnJoin.afterOpening].
+  Future<void> setMicrophoneEnabled(bool enabled) async {
+    if (_end.ended != null) return;
     if (enabled) _gate.close();
-    return _inTurn(() async {
-      if (_end.ended != null) return;
-      if (_paused) {
-        _micAfterPause = enabled;
-        return;
-      }
-      await _room.setMicrophoneEnabled(enabled, _config.audio);
-    });
-  }
-
-  /// Pauses the call: the agent stops talking and listening, and the
-  /// microphone turns off. Does nothing when the call is already paused.
-  ///
-  /// The call ends with [CallEndReason.pauseTimeout] when the pause lasts
-  /// longer than the session allows; [Paused.maxPauseSeconds] says how long
-  /// that is. Paused time counts as call time.
-  ///
-  /// Throws [PauseException] when the agent can't pause.
-  Future<void> pause() => _inTurn(_doPause);
-
-  /// Ends a pause: the microphone is what it was before, and the agent
-  /// welcomes the user back. It always asks the agent, so a pause whose
-  /// answer was lost can still be ended.
-  ///
-  /// Throws [PauseException] when the agent can't resume; the call is then
-  /// still paused.
-  Future<void> resume() => _inTurn(_doResume);
-
-  /// Runs pauses, resumes and microphone changes one after the other.
-  Future<void> _inTurn(Future<void> Function() action) {
-    final result = _pauseQueue.then((_) => action());
-    _pauseQueue = result.then((_) {}, onError: (Object _) {});
-    return result;
-  }
-
-  Future<void> _doPause() async {
-    if (_paused) return;
-    _micAfterPause = _room.isMicrophoneEnabled;
-    _paused = true;
-    try {
-      // Off first, so nothing said while the agent stops is lost on it.
-      if (_micAfterPause) {
-        await _room.setMicrophoneEnabled(false, _config.audio);
-      }
-      await _askAgent(pauseMethod, alreadyDone: PauseErrors.alreadyPaused);
-    } on Object {
-      await _leavePause();
-      rethrow;
-    }
-  }
-
-  Future<void> _doResume() async {
-    // Not paused here, but the agent may be: the answer to a pause can be lost.
-    await _askAgent(resumeMethod, alreadyDone: PauseErrors.notPaused);
-    await _leavePause();
-  }
-
-  Future<void> _leavePause() async {
-    _paused = false;
-    if (_micAfterPause) await _enableMic();
-  }
-
-  Future<void> _askAgent(String method, {required String alreadyDone}) async {
-    final agent = _agentIdentity;
-    if (_end.ended != null || agent == null) {
-      throw const PauseException('The agent is not in the call');
-    }
-    try {
-      await _room.performRpc(
-        agent,
-        method,
-        jsonEncode(const {'v': protocolVersion}),
-      );
-    } on RoomRpcException catch (e) {
-      if (e.message == alreadyDone) return;
-      throw PauseException(
-        'The agent refused: ${e.message} (${e.code})',
-        disabled: e.message == PauseErrors.disabled,
-      );
-    }
+    await _room.setMicrophoneEnabled(enabled, _config.audio);
   }
 
   /// Leaves the call and, when the app started the session, ends it.
@@ -397,10 +309,6 @@ class AgentCall {
 
   Future<void> _enableMic() async {
     if (_end.ended != null) return;
-    if (_paused) {
-      _micAfterPause = true;
-      return;
-    }
     try {
       await _room.setMicrophoneEnabled(true, _config.audio);
     } on Object catch (e) {
@@ -427,7 +335,6 @@ class AgentCall {
 
   void _finish(CallEnded? event) {
     if (event == null) return;
-    _paused = false;
     _emit(event);
     if (_events.hasListener) unawaited(_events.close());
   }

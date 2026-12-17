@@ -238,7 +238,7 @@ final session = await client.agents.sessions.start(
 client.close();
 ```
 
-In a Flutter app, the [`echonova_ai_flutter`](../../flutter/README.md) package joins the call, answers client tools and pauses.
+In a Flutter app, the [`echonova_ai_flutter`](../../flutter/README.md) package joins the call and answers client tools.
 
 ### Starting is safe to retry
 

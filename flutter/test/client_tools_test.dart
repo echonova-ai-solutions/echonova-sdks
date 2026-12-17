@@ -141,7 +141,7 @@ void main() {
 
   test('invalid tools are rejected', () {
     expect(
-      () => ClientToolRouter([ClientTool('not a name', (_) => null)]),
+      () => ClientToolRouter([ClientTool('Bad-Name', (_) => null)]),
       throwsArgumentError,
     );
     expect(
@@ -150,31 +150,9 @@ void main() {
     );
     expect(
       () => ClientToolRouter([
-        ClientTool(
-          't',
-          (_) => null,
-          description: 'd',
-          timeout: const Duration(seconds: 61),
-        ),
+        ClientTool('t', (_) => null, timeout: const Duration(seconds: 61)),
       ]),
       throwsArgumentError,
-    );
-    // Settings without a description would be dropped: the tool is the agent's.
-    expect(
-      () => ClientToolRouter([
-        ClientTool('t', (_) => null, timeout: const Duration(seconds: 5)),
-      ]),
-      throwsArgumentError,
-    );
-    expect(
-      () => ClientToolRouter([
-        ClientTool('t', (_) => null, parameters: const []),
-      ]),
-      throwsArgumentError,
-    );
-    expect(
-      ClientToolRouter([ClientTool('Open-Cart_2', (_) => null)]).hasHandlers,
-      isTrue,
     );
     expect(
       () => ClientToolRouter([
