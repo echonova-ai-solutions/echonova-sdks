@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
+import 'package:echonova_ai_flutter/src/protocol/wire.dart';
 import 'package:echonova_ai_flutter/src/room/call_room.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -75,12 +76,17 @@ void main() {
       expect(room.log, isNot(contains('prepareMicrophone')));
     });
 
-    test('no handlers: the RPC method is not registered', () async {
+    test('an event tool alone registers the RPC method', () async {
       await join(
         config: const AgentSessionConfig(
           clientTools: [ClientTool.event('show')],
         ),
       );
+      expect(room.rpcMethods.keys, ['echonova.client_tool']);
+    });
+
+    test('no client tools: the RPC method is not registered', () async {
+      await join(config: const AgentSessionConfig());
       expect(room.rpcMethods, isEmpty);
     });
 
@@ -410,20 +416,40 @@ void main() {
         'question_id': 'q1',
         'text': 'answer',
       });
-      expect(jsonDecode(response), {
-        'result': {'saved': true},
-      });
+      // The handler's value itself: the portal saves parts of it by path.
+      expect(jsonDecode(response), {'saved': true});
       expect(_saved.single, {'question_id': 'q1', 'text': 'answer'});
     });
 
-    test('a missing handler fails at once', () async {
+    test('an unknown tool fails at once with 1404', () async {
       await join();
       room.agentJoins();
       await expectLater(
         room.callTool('get_next_question', {}),
-        throwsA(isA<RoomRpcException>().having((e) => e.code, 'code', 1400)),
+        throwsA(
+          isA<RoomRpcException>().having(
+            (e) => e.code,
+            'code',
+            RpcCodes.unknownTool,
+          ),
+        ),
       );
     });
+
+    test(
+      'show_question comes through the RPC: empty answer, one ToolCalled',
+      () async {
+        await join();
+        room.agentJoins();
+        final answer = await room.callTool('show_question', {'id': 'q3'});
+        await settle();
+        expect(answer, '');
+        final called = events.whereType<ToolCalled>().single;
+        expect(called.name, 'show_question');
+        expect(called.toolCallId, 'call_1');
+        expect(called.parameters, {'id': 'q3'});
+      },
+    );
 
     test('only the agent may call', () async {
       await join();

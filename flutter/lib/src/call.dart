@@ -271,7 +271,9 @@ class AgentCall {
     _room
       ..registerTextStreamHandler(eventsTopic, _onEventStream)
       ..registerTextStreamHandler(transcriptionTopic, _onTranscriptStream);
-    if (_tools.hasHandlers) {
+    // Registered before joining: a workflow step can call a tool before the
+    // agent speaks.
+    if (_tools.hasTools) {
       _room.registerRpcMethod(clientToolMethod, _onToolCall);
     }
     _signals = _room.signals.listen(_onSignal);
@@ -389,7 +391,20 @@ class AgentCall {
       );
     }
     try {
-      return await _tools.handle(request.payload);
+      switch (await _tools.handle(request.payload)) {
+        case ToolAnswer(:final text):
+          return text;
+        case ToolEventCall(:final call):
+          _emit(
+            ToolCalled(
+              _clock(),
+              toolCallId: call.callId,
+              name: call.name,
+              parameters: call.arguments,
+            ),
+          );
+          return '';
+      }
     } on ToolCallFailure catch (f) {
       throw RoomRpcException(f.code, f.message);
     }

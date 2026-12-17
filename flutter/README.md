@@ -136,9 +136,9 @@ New event types may be added in minor releases, so keep a `default` branch. Even
 
 ## Client tools
 
-`ClientTool(name, handler)` answers a tool the agent waits for. The handler gets the model's arguments and returns any JSON value, which the model gets as the tool's output. Throw `ClientToolException('message')` to fail the call with a message the model can act on; any other error is reported as its `toString()`. A tool the app has no handler for fails at once. Requests and results are limited to 15 KB each.
+`ClientTool(name, handler)` answers a tool the agent waits for. The handler gets the tool's arguments and returns its answer: a string goes to the agent as it is, any other JSON value as JSON text, with no wrapper, so the portal can save parts of it by path (such as `cart.id`). Arguments can include values the portal adds from the tool's settings, not only what the model chose. Throw `ClientToolException('message')` to fail the call with a message the model can act on (it sees the first 500 characters, so keep tokens, internal addresses and stack traces out of it). Any other error reaches the model only as `Tool "name" failed (ErrorType)`; the full error goes to the app's log. A tool name the app doesn't declare fails at once, and answers are limited to 12 KiB (12,288 bytes).
 
-`ClientTool.event(name)` marks a tool the agent doesn't wait for; its calls arrive as `ToolCalled` events.
+`ClientTool.event(name)` marks a tool the agent doesn't wait for, such as one that shows something on screen. Its calls arrive as `ToolCalled` events, whether the agent sends them through the client-tool call or as an event. Declare every such tool the app listens for: once the app has any client tool, a name it doesn't declare is refused, and its `ToolCalled` event doesn't arrive.
 
 Only the agent can call client tools. A tool without a `description` must already be saved on the agent. With one, the app defines the tool for this call, and `connect` sends it:
 

@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 
 import '../events.dart';
+import 'tool_call.dart';
 import 'wire.dart';
 
 /// Parses one message from the events topic. Returns `null` for anything
@@ -36,15 +37,13 @@ CallEvent? parseAgentEvent(String message, {required DateTime Function() now}) {
     case 'silence_warning':
       return SilenceWarning(at, secondsLeft: _int(data['seconds_left']));
     case 'tool_called':
-      final name = data['name'];
-      if (name is! String || name.isEmpty) return null;
-      final id = data['tool_call_id'];
-      final params = data['parameters'];
+      final call = readToolCall(data);
+      if (call == null) return null;
       return ToolCalled(
         at,
-        toolCallId: id is String ? id : '',
-        name: name,
-        parameters: params is Map<String, Object?> ? params : const {},
+        toolCallId: call.callId,
+        name: call.name,
+        parameters: call.arguments,
       );
     case 'interrupted':
       return Interrupted(at);
