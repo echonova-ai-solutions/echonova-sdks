@@ -14,6 +14,7 @@ from ..errors import UsageError
 
 TTS_PATH = "/v1/text-to-speech/stream"
 STT_PATH = "/v1/speech-to-text/stream"
+STT_LIVE_PATH = "/v1/speech-to-text/stream/live"
 
 HeadersResult: TypeAlias = Mapping[str, str] | Awaitable[Mapping[str, str]]
 HeadersProvider: TypeAlias = Callable[[], HeadersResult]

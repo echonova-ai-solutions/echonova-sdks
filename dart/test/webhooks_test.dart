@@ -77,6 +77,11 @@ void main() {
           expect(typeName(event), v['expect_type']);
           expect(event.webhookId, v['expect_webhook_id']);
           expect(event.dedupeKey, v['expect_webhook_id']);
+          if (v.containsKey('expect_transcript_ids')) {
+            final ready = event as AgentTranscriptReady;
+            expect(ready.transcript?.map((m) => m.id).toList(),
+                v['expect_transcript_ids']);
+          }
         } else {
           expect(
             () => verifyVector(v),
@@ -300,6 +305,30 @@ void main() {
         () => verifyWebhook(bodyOf(v), headersOf(v), secrets, now: nowOf(v)),
         throwsA(isA<ArgumentError>()
             .having((e) => e.message, 'message', contains('secret'))),
+      );
+    });
+  }
+
+  for (final event in [
+    'job.completed',
+    'job.failed',
+    'spending.warning',
+    'spending.exhausted',
+  ]) {
+    test('a $event whose body names another event is refused', () {
+      expect(
+        () => verifySigned(event, {
+          'type': 'agent.created',
+          'jobId': 'j',
+          'service': 'clean',
+          'apiKeyId': 'k',
+          'creditsUsed': 1,
+          'creditLimit': 2,
+        }),
+        throwsA(isA<WebhookVerificationException>()
+            .having((e) => e.reason, 'reason', WebhookFailure.payload)
+            .having((e) => e.message, 'message',
+                'webhook payload is not a $event event')),
       );
     });
   }

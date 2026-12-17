@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   JOB_CREATING_ROUTES,
   REST_ROUTES,
+  SESSION_LIST_ROUTE,
   SESSION_START_ROUTE,
   STREAM_ROUTES,
   agentIdOf,
@@ -17,9 +18,10 @@ import {
   productOf,
   sessionIdOf,
   sessionJobId,
+  sessionList,
   sessionStartBody,
 } from '../src/routes.js';
-import { mintStreamToken, verifyStreamToken } from '../src/tokens.js';
+import { StreamTokenLedger, mintStreamToken, verifyStreamToken } from '../src/tokens.js';
 
 const SPEC = fileURLToPath(new URL('../../../spec/', import.meta.url));
 const skip = existsSync(`${SPEC}openapi.json`) ? false : 'run inside the SDK repo (needs spec/)';
@@ -33,6 +35,7 @@ const JOB_LISTS = ['GET /v1/text-to-speech/jobs', 'GET /v1/speech-to-text/jobs',
 
 const AGENT_SESSIONS = [
   'POST /v1/agents/{agentId}/sessions',
+  'GET /v1/agents/{agentId}/sessions',
   'GET /v1/agents/{agentId}/sessions/{sessionId}',
   'POST /v1/agents/{agentId}/sessions/{sessionId}/end',
 ];
@@ -51,7 +54,7 @@ test('the REST allow-list is the speech routes without the job lists, and the ag
     new Set(REST_ROUTES.map(([m, p]) => `${m} ${p}`)),
     new Set([...speech.filter((op) => !JOB_LISTS.includes(op)), ...AGENT_SESSIONS]),
   );
-  assert.equal(REST_ROUTES.length, 16);
+  assert.equal(REST_ROUTES.length, 17);
   // Everything else in the spec stays server-side only: widget tickets, which your backend mints for
   // a visitor, and the agent-management API, which only your backend uses.
   const MANAGEMENT = ['/v1/agents', '/v1/agent-voices', '/v1/tools', '/v1/secrets', '/v1/auth-connections', '/v1/llm/'];
@@ -78,7 +81,9 @@ test('agent session routes name their agent and session', () => {
   assert.equal(agentIdOf('/v1/text-to-speech/sync', '/v1/text-to-speech/sync'), null);
   // Other agent routes (the agent-management API) are not forwarded.
   assert.deepEqual(matchRest('GET', '/v1/agents/agt_1').allowed, []);
-  assert.deepEqual(matchRest('GET', '/v1/agents/agt_1/sessions').allowed, ['POST']);
+  assert.deepEqual(matchRest('PUT', '/v1/agents/agt_1/sessions').allowed, ['POST', 'GET']);
+  assert.equal(`GET ${matchRest('GET', '/v1/agents/agt_1/sessions').template}`, SESSION_LIST_ROUTE);
+  assert.equal(agentIdOf(start, '/v1/agents/agt_1/sessions'), 'agt_1');
   assert.deepEqual(matchRest('POST', '/v1/agents/..%2Fx/sessions').allowed, []);
 });
 
@@ -110,11 +115,7 @@ test('the start body may hold only the fields apps may set', () => {
 test('the stream allow-list matches the asyncapi channels and their query', { skip }, () => {
   const spec = readSpec('asyncapi.json');
   const channels = new Map(Object.values(spec.channels).map((c) => [c.address, c]));
-  const notInTheSdksYet = '/v1/speech-to-text/stream/live';
-  assert.deepEqual(
-    new Set(Object.keys(STREAM_ROUTES)),
-    new Set([...channels.keys()].filter((a) => a !== notInTheSdksYet)),
-  );
+  assert.deepEqual(new Set(Object.keys(STREAM_ROUTES)), new Set(channels.keys()));
   for (const [address, params] of Object.entries(STREAM_ROUTES)) {
     const query = channels.get(address)?.bindings?.ws?.query?.properties ?? {};
     assert.deepEqual(new Set(params), new Set(Object.keys(query)));
@@ -154,9 +155,15 @@ test('a wrong method reports the allowed ones', () => {
 
 test('stream tokens round-trip, and match the FastAPI proxy vector', () => {
   const secret = Buffer.from('vector-secret');
-  const token = mintStreamToken('user-42', secret, 60, 1_700_000_000);
-  assert.equal(token, 'dXNlci00Mg.1700000060.Ezl3zLWTzcJfGhuqAcZyIvWhytL4KhcAwd-1sBKasUg');
+  const token = mintStreamToken('user-42', secret, 60, 1_700_000_000, Buffer.alloc(16, 7));
+  assert.equal(token, 'dXNlci00Mg.1700000060.BwcHBwcHBwcHBwcHBwcHBw.Wlg781opyFEiH1sS1tJOjeJ0ppz3EQtZNQJLUDb82jo');
   assert.equal(verifyStreamToken(token, secret, 1_700_000_059), 'user-42');
+  // The old three-part format (no nonce) is refused: such a token could be used more than once.
+  assert.equal(verifyStreamToken('dXNlci00Mg.1700000060.Ezl3zLWTzcJfGhuqAcZyIvWhytL4KhcAwd-1sBKasUg', secret, 0), null);
+  // The ledger hands out the user once; a second use of the same token is refused.
+  const ledger = new StreamTokenLedger();
+  assert.equal(ledger.redeem(token, secret, 1_700_000_001), 'user-42');
+  assert.equal(ledger.redeem(token, secret, 1_700_000_001), null);
   assert.equal(verifyStreamToken(token, secret, 1_700_000_060), null); // expired
   assert.equal(verifyStreamToken(token, Buffer.from('other-secret'), 1_700_000_000), null); // forged
   assert.equal(verifyStreamToken(token.replace('dXNlci00Mg', 'dXNlci00Mw'), secret, 0), null);
@@ -189,4 +196,12 @@ test('job ids are read from routes, answers and stream messages', () => {
   assert.equal(sessionJobId(message({ type: 'session.saved', jobId: 'stt-1', status: 'saved' })), 'stt-1');
   assert.equal(sessionJobId(message({ type: 'transcript.final', jobId: 'stt-1', text: 'session.' })), null);
   assert.equal(sessionJobId(message({ type: 'session.started' })), null);
+});
+
+test('a session list is read only in the shape the API answers', () => {
+  const answer = { data: [{ id: 'ses_1' }], success: true, statusCode: 200, errorMessage: null };
+  assert.deepEqual(sessionList(Buffer.from(JSON.stringify(answer))), { answer, sessions: [{ id: 'ses_1' }] });
+  for (const body of ['', 'not json', '[]', '{"data":null}', '{"data":{"id":"ses_1"}}', '"ses_1"']) {
+    assert.equal(sessionList(Buffer.from(body)), null, body);
+  }
 });

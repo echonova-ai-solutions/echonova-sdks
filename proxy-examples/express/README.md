@@ -41,16 +41,21 @@ const proxy = createProxy(settingsFromEnv(), {
   jobs: {
     record: (product, jobId, userId) => myJobs.insert({ product, jobId, userId }),
     isOwner: async (product, jobId, userId) => (await myJobs.find({ product, jobId, userId })) !== null,
-    hasOtherOwners: async (product, jobId, userId) => (await myJobs.count({ product, jobId, userId: { $ne: userId } })) > 0,
-    release: (product, jobId, userId) => myJobs.remove({ product, jobId, userId }),
+    // In one transaction: if others own the job, drop this user and return false (the job stays);
+    // otherwise mark it as being deleted and return true (the proxy deletes it at EchoNova).
+    beginDelete: (product, jobId, userId) => myJobs.beginDelete({ product, jobId, userId }),
+    endDelete: (product, jobId, userId, deleted) => myJobs.endDelete({ product, jobId, userId, deleted }),
   },
+  // false for a user who is signed out or blocked: their stream tokens stop working, open streams close.
+  isActive: async (userId) => (await myUsers.find(userId))?.active ?? false,
 });
 await proxy.listen(8080, '0.0.0.0');
 ```
 
-- `authenticate` runs for every REST call and every WebSocket upgrade. On upgrades, a valid `?access_token=` stream token is accepted before your hook is called.
+- `authenticate` runs for every REST call and every WebSocket upgrade. On upgrades, a valid `?access_token=` stream token is accepted instead of your hook. A token opens one stream, and only while `isActive` returns true for its user.
+- `isActive(userId)` is called when a stream token opens a stream, and for every open stream once per stream token lifetime (60 s): `false` refuses the stream with `401` or closes it with `1008`. When it throws 3 times in a row on an open stream, the stream is closed with `1011`. Without it, every user stays active.
 - `quota` is any object with `allowRequest(userId)`, `acquireStream(userId)` and `releaseStream(userId)` (see `src/hooks.js`). `InMemoryQuota` keeps its counters in one process: with several instances, implement the same three methods on Redis or your database.
-- `jobs` is any object with `record`, `isOwner`, `hasOtherOwners` and `release` (the `JobOwners` type in `src/hooks.js`). The proxy calls `record` when a call or a Speech to Text stream creates a job for the user, and `isOwner` before it forwards a job's get, delete or export (`false` is a `404`). A job can have several owners, because the API returns the same job when two users send the same input. On a delete, if `hasOtherOwners` is `true`, the proxy only calls `release` for this user and answers the delete itself, so the job stays for the others. Otherwise it forwards the delete and calls `release` once it succeeds. The default, `InMemoryJobOwners`, keeps the newest 100,000 jobs in one process and forgets them on restart: **replace it**.
+- `jobs` is any object with `record`, `isOwner`, `beginDelete` and `endDelete` (the `JobOwners` type in `src/hooks.js`); `createProxy` refuses to start without all four. The proxy calls `record` when a call or a Speech to Text stream (segment or live) creates a job for the user, and `isOwner` before it forwards a job's get, delete or export (`false` is a `404`). It also asks `isOwner` for each session in an agent's session list, and relays only the caller's own sessions. A job can have several owners, because the API returns the same job when two users send the same input. On a delete, `beginDelete` checks the other owners and starts the delete in one step: `false` means others own the job, so the proxy answers the delete itself and the job stays for them. `true` means the job is now marked as being deleted: the proxy forwards the delete, then calls `endDelete` with whether it succeeded. While the mark is set, `record` returns `false` for that job, and the proxy answers that create with `503` so the app retries. The default, `InMemoryJobOwners`, keeps the newest 100,000 jobs in one process and forgets them on restart: **replace it**.
 - With your own hook, `PROXY_DEMO_TOKEN` isn't needed. Without either, `createProxy` throws.
 
 To add the proxy to an existing Express server instead of `proxy.listen`, add `proxy.app` after your own routes (it answers `404` for anything it doesn't relay) and hand it the WebSocket upgrades under the prefix:

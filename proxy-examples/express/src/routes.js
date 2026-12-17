@@ -6,7 +6,8 @@
 // doesn't use.
 //
 // Agent sessions are forwarded only for the agents in ECHONOVA_AGENT_IDS (none by default), and a
-// session is only its starter's to read or end.
+// session is only its starter's to read or end. The list of an agent's open sessions holds every
+// user's sessions (one workspace key serves them all), so the proxy keeps only the caller's in it.
 //
 // Deliberately left out: POST /v1/widgets/{publicId}/tickets. Minting a widget ticket is a call
 // your own backend makes directly with the API key, never something an app should reach.
@@ -32,6 +33,7 @@ export const REST_ROUTES = Object.freeze([
   ['GET', '/v1/sound-cleaning/jobs/{jobId}'],
   ['DELETE', '/v1/sound-cleaning/jobs/{jobId}'],
   ['POST', '/v1/agents/{agentId}/sessions'],
+  ['GET', '/v1/agents/{agentId}/sessions'],
   ['GET', '/v1/agents/{agentId}/sessions/{sessionId}'],
   ['POST', '/v1/agents/{agentId}/sessions/{sessionId}/end'],
 ]);
@@ -41,6 +43,12 @@ export const REST_ROUTES = Object.freeze([
  * the room token, which goes to that user's app only.
  */
 export const SESSION_START_ROUTE = 'POST /v1/agents/{agentId}/sessions';
+
+/**
+ * Listing an agent's open sessions answers every user's (data is a list of sessions, each with its id).
+ * The proxy relays only the sessions recorded as the calling user's, so an app can find a session it lost.
+ */
+export const SESSION_LIST_ROUTE = 'GET /v1/agents/{agentId}/sessions';
 
 /** The owner records of agent sessions live next to the jobs', under this name. */
 export const AGENT_SESSIONS = 'agent-sessions';
@@ -93,8 +101,8 @@ export const JOB_CREATING_ROUTES = new Set([
   'POST /v1/sound-cleaning',
 ]);
 
-// The stream whose session.started and session.saved messages carry the job id of the session.
-export const JOB_CREATING_STREAM = '/v1/speech-to-text/stream';
+// The streams whose session.started and session.saved messages carry the job id of the session.
+export const JOB_CREATING_STREAMS = new Set(['/v1/speech-to-text/stream', '/v1/speech-to-text/stream/live']);
 
 // What the API answers for an unknown job. The proxy answers the same for another user's job, so a
 // caller can't tell whether the id exists.
@@ -112,6 +120,7 @@ export const JOB_NOT_FOUND = Object.freeze({
 export const STREAM_ROUTES = Object.freeze({
   '/v1/text-to-speech/stream': [],
   '/v1/speech-to-text/stream': ['sample_rate', 'language', 'encoding'],
+  '/v1/speech-to-text/stream/live': ['sample_rate', 'language', 'encoding'],
 });
 
 /** @param {string} path */
@@ -207,6 +216,24 @@ export function createdJobId(body) {
   }
   const id = data?.jobId ?? data?.id;
   return isJobId(id) ? id : null;
+}
+
+/**
+ * A session-list answer and its sessions (its data), or null for any other shape.
+ * @param {Buffer} body
+ * @returns {{ answer: Record<string, unknown>, sessions: unknown[] } | null}
+ */
+export function sessionList(body) {
+  let answer;
+  try {
+    answer = JSON.parse(body.toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (answer === null || typeof answer !== 'object' || Array.isArray(answer) || !Array.isArray(answer.data)) {
+    return null;
+  }
+  return { answer, sessions: answer.data };
 }
 
 /**

@@ -143,7 +143,108 @@
       "body": "{\"type\":\"session.transcript_ready\",\"timestamp\":\"2025-11-05T00:00:05.000Z\",\"data\":{\"session_id\":\"000000000000000000000005\",\"agent_id\":\"000000000000000000000004\",\"channel\":\"web_voice\",\"transcript_url\":\"https://api.example.com/v1/agents/a/conversations/s/transcript\",\"recording_available\":false}}",
       "expect": "valid",
       "expect_type": "AgentTranscriptReady",
-      "expect_webhook_id": "6b0400000000000000000001"
+      "expect_webhook_id": "6b0400000000000000000001",
+      "expect_transcript_ids": null
+    },
+    {
+      "name": "session.transcript_ready with the transcript inside",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "session.transcript_ready",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,lsz85lKXKr+xtnnC1WGWN3UuusvZcLeCCTauZG1K9mA="
+      },
+      "body": "{\"type\":\"session.transcript_ready\",\"timestamp\":\"2025-11-05T00:00:05.000Z\",\"data\":{\"session_id\":\"000000000000000000000005\",\"agent_id\":\"000000000000000000000004\",\"channel\":\"web_voice\",\"transcript_url\":\"https://api.example.com/v1/agents/a/conversations/s/transcript\",\"recording_available\":false,\"transcript\":[{\"id\":\"000000000000000000000011\",\"direction\":\"inbound\",\"sender\":\"customer\",\"text\":\"hello\",\"createdAt\":\"2025-11-05T00:00:01.000Z\",\"type\":\"text\"},{\"id\":\"000000000000000000000012\",\"direction\":\"outbound\",\"sender\":\"bot\",\"text\":\"مرحبا\",\"createdAt\":\"2025-11-05T00:00:02.000Z\",\"type\":\"text\",\"latencyMs\":420}]}}",
+      "expect": "valid",
+      "expect_type": "AgentTranscriptReady",
+      "expect_webhook_id": "6b0400000000000000000001",
+      "expect_transcript_ids": [
+        "000000000000000000000011",
+        "000000000000000000000012"
+      ]
+    },
+    {
+      "name": "session.transcript_ready with an empty transcript",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "session.transcript_ready",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,XB2uUx1kcy9vN3lG0GbXy5G76nvUvkmiILz0bD24x9A="
+      },
+      "body": "{\"type\":\"session.transcript_ready\",\"timestamp\":\"2025-11-05T00:00:05.000Z\",\"data\":{\"session_id\":\"000000000000000000000005\",\"agent_id\":\"000000000000000000000004\",\"channel\":\"web_voice\",\"transcript_url\":\"https://api.example.com/v1/agents/a/conversations/s/transcript\",\"recording_available\":false,\"transcript\":[]}}",
+      "expect": "valid",
+      "expect_type": "AgentTranscriptReady",
+      "expect_webhook_id": "6b0400000000000000000001",
+      "expect_transcript_ids": []
+    },
+    {
+      "name": "session.transcript_ready with a transcript that is not a list",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "session.transcript_ready",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,6tRU/dX6w+Zv6aPU7byUh5vJ203UE2CIWHwwtEEYoSQ="
+      },
+      "body": "{\"type\":\"session.transcript_ready\",\"timestamp\":\"2025-11-05T00:00:05.000Z\",\"data\":{\"session_id\":\"000000000000000000000005\",\"agent_id\":\"000000000000000000000004\",\"channel\":\"web_voice\",\"transcript_url\":\"https://api.example.com/v1/agents/a/conversations/s/transcript\",\"recording_available\":false,\"transcript\":\"too large\"}}",
+      "expect": "valid",
+      "expect_type": "AgentTranscriptReady",
+      "expect_webhook_id": "6b0400000000000000000001",
+      "expect_transcript_ids": null
+    },
+    {
+      "name": "session.transcript_ready with a null transcript",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "session.transcript_ready",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,aHnnopFI/NZdiZKDbNLVOplMCOBUIJF+nNH35RybQLg="
+      },
+      "body": "{\"type\":\"session.transcript_ready\",\"timestamp\":\"2025-11-05T00:00:05.000Z\",\"data\":{\"session_id\":\"000000000000000000000005\",\"agent_id\":\"000000000000000000000004\",\"channel\":\"web_voice\",\"transcript_url\":\"https://api.example.com/v1/agents/a/conversations/s/transcript\",\"recording_available\":false,\"transcript\":null}}",
+      "expect": "valid",
+      "expect_type": "AgentTranscriptReady",
+      "expect_webhook_id": "6b0400000000000000000001",
+      "expect_transcript_ids": null
+    },
+    {
+      "name": "session.transcript_ready with a bad item in the transcript",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "session.transcript_ready",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,FGT5QC5xVxp8NGYO3P94dkOAWSf56W9WDZGtV0zgpdc="
+      },
+      "body": "{\"type\":\"session.transcript_ready\",\"timestamp\":\"2025-11-05T00:00:05.000Z\",\"data\":{\"session_id\":\"000000000000000000000005\",\"agent_id\":\"000000000000000000000004\",\"channel\":\"web_voice\",\"transcript_url\":\"https://api.example.com/v1/agents/a/conversations/s/transcript\",\"recording_available\":false,\"transcript\":[{\"id\":\"000000000000000000000011\",\"direction\":\"inbound\",\"sender\":\"customer\",\"text\":\"hello\",\"createdAt\":\"2025-11-05T00:00:01.000Z\",\"type\":\"text\"},\"oops\",{\"text\":\"no id\"},7,{\"id\":12,\"direction\":\"outbound\",\"sender\":\"bot\",\"text\":\"مرحبا\",\"createdAt\":\"2025-11-05T00:00:02.000Z\",\"type\":\"text\",\"latencyMs\":420}]}}",
+      "expect": "valid",
+      "expect_type": "AgentTranscriptReady",
+      "expect_webhook_id": "6b0400000000000000000001",
+      "expect_transcript_ids": [
+        "000000000000000000000011"
+      ]
     },
     {
       "name": "webhook.test",
@@ -613,6 +714,443 @@
       "body": "{\"jobId\":\"000000000000000000000003\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"error\":\"Transcription failed. Try again.\"}",
       "expect": "invalid",
       "reason": "payload"
+    },
+    {
+      "name": "tts job.completed with its type in the body",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,CpMVAV5ANsxa03U+6Oj1v5e/2/9c2kPnzixBz3uuQEE="
+      },
+      "body": "{\"type\":\"job.completed\",\"jobId\":\"000000000000000000000001\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"tts\",\"durationSeconds\":3.4,\"text\":\"مرحبا بكم في إيكونوڤا\",\"audioUrl\":\"https://storage.example.com/tts/out.wav?sig=redacted\"}",
+      "expect": "valid",
+      "expect_type": "JobCompleted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "job.failed with its type in the body",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,cpKPWML02qAtZgmZ+voTyOZTmdAsFw8b1Xuu4bEjysQ="
+      },
+      "body": "{\"type\":\"job.failed\",\"jobId\":\"000000000000000000000003\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"error\":\"Transcription failed. Try again.\"}",
+      "expect": "valid",
+      "expect_type": "JobFailed",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "clean job.completed with its type in the body",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,egQfBC5HTwXmIhUR0lLiN38yETno9pSDleSDzF7v3P0="
+      },
+      "body": "{\"type\":\"job.completed\",\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"durationSeconds\":4.2}",
+      "expect": "valid",
+      "expect_type": "JobCompleted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "clean job.failed with its type in the body",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,B9LfBULVCXSVjHa0VuTxISdpLdn+BCoGE69STC2qDuE="
+      },
+      "body": "{\"type\":\"job.failed\",\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"error\":\"Cleaning failed. Try again.\"}",
+      "expect": "valid",
+      "expect_type": "JobFailed",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "spending.warning with its type in the body",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "spending.warning",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,oMFSxWR6BTsEhZX0mLdGJwtBojDGuILXKxt0Lam4Zx4="
+      },
+      "body": "{\"type\":\"spending.warning\",\"apiKeyId\":\"000000000000000000000a01\",\"apiKeyName\":\"production\",\"creditsUsed\":8000,\"creditLimit\":10000,\"percentageUsed\":80}",
+      "expect": "valid",
+      "expect_type": "SpendingWarning",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "spending.exhausted with its type in the body",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "spending.exhausted",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,/XQb3N3jzBcdtDk+QtdhefY+eXY6Pk9r+U9RlJI8fh0="
+      },
+      "body": "{\"type\":\"spending.exhausted\",\"apiKeyId\":\"000000000000000000000a01\",\"apiKeyName\":\"production\",\"creditsUsed\":10000,\"creditLimit\":10000}",
+      "expect": "valid",
+      "expect_type": "SpendingExhausted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "clean job.completed body sent as job.failed",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,egQfBC5HTwXmIhUR0lLiN38yETno9pSDleSDzF7v3P0="
+      },
+      "body": "{\"type\":\"job.completed\",\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"durationSeconds\":4.2}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "clean job.failed body sent as job.completed",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,B9LfBULVCXSVjHa0VuTxISdpLdn+BCoGE69STC2qDuE="
+      },
+      "body": "{\"type\":\"job.failed\",\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"error\":\"Cleaning failed. Try again.\"}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "tts body typed job.failed sent as job.completed",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,I+Q9CR45g5EJaE9JR2WJO4fQuk5w8hiwIx0btUvPdgc="
+      },
+      "body": "{\"jobId\":\"000000000000000000000003\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"tts\",\"error\":\"Transcription failed. Try again.\",\"type\":\"job.failed\",\"audioUrl\":\"https://storage.example.com/x.wav\"}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "typed spending.warning body sent as spending.exhausted",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "spending.exhausted",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,oMFSxWR6BTsEhZX0mLdGJwtBojDGuILXKxt0Lam4Zx4="
+      },
+      "body": "{\"type\":\"spending.warning\",\"apiKeyId\":\"000000000000000000000a01\",\"apiKeyName\":\"production\",\"creditsUsed\":8000,\"creditLimit\":10000,\"percentageUsed\":80}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "typed spending.exhausted body sent as spending.warning",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "spending.warning",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,/XQb3N3jzBcdtDk+QtdhefY+eXY6Pk9r+U9RlJI8fh0="
+      },
+      "body": "{\"type\":\"spending.exhausted\",\"apiKeyId\":\"000000000000000000000a01\",\"apiKeyName\":\"production\",\"creditsUsed\":10000,\"creditLimit\":10000}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "spending-shaped body typed job.failed sent as spending.exhausted",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "spending.exhausted",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,Mp6gH4J3ZPFwpItDQZdXzvfHJMECxxGDBxHmwe20ODk="
+      },
+      "body": "{\"type\":\"job.failed\",\"apiKeyId\":\"000000000000000000000a01\",\"apiKeyName\":\"production\",\"creditsUsed\":8000,\"creditLimit\":10000,\"percentageUsed\":80}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "spending.exhausted body without a type still parses",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "spending.exhausted",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,DNWWkY0TJAAWFCLwzTI1r6/3Ipe94Vrg95k6/Tl7swk="
+      },
+      "body": "{\"apiKeyId\":\"000000000000000000000a01\",\"apiKeyName\":\"production\",\"creditsUsed\":10000,\"creditLimit\":10000}",
+      "expect": "valid",
+      "expect_type": "SpendingExhausted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "clean job.completed body without a type still parses",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,oEt+NmtftyWCL9oWn44oY9QC3nJeGqVqxS6JGaDvKWQ="
+      },
+      "body": "{\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"durationSeconds\":4.2}",
+      "expect": "valid",
+      "expect_type": "JobCompleted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "clean job.failed body without a type sent as job.completed",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,61eVmgkwAQn6B+DZiYNuVwDltyN+q9IqO02U+8PmWAU="
+      },
+      "body": "{\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"error\":\"Cleaning failed. Try again.\"}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "clean job.failed body with a null error and no type sent as job.completed",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,FQZCXOrd61aLfI0bZgTAap/PXYQ9uLImeKIVXVrYoQw="
+      },
+      "body": "{\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"error\":null}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "clean job.completed body without a type sent as job.failed",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,oEt+NmtftyWCL9oWn44oY9QC3nJeGqVqxS6JGaDvKWQ="
+      },
+      "body": "{\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"durationSeconds\":4.2}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "clean job.completed body with a null duration and no type sent as job.failed",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,Y3saSR0SbHLjh3TOck+eYG+Mhv7oZgbnbVFWDWGHkaY="
+      },
+      "body": "{\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"durationSeconds\":null}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "typed body sent under a misspelled event name",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "Job.Completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,egQfBC5HTwXmIhUR0lLiN38yETno9pSDleSDzF7v3P0="
+      },
+      "body": "{\"type\":\"job.completed\",\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"durationSeconds\":4.2}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "typed body sent under an unknown event name",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.created",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,egQfBC5HTwXmIhUR0lLiN38yETno9pSDleSDzF7v3P0="
+      },
+      "body": "{\"type\":\"job.completed\",\"jobId\":\"000000000000000000000006\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"clean\",\"durationSeconds\":4.2}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
+      "name": "unknown event that names itself in the body parses",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "agent.created",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,HKDddrDvdCVV4Ok07Y96UwzCLWOGTUbkj9t8jwiObmo="
+      },
+      "body": "{\"type\":\"agent.created\",\"agentId\":\"000000000000000000000004\"}",
+      "expect": "valid",
+      "expect_type": "UnknownEvent",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "unknown event with a type that is not a string parses",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "agent.created",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,9OCqszQWfmh9OIZEJCethzzAVgS+YdS9vT+0CCe0MP8="
+      },
+      "body": "{\"type\":5,\"agentId\":\"000000000000000000000004\"}",
+      "expect": "valid",
+      "expect_type": "UnknownEvent",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "10 signatures, the last one matches",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= v1,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI= v1,AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM= v1,BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ= v1,BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU= v1,BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY= v1,BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc= v1,CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg= v1,CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk= v1,A3pH/R3xLTW1AfUJHX0uA+Baq2cMta4xoBeh2E7VxO8="
+      },
+      "body": "{\"jobId\":\"000000000000000000000003\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"error\":\"Transcription failed. Try again.\"}",
+      "expect": "valid",
+      "expect_type": "JobFailed",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "11 signatures are refused even when one matches",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= v1,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI= v1,AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM= v1,BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ= v1,BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU= v1,BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY= v1,BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc= v1,CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg= v1,CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk= v1,CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo= v1,A3pH/R3xLTW1AfUJHX0uA+Baq2cMta4xoBeh2E7VxO8="
+      },
+      "body": "{\"jobId\":\"000000000000000000000003\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"error\":\"Transcription failed. Try again.\"}",
+      "expect": "invalid",
+      "reason": "signature"
+    },
+    {
+      "name": "entries of other versions do not count towards the 10",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.failed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v2,bm90IGEgcmVhbCBzaWduYXR1cmU= v2,bm90IGEgcmVhbCBzaWduYXR1cmU= v2,bm90IGEgcmVhbCBzaWduYXR1cmU= v2,bm90IGEgcmVhbCBzaWduYXR1cmU= v2,bm90IGEgcmVhbCBzaWduYXR1cmU= v1,AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE= v1,AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI= v1,AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM= v1,BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ= v1,BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU= v1,BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY= v1,BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc= v1,CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg= v1,CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk= v1,A3pH/R3xLTW1AfUJHX0uA+Baq2cMta4xoBeh2E7VxO8="
+      },
+      "body": "{\"jobId\":\"000000000000000000000003\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"error\":\"Transcription failed. Try again.\"}",
+      "expect": "valid",
+      "expect_type": "JobFailed",
+      "expect_webhook_id": "6b0400000000000000000001"
     },
     {
       "name": "timestamp with thousands of leading zeros",

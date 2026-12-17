@@ -117,13 +117,15 @@ class CleanJobs(SyncResource):
         return self._client._request(spec, parse_delete)
 
     @overload
-    def download(self, job_id: JobRef, to: None = None) -> bytes: ...
+    def download(self, job_id: JobRef, to: None = None, *, overwrite: bool = False) -> bytes: ...
     @overload
-    def download(self, job_id: JobRef, to: str | os.PathLike[str]) -> Path: ...
-    def download(self, job_id: JobRef, to: str | os.PathLike[str] | None = None) -> bytes | Path:
+    def download(self, job_id: JobRef, to: str | os.PathLike[str], *, overwrite: bool = False) -> Path: ...
+    def download(
+        self, job_id: JobRef, to: str | os.PathLike[str] | None = None, *, overwrite: bool = False
+    ) -> bytes | Path:
         """Get the job for a fresh link, then download the cleaned WAV (to a file, or as bytes)."""
         url = _output_url(self.get(job_id))
-        return self._client.download(url, to=to)
+        return self._client.download(url, to=to, overwrite=overwrite)
 
 
 class SoundCleaning(SyncResource):
@@ -211,13 +213,15 @@ class AsyncCleanJobs(AsyncResource):
         return await self._client._request(spec, parse_delete)
 
     @overload
-    async def download(self, job_id: JobRef, to: None = None) -> bytes: ...
+    async def download(self, job_id: JobRef, to: None = None, *, overwrite: bool = False) -> bytes: ...
     @overload
-    async def download(self, job_id: JobRef, to: str | os.PathLike[str]) -> Path: ...
-    async def download(self, job_id: JobRef, to: str | os.PathLike[str] | None = None) -> bytes | Path:
+    async def download(self, job_id: JobRef, to: str | os.PathLike[str], *, overwrite: bool = False) -> Path: ...
+    async def download(
+        self, job_id: JobRef, to: str | os.PathLike[str] | None = None, *, overwrite: bool = False
+    ) -> bytes | Path:
         """Get the job for a fresh link, then download the cleaned WAV (to a file, or as bytes)."""
         url = _output_url(await self.get(job_id))
-        return await self._client.download(url, to=to)
+        return await self._client.download(url, to=to, overwrite=overwrite)
 
 
 class AsyncSoundCleaning(AsyncResource):

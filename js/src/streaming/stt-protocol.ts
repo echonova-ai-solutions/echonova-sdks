@@ -5,7 +5,8 @@
  * the session ended. `SegmentPlan` is the bookkeeping `transcribeStream` needs
  * on top: where to cut segments, which audio is not yet cut (and so can be
  * replayed after a reconnect), and which cut segments are still waiting for a
- * result.
+ * result. `LivePlan` is the same for `transcribeLive`, where the server finds
+ * the sentence ends.
  */
 
 import {
@@ -27,6 +28,7 @@ import {
   type SegmentMark,
   type SessionEnded,
   type SessionSaved,
+  type PartialTranscript,
   type SessionSummary,
   type SttEvent,
   type TerminologySet,
@@ -46,8 +48,10 @@ const obj = (value: unknown): RawEvent | null =>
 export class SttProtocol {
   readonly sampleRate: number;
   readonly framer: PcmFramer;
+  /** The live stream: `transcript.partial` is an event, not unknown. */
+  readonly live: boolean;
   state: SttState = 'await_started';
-  readonly events: SttEvent[] = [];
+  readonly events: Array<SttEvent | PartialTranscript> = [];
   started = false;
   startedAt: number | null = null;
   sessionId: string | null = null;
@@ -69,8 +73,9 @@ export class SttProtocol {
   #segmentIndex = 0;
   #segmentStart = 0;
 
-  constructor(sampleRate: number, options: { frameMs?: number | undefined } = {}) {
+  constructor(sampleRate: number, options: { frameMs?: number | undefined; live?: boolean | undefined } = {}) {
     this.sampleRate = sampleRate;
+    this.live = options.live ?? false;
     this.framer = new PcmFramer(sampleRate, { frameMs: options.frameMs ?? 100 });
   }
 
@@ -163,6 +168,24 @@ export class SttProtocol {
         );
         this.transcripts += 1;
         return;
+      case 'transcript.partial': {
+        if (!this.live) break; // unknown on the segment stream
+        const confirmed = str(event['confirmed']);
+        const tentative = str(event['tentative']);
+        if (confirmed === null && tentative === null) return; // without any text it says nothing: the next partial replaces it
+        this.events.push(
+          Object.freeze({
+            type: 'transcript.partial',
+            confirmed: confirmed ?? '',
+            tentative: tentative ?? '',
+            language: str(event['language']),
+            audioSeconds: num(event['audioSeconds']),
+            sessionId: this.sessionId,
+            raw: event,
+          }),
+        );
+        return;
+      }
       case 'terminology.set': {
         const reply: TerminologySet = Object.freeze({ type: 'terminology.set', active: Boolean(event['active']), raw: event });
         this.events.push(reply);
@@ -214,9 +237,8 @@ export class SttProtocol {
       }
       case 'pong':
         return;
-      default:
-        this.events.push(unknownEvent(event));
     }
+    this.events.push(unknownEvent(event));
   }
 
   connectionClosed(info: CloseInfo): void {
@@ -372,6 +394,14 @@ export class SegmentPlan {
     else this.tailAnswered = true; // a result for audio this plan never cut (the final segment)
   }
 
+  /** A segment failed with `upstream_error`: it answers its cut like a transcript. */
+  failed(): void {
+    this.result();
+  }
+
+  /** A rollover stopped the session cleanly: after a cut, nothing is left. */
+  handedOver(): void {}
+
   newSession(): void {
     this.tailAnswered = false;
   }
@@ -385,6 +415,122 @@ export class SegmentPlan {
   }
 
   /** End of the source: how many odd trailing bytes were dropped (0 or 1). */
+  finish(): number {
+    const dropped = this.#carry.length;
+    this.#carry = new Uint8Array(0);
+    return dropped;
+  }
+}
+
+/** Seconds of audio `LivePlan` keeps for a replay: a sentence ends after 28 s of non-stop speech at the latest. */
+export const LIVE_REPLAY_SECONDS = 30;
+
+/**
+ * `transcribeLive` bookkeeping. The server ends sentences itself and charges
+ * each when its final transcript is sent, so the audio sent since the last
+ * final transcript is not yet charged and can be replayed after a reconnect.
+ * It keeps at most `replaySeconds` of it; older audio cut off while a sentence
+ * was being spoken is reported as dropped.
+ */
+export class LivePlan {
+  readonly sampleRate: number;
+  readonly limitBytes: number;
+  /** A partial with words came after the last final transcript. */
+  speaking = false;
+  #uncut: Uint8Array[] = [];
+  #uncutBytes = 0;
+  #carry: Uint8Array = new Uint8Array(0);
+  #offset = 0; // bytes delivered over the stream
+  #droppedBytes = 0;
+  #droppedEnd = 0;
+  #drops = 0;
+
+  constructor(sampleRate: number, replaySeconds = LIVE_REPLAY_SECONDS) {
+    this.sampleRate = sampleRate;
+    this.limitBytes = Math.floor(sampleRate * replaySeconds) * BYTES_PER_SAMPLE;
+  }
+
+  get uncutBytes(): number {
+    return this.#uncutBytes;
+  }
+
+  /** One sample-aligned piece; an odd trailing byte waits for the next chunk. */
+  split(chunk: Uint8Array): Piece[] {
+    const data = this.#carry.length > 0 ? concatBytes([this.#carry, chunk]) : chunk;
+    const even = data.length - (data.length % 2);
+    this.#carry = data.slice(even);
+    return [{ data: data.subarray(0, even), cut: false }];
+  }
+
+  delivered(data: Uint8Array): void {
+    if (data.length === 0) return;
+    this.#uncut.push(data.slice());
+    this.#uncutBytes += data.length;
+    this.#offset += data.length;
+    let excess = this.#uncutBytes - this.limitBytes;
+    while (excess > 0) {
+      const first = this.#uncut[0] as Uint8Array;
+      const cut = Math.min(excess, first.length);
+      if (cut === first.length) this.#uncut.shift();
+      else this.#uncut[0] = first.subarray(cut);
+      this.#uncutBytes -= cut;
+      excess -= cut;
+      if (this.speaking) {
+        this.#droppedBytes += cut;
+        this.#droppedEnd = this.#offset - this.#uncutBytes;
+      }
+    }
+  }
+
+  /** No sentence is in progress. */
+  get tailAnswered(): boolean {
+    return !this.speaking;
+  }
+
+  partial(event: PartialTranscript): void {
+    if (event.confirmed !== '' || event.tentative !== '') this.speaking = true;
+  }
+
+  /** A final transcript: the audio before it is settled, and nothing trimmed from it is lost. */
+  result(): void {
+    this.#uncut = [];
+    this.#uncutBytes = 0;
+    this.speaking = false;
+    this.#droppedBytes = 0;
+  }
+
+  /** The sentence failed (`upstream_error`); the session goes on. Its audio is kept for a replay. */
+  failed(): void {
+    this.speaking = false;
+    this.#droppedBytes = 0;
+  }
+
+  /** A rollover stopped the session cleanly: the server finished every sentence it had. */
+  handedOver(): void {
+    this.result();
+  }
+
+  newSession(): void {}
+
+  takeDropped(): SegmentMark[] {
+    const bytes = this.#droppedBytes;
+    if (bytes === 0) return [];
+    this.#droppedBytes = 0;
+    const bytesPerSecond = this.sampleRate * BYTES_PER_SAMPLE;
+    return [
+      Object.freeze({
+        index: this.#drops++,
+        audioOffsetSeconds: this.#droppedEnd / bytesPerSecond,
+        durationSeconds: bytes / bytesPerSecond,
+        expectResult: true,
+      }),
+    ];
+  }
+
+  replay(): Uint8Array {
+    return concatBytes(this.#uncut);
+  }
+
   finish(): number {
     const dropped = this.#carry.length;
     this.#carry = new Uint8Array(0);

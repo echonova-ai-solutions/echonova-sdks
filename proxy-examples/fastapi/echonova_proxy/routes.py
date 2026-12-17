@@ -6,7 +6,8 @@ A test checks this table against spec/openapi.json and spec/asyncapi.json. Delet
 your app doesn't use.
 
 Agent sessions are forwarded only for the agents in ECHONOVA_AGENT_IDS (none by default), and
-a session is only its starter's to read or end.
+a session is only its starter's to read or end. The list of an agent's open sessions holds every
+user's sessions (one workspace key serves them all), so the proxy keeps only the caller's in it.
 
 Deliberately left out: POST /v1/widgets/{publicId}/tickets. Minting a widget ticket is a
 call your own backend makes directly with the API key, never something an app should reach.
@@ -38,6 +39,7 @@ REST_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", "/v1/sound-cleaning/jobs/{jobId}"),
     ("DELETE", "/v1/sound-cleaning/jobs/{jobId}"),
     ("POST", "/v1/agents/{agentId}/sessions"),
+    ("GET", "/v1/agents/{agentId}/sessions"),
     ("GET", "/v1/agents/{agentId}/sessions/{sessionId}"),
     ("POST", "/v1/agents/{agentId}/sessions/{sessionId}/end"),
 )
@@ -45,6 +47,10 @@ REST_ROUTES: tuple[tuple[str, str], ...] = (
 # Starting a session answers its id (data.id), which the proxy records as the calling user's, and
 # the room token, which goes to that user's app only.
 SESSION_START_ROUTE = ("POST", "/v1/agents/{agentId}/sessions")
+
+# Listing an agent's open sessions answers every user's (data is a list of sessions, each with its id). The
+# proxy relays only the sessions recorded as the calling user's, so an app can find a session it lost.
+SESSION_LIST_ROUTE = ("GET", "/v1/agents/{agentId}/sessions")
 
 # The owner records of agent sessions live next to the jobs', under this name.
 AGENT_SESSIONS = "agent-sessions"
@@ -90,8 +96,8 @@ JOB_CREATING_ROUTES: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
-# The stream whose session.started and session.saved messages carry the job id of the session.
-JOB_CREATING_STREAM = "/v1/speech-to-text/stream"
+# The streams whose session.started and session.saved messages carry the job id of the session.
+JOB_CREATING_STREAMS: frozenset[str] = frozenset({"/v1/speech-to-text/stream", "/v1/speech-to-text/stream/live"})
 
 # What the API answers for an unknown job. The proxy answers the same for another user's job, so a
 # caller can't tell whether the id exists.
@@ -105,6 +111,7 @@ JOB_NOT_FOUND = {
 STREAM_ROUTES: dict[str, tuple[str, ...]] = {
     "/v1/text-to-speech/stream": (),
     "/v1/speech-to-text/stream": ("sample_rate", "language", "encoding"),
+    "/v1/speech-to-text/stream/live": ("sample_rate", "language", "encoding"),
 }
 
 # A path parameter is one plain segment. Anything else (percent-encoding, dots, slashes)
@@ -179,6 +186,17 @@ def created_job_id(body: bytes) -> str | None:
     if job_id is None:
         job_id = data.get("id")
     return job_id if is_job_id(job_id) else None
+
+
+def session_list(body: bytes) -> tuple[dict[str, object], list[object]] | None:
+    """A session-list answer and its sessions (its data), or None for any other shape."""
+    try:
+        answer = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(answer, dict) or not isinstance(answer.get("data"), list):
+        return None
+    return answer, answer["data"]
 
 
 def session_job_id(frame: str) -> str | None:

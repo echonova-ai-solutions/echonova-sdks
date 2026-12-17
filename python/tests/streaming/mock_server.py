@@ -19,6 +19,13 @@ credit) as ``creditsConsumed`` on ``cancelled`` or ``error``.
 Speech to Text sends ``jobId`` in ``session.started`` and, after
 ``session.ended``, ``session.saved`` with ``SttScript.saved_status`` (``auto``:
 ``saved`` when something was transcribed, else ``empty``; None leaves it out).
+
+The live stream (``/stream/live``) plays the same script with sentences instead
+of segments: ``session.started`` carries ``mode: live``, a ``transcript.partial``
+goes out every ``live_partial_seconds`` of audio, a sentence ends every
+``auto_cut_seconds`` of audio (the stand-in for a pause) or on ``end_segment``,
+and ``live_raw_partials`` are sent as they are right after ``session.started``.
+A terminology frame is refused, as the live stream has none.
 """
 
 from __future__ import annotations
@@ -108,6 +115,8 @@ class SttScript:
     drain_delay: float = 0.0
     saved_status: str | None = "auto"  # session.saved status: auto, saved, empty, failed; None leaves it out
     saved_delay: float = 0.0  # pause between session.ended and session.saved
+    live_partial_seconds: float = 0.5  # live stream: a transcript.partial per this much audio
+    live_raw_partials: list[Any] = field(default_factory=list)  # live stream: sent as is after session.started
 
 
 @dataclass
@@ -126,6 +135,7 @@ class SttConnRecord:
     session_id: str = ""
     job_id: str = ""
     close_code: int | None = None
+    live: bool = False
 
 
 class MockServer:
@@ -239,6 +249,8 @@ class MockServer:
                 await _TtsConn(self, ws).run()
             elif path.endswith("/speech-to-text/stream"):
                 await _SttConn(self, ws).run()
+            elif path.endswith("/speech-to-text/stream/live"):
+                await _SttConn(self, ws, live=True).run()
             else:
                 await ws.close(1008, "unknown path")
         finally:
@@ -458,11 +470,13 @@ class _TtsConn:
 
 
 class _SttConn:
-    def __init__(self, server: MockServer, ws: ServerConnection) -> None:
+    def __init__(self, server: MockServer, ws: ServerConnection, *, live: bool = False) -> None:
         self.server = server
         self.script = server.stt
         self.ws = ws
-        self.record = SttConnRecord(session_id=uuid.uuid4().hex, job_id=uuid.uuid4().hex[:24])
+        self.live = live
+        self.partial_mark = 0  # live: segment bytes at the last partial
+        self.record = SttConnRecord(session_id=uuid.uuid4().hex, job_id=uuid.uuid4().hex[:24], live=live)
         server.stt_conns.append(self.record)
         self.started_sent = False
         self.action = self.script.actions.popleft() if self.script.actions else None
@@ -508,6 +522,10 @@ class _SttConn:
                         continue
                     self.cuts += 1
                     await self._cut()
+                elif kind == "terminology" and self.live:
+                    await _send_json(ws, {"type": "error", "code": "invalid_message", "message": "unknown type"})
+                    await ws.close(1008, "invalid_message")
+                    return
                 elif kind == "terminology":
                     await self._terminology(frame.get("terminology"))
                 elif kind == "stop":
@@ -540,9 +558,14 @@ class _SttConn:
                 "sampleRate": self.sample_rate,
                 "maxSessionSeconds": self.script.max_session_seconds,
                 "jobId": self.record.job_id,
+                **({"mode": "live"} if self.live else {}),
             },
         )
         self.started_sent = True
+        if self.live:
+            for raw in self.script.live_raw_partials:
+                with contextlib.suppress(ConnectionClosed):
+                    await self.ws.send(raw if isinstance(raw, str) else json.dumps(raw))
 
     async def _audio(self, data: bytes) -> None:
         if len(data) > MAX_FRAME:
@@ -566,11 +589,32 @@ class _SttConn:
                 await _send_json(self.ws, {"type": "error", "code": "upstream_error", "message": "upstream failed"})
                 await self._end("upstream_error", 1011)
                 return
+        if self.live and len(self.segment) - self.partial_mark >= self._partial_bytes:
+            await self._partial()
         if len(self.segment) >= self.script.auto_cut_seconds * self.sample_rate * 2:
             await self._cut()
 
+    @property
+    def _partial_bytes(self) -> float:
+        return self.script.live_partial_seconds * self.sample_rate * 2
+
+    async def _partial(self) -> None:
+        self.partial_mark = len(self.segment)
+        words = [f"w{i}" for i in range(1, round(len(self.segment) / self._partial_bytes) + 1)]
+        await _send_json(
+            self.ws,
+            {
+                "type": "transcript.partial",
+                "confirmed": " ".join(words[:-1]),
+                "tentative": words[-1],
+                "language": "ar",
+                "audioSeconds": len(self.segment) / (self.sample_rate * 2),
+            },
+        )
+
     async def _cut(self) -> None:
         segment, self.segment = bytes(self.segment), bytearray()
+        self.partial_mark = 0
         if len(segment) < 0.05 * self.sample_rate * 2:
             return  # scenario: too short for a transcript
         self.segments += 1
@@ -584,7 +628,7 @@ class _SttConn:
             payload: dict[str, Any] = {
                 "type": "transcript",
                 "segmentId": uuid.uuid4().hex[:24],
-                "text": f"segment {self.segments}",
+                "text": f"{'sentence' if self.live else 'segment'} {self.segments}",
                 "language": self.record.query.get("language", "auto"),  # the server's default
                 "durationSeconds": seconds,
                 "creditsConsumed": credits,
@@ -635,4 +679,5 @@ class _SttConn:
 
     async def _max_duration(self) -> None:
         self.segment = bytearray()  # scenario: the open segment gets no transcript
+        self.partial_mark = 0
         await self._end("max_duration", 4008)

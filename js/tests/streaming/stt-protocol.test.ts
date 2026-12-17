@@ -13,7 +13,7 @@ import {
 } from '../../src/errors.js';
 import { MAX_FRAME_BYTES } from '../../src/streaming/pcm-framer.js';
 import { CloseInfo } from '../../src/streaming/stream-errors.js';
-import { SegmentPlan, SttProtocol } from '../../src/streaming/stt-protocol.js';
+import { LivePlan, SegmentPlan, SttProtocol } from '../../src/streaming/stt-protocol.js';
 import type { SegmentMark } from '../../src/streaming/types.js';
 
 const STARTED = {
@@ -263,5 +263,154 @@ describe('SegmentPlan', () => {
     expect(plan.tailAnswered).toBe(true);
     plan.newSession();
     expect(plan.tailAnswered).toBe(false);
+  });
+});
+
+const partial = (extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+  type: 'transcript.partial',
+  confirmed: 'متى الاجتماع',
+  tentative: 'بكرة',
+  language: 'ar',
+  audioSeconds: 1.5,
+  ...extra,
+});
+
+describe('SttProtocol (live)', () => {
+  function live(): SttProtocol {
+    const p = new SttProtocol(16_000, { live: true });
+    p.receiveEvent({ ...STARTED, mode: 'live' }, 5_000);
+    return p;
+  }
+
+  it('parses transcript.partial', () => {
+    const p = live();
+    p.receiveEvent(partial(), 6_000);
+    p.receiveEvent(partial({ language: undefined, confirmed: '', tentative: 'hi' }), 6_000);
+    p.receiveEvent(transcript('متى الاجتماع بكرة'), 6_000);
+    expect(p.events.map((e) => e.type)).toEqual(['transcript.partial', 'transcript.partial', 'transcript']);
+    expect(p.events[0]).toEqual({
+      type: 'transcript.partial',
+      confirmed: 'متى الاجتماع',
+      tentative: 'بكرة',
+      language: 'ar',
+      audioSeconds: 1.5,
+      sessionId: 's1',
+      raw: partial(),
+    });
+    expect(p.events[1]).toMatchObject({ confirmed: '', tentative: 'hi', language: null });
+    expect(Object.isFrozen(p.events[0])).toBe(true);
+    expect(p.events[2]).toMatchObject({ type: 'transcript', index: 0, terminology: null });
+    expect(p.transcripts).toBe(1); // partials are not counted as transcripts
+  });
+
+  it('reads a partial leniently: one text field is enough', () => {
+    const p = live();
+    p.receiveEvent(partial({ confirmed: 7, audioSeconds: 'soon' }), 6_000);
+    p.receiveEvent(partial({ tentative: undefined, audioSeconds: undefined }), 6_000);
+    expect(p.events).toMatchObject([
+      { confirmed: '', tentative: 'بكرة', audioSeconds: 0 },
+      { confirmed: 'متى الاجتماع', tentative: '', audioSeconds: 0 },
+    ]);
+  });
+
+  it.each([
+    ['neither text field', { confirmed: undefined, tentative: undefined }],
+    ['no string text field', { confirmed: 7, tentative: null }],
+  ])('ignores a partial with %s', (_name, extra) => {
+    const p = live();
+    p.receiveEvent(partial(extra), 6_000);
+    expect(p.events).toEqual([]);
+  });
+
+  it('treats transcript.partial on the segment stream as unknown', () => {
+    const p = started();
+    p.receiveEvent(partial(), 6_000);
+    expect(p.events[0]).toMatchObject({ type: 'unknown', eventType: 'transcript.partial' });
+  });
+});
+
+describe('LivePlan', () => {
+  const speaking = { type: 'transcript.partial' as const, confirmed: 'a', tentative: '', language: null, audioSeconds: 1, sessionId: null, raw: {} };
+  const silent = { ...speaking, confirmed: '', tentative: '' };
+
+  it('never cuts, and keeps samples aligned', () => {
+    const plan = new LivePlan(8_000);
+    const pieces = [...plan.split(Uint8Array.of(1, 2, 3)), ...plan.split(Uint8Array.of(4))];
+    expect(pieces.map((p) => [[...p.data], p.cut])).toEqual([
+      [[1, 2], false],
+      [[3, 4], false],
+    ]);
+    plan.split(Uint8Array.of(5));
+    expect(plan.finish()).toBe(1);
+  });
+
+  it('replays the audio sent since the last final transcript', () => {
+    const plan = new LivePlan(8_000);
+    plan.delivered(fill(65, 4_000));
+    plan.partial(speaking);
+    plan.result(); // the first sentence is final
+    plan.delivered(fill(66, 3_000));
+    plan.delivered(fill(67, 1_000));
+    expect(plan.uncutBytes).toBe(4_000);
+    expect(plan.replay()).toEqual(new Uint8Array([...fill(66, 3_000), ...fill(67, 1_000)]));
+    expect(plan.takeDropped()).toEqual([]);
+  });
+
+  it('caps the replay at 30 s, and reports trimmed speech as dropped', () => {
+    const plan = new LivePlan(8_000, 1); // 16,000 bytes
+    plan.delivered(fill(65, 10_000));
+    plan.delivered(fill(66, 10_000)); // 4,000 bytes of silence trimmed: not reported
+    expect(plan.uncutBytes).toBe(16_000);
+    expect(plan.takeDropped()).toEqual([]);
+    plan.partial(speaking);
+    plan.delivered(fill(67, 3_000)); // speech in progress: trimmed audio is dropped speech
+    expect(plan.replay()).toEqual(new Uint8Array([...fill(65, 3_000), ...fill(66, 10_000), ...fill(67, 3_000)]));
+    expect(plan.takeDropped()).toEqual([{ index: 0, audioOffsetSeconds: 0.4375, durationSeconds: 0.1875, expectResult: true }]);
+    expect(plan.takeDropped()).toEqual([]);
+    expect(new LivePlan(16_000).limitBytes).toBe(30 * 32_000);
+  });
+
+  it('knows whether a sentence was still in progress', () => {
+    const plan = new LivePlan(8_000);
+    expect(plan.tailAnswered).toBe(true);
+    plan.partial(silent); // an empty partial is not speech
+    expect(plan.tailAnswered).toBe(true);
+    plan.partial(speaking);
+    expect(plan.tailAnswered).toBe(false);
+    plan.result();
+    expect(plan.tailAnswered).toBe(true);
+    plan.partial(speaking);
+    plan.newSession(); // a reconnect replays the sentence: it is still in progress
+    expect(plan.tailAnswered).toBe(false);
+  });
+
+  it('forgets speech trimmed before a final transcript', () => {
+    const plan = new LivePlan(8_000);
+    const second = 8_000 * 2;
+    plan.delivered(new Uint8Array(25 * second)); // silence
+    plan.partial(speaking);
+    plan.delivered(new Uint8Array(8 * second)); // about 3 s trimmed mid-sentence
+    plan.result();
+    expect(plan.takeDropped()).toEqual([]);
+  });
+
+  it('keeps a failed sentence for a replay', () => {
+    const plan = new LivePlan(8_000);
+    plan.partial(speaking);
+    plan.delivered(fill(65, 4_000));
+    plan.failed(); // upstream_error: the session goes on
+    expect(plan.tailAnswered).toBe(true);
+    expect(plan.replay()).toEqual(fill(65, 4_000));
+    expect(plan.takeDropped()).toEqual([]);
+  });
+
+  it('clears the replay and the sentence on a clean rollover', () => {
+    const plan = new LivePlan(8_000);
+    plan.partial(speaking);
+    plan.delivered(fill(65, 4_000));
+    plan.handedOver();
+    expect(plan.tailAnswered).toBe(true);
+    expect(plan.uncutBytes).toBe(0);
+    expect(plan.replay()).toEqual(new Uint8Array(0));
   });
 });

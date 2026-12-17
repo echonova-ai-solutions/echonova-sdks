@@ -1,12 +1,12 @@
 {
   "$comment": "EchoNova webhook contract for the SDKs' verify helpers. openapi.json lists every event's body under x-webhooks, but not the signing scheme, so this file is maintained here, checked against the gateway's delivery code (Standard Webhooks v1 since 2026-11-10) and the public docs.",
-  "version": 2,
+  "version": 4,
   "signing": {
     "scheme": "Standard Webhooks v1 (https://www.standardwebhooks.com)",
     "algorithm": "HMAC-SHA256",
     "key": "The webhook's signing secret as shown in the portal is whsec_ followed by base64. The key is that base64, decoded. Secrets created before 2026-11-10 use the URL-safe alphabet without padding; they decode too. A secret given without the whsec_ prefix is accepted.",
     "message": "<webhook-id>.<webhook-timestamp>.<raw request body bytes>",
-    "signature_encoding": "v1,<base64 of the HMAC>. The header holds one such entry per active secret, separated by spaces. A delivery is valid when any v1 entry matches any of the receiver's secrets; entries of other versions are ignored.",
+    "signature_encoding": "v1,<base64 of the HMAC>. The header holds one such entry per active secret, separated by spaces. A delivery is valid when any v1 entry matches any of the receiver's secrets; entries of other versions are ignored. A header with more than 10 v1 entries is refused (reason signature) before any HMAC is computed.",
     "timestamp_unit": "seconds since the Unix epoch",
     "headers": {
       "id": "webhook-id",
@@ -21,7 +21,9 @@
       "Each delivery attempt is signed again with a new timestamp.",
       "X-Webhook-Event names the event but is not covered by the signature. The verifiers check that the body has the shape of the event it is sent as.",
       "Rotating a secret in the portal keeps the previous one active for 24 hours, and the gateway signs with every active secret during that time. Verifiers also accept a list of secrets.",
-      "session.* events and webhook.test also name themselves in the body: {type, timestamp, data}. The verifiers check that the type in the body is the event they were sent as."
+      "session.* events and webhook.test also name themselves in the body: {type, timestamp, data}. The verifiers check that the type in the body is the event they were sent as.",
+      "job.* and spending.* bodies also carry the event name as a top-level type (signed, as part of the body). When the body has a type, the verifiers refuse it (reason payload) unless it equals the event the delivery is sent as. Deliveries made before the gateway added it have no type; for those the verifiers keep the shape check only: a job.completed body must not have an error key and a job.failed body must not have a durationSeconds key (even as null). The shape check cannot tell spending.warning from spending.exhausted.",
+      "For every event name, known or not, a body whose top-level type is a string is refused (reason payload) unless that type equals the event the delivery is sent as."
     ]
   },
   "delivery": {
@@ -46,7 +48,8 @@
             "audioUrl": "string"
           },
           "optional": {
-            "durationSeconds": "number|null"
+            "durationSeconds": "number|null",
+            "type": "\"job.completed\": the event name; signed. Absent from deliveries made before the gateway added it"
           }
         },
         "stt": {
@@ -58,7 +61,8 @@
           },
           "optional": {
             "durationSeconds": "number|null",
-            "terminology": "object"
+            "terminology": "object",
+            "type": "\"job.completed\": the event name; signed. Absent from deliveries made before the gateway added it"
           }
         }
       },
@@ -73,7 +77,8 @@
         "service": "\"tts\"|\"stt\""
       },
       "optional": {
-        "error": "string|null"
+        "error": "string|null",
+        "type": "\"job.failed\": the event name; signed. Absent from deliveries made before the gateway added it"
       },
       "dedupe_key": [
         "webhook-id"
@@ -87,7 +92,8 @@
         "creditLimit": "number"
       },
       "optional": {
-        "percentageUsed": "integer"
+        "percentageUsed": "integer",
+        "type": "\"spending.warning\": the event name; signed. Absent from deliveries made before the gateway added it"
       },
       "dedupe_key": [
         "webhook-id"
@@ -100,7 +106,9 @@
         "creditsUsed": "number",
         "creditLimit": "number"
       },
-      "optional": {},
+      "optional": {
+        "type": "\"spending.exhausted\": the event name; signed. Absent from deliveries made before the gateway added it"
+      },
       "dedupe_key": [
         "webhook-id"
       ]
@@ -138,7 +146,8 @@
       },
       "optional": {
         "data.channel": "string|null",
-        "data.recording_available": "boolean"
+        "data.recording_available": "boolean",
+        "data.transcript": "array of the items GET /v1/agents/{agentId}/conversations/{sessionId}/transcript returns (Message), oldest first. Present only when the transcript's JSON is at most 256 KiB; data.transcript_url is always present. A value that is not an array counts as absent; an item without a string id is skipped"
       },
       "dedupe_key": [
         "webhook-id"
@@ -158,5 +167,5 @@
       ]
     }
   },
-  "unknown_events": "Parse as an UnknownEvent carrying the event name and raw payload; never raise for an unknown event name once the signature is valid. The gateway also sends agent.* events (agent.created, agent.updated, agent.archived, agent.build.completed, agent.build.failed, agent.test_run.finished), which the SDKs don't model yet."
+  "unknown_events": "Parse as an UnknownEvent carrying the event name and raw payload; once the signature is valid, never raise for an unknown event name unless the body has a string type that differs from it. The gateway also sends agent.* events (agent.created, agent.updated, agent.archived, agent.build.completed, agent.build.failed, agent.test_run.finished), which the SDKs don't model yet."
 }

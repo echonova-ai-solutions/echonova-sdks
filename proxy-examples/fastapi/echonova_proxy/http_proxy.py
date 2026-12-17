@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 import httpx
 from starlette.background import BackgroundTask
@@ -32,16 +33,19 @@ from .routes import (
     JOB_CREATING_ROUTES,
     JOB_NOT_FOUND,
     MAX_SESSION_START_BODY,
+    SESSION_LIST_ROUTE,
     SESSION_NOT_FOUND,
     SESSION_START_ROUTE,
     STREAM_ROUTES,
     StartRefused,
     agent_id_of,
     created_job_id,
+    is_job_id,
     job_id_of,
     match_rest,
     product_of,
     session_id_of,
+    session_list,
     session_start_body,
 )
 
@@ -117,6 +121,7 @@ async def handle_http(request: Request) -> Response:
     agent_id = agent_id_of(str(route.template), path)
     session_id = session_id_of(str(route.template), path)
     starts_session = (request.method, route.template) == SESSION_START_ROUTE
+    lists_sessions = (request.method, route.template) == SESSION_LIST_ROUTE
     if agent_id is not None and agent_id not in settings.agent_ids:
         return done(proxy_error(404, rid, AGENT_NOT_FOUND), outcome="agent_not_allowed")
     if session_id is not None and not await proxy.jobs.is_owner(AGENT_SESSIONS, session_id, user):
@@ -124,11 +129,39 @@ async def handle_http(request: Request) -> Response:
     if starts_session:
         creates_job, product = True, AGENT_SESSIONS
     deletes_job = job_id is not None and request.method == "DELETE"
-    if deletes_job and await proxy.jobs.has_other_owners(product, job_id, user):
+    # The owner check and the delete are one step (begin_delete): while the delete is at EchoNova,
+    # nobody can be recorded as an owner of the job. See JobOwners in hooks.py.
+    if deletes_job and not await proxy.jobs.begin_delete(product, job_id, user):
         # Another user owns this job too (the API returned it for the same input), so it stays at
         # EchoNova for them. For this user it is gone, as if the API had deleted it.
-        await proxy.jobs.release(product, job_id, user)
         return done(_deleted(rid), outcome="released")
+    response: Response | None = None
+    try:
+        response = await _forward(
+            request, proxy, rid, fields, done, user, product, path, creates_job, starts_session, lists_sessions
+        )
+        return response
+    finally:
+        if deletes_job and job_id is not None:
+            # A delete's answer is EchoNova's own status: 2xx means the job is gone there.
+            deleted = response is not None and 200 <= response.status_code < 300
+            await proxy.jobs.end_delete(product, job_id, user, deleted)
+
+
+async def _forward(
+    request: Request,
+    proxy: Proxy,
+    rid: str,
+    fields: dict[str, object],
+    done: Callable[..., Response],
+    user: str,
+    product: str,
+    path: str,
+    creates_job: bool,
+    starts_session: bool,
+    lists_sessions: bool,
+) -> Response:
+    settings = proxy.settings
 
     headers = {name: request.headers[name] for name in FORWARDED_REQUEST_HEADERS if name in request.headers}
     if "idempotency-key" in headers:
@@ -225,18 +258,41 @@ async def handle_http(request: Request) -> Response:
             await upstream.aclose()
             return done(proxy_error(502, rid), upstream_error=type(exc).__name__)
         created = created_job_id(b"".join(kept)) if complete else None
-        if created is not None:
-            await proxy.jobs.record(product, created, user)
-        else:
+        if created is None:
             log_event("job.unrecorded", logging.WARNING, route=fields["route"], request_id=rid)
-    if deletes_job and ok:
-        await proxy.jobs.release(product, job_id, user)
+        elif await proxy.jobs.record(product, created, user) is False:
+            # The API handed back a job that its last owner is deleting right now. A retry gets a new one.
+            await upstream.aclose()
+            return done(proxy_error(503, rid), outcome="job_being_deleted")
 
     response_headers = safe_response_headers(upstream.headers.multi_items())
     upstream_rid = upstream.headers.get("x-request-id")
     if upstream_rid is None:
         response_headers.append(("x-request-id", rid))
     response_headers.append(("cache-control", "no-store"))
+    if lists_sessions and ok:
+        # The list holds every user's sessions of the agent: relay the caller's, never the list as it came.
+        try:
+            raw = await _read_whole(chunks, MAX_JOB_RESPONSE)
+        except (httpx.HTTPError, BodyTooLarge) as exc:
+            return done(proxy_error(502, rid), upstream_error=type(exc).__name__)
+        finally:
+            await upstream.aclose()
+        listed = session_list(raw)
+        if listed is None:
+            return done(proxy_error(502, rid), outcome="session_list_unreadable")
+        _, sessions = listed
+        mine = [
+            session
+            for session in sessions
+            if isinstance(session, dict)
+            and is_job_id(session.get("id"))
+            and await proxy.jobs.is_owner(AGENT_SESSIONS, session["id"], user)
+        ]
+        # A fresh envelope: any other top-level field of the list (a count, a meta block) may describe other users.
+        answer = {"data": mine, "success": True, "statusCode": upstream.status_code, "errorMessage": None}
+        owned = Response(json.dumps(answer).encode(), upstream.status_code, headers=dict(_merge(response_headers)))
+        return done(owned, upstream_request_id=upstream_rid)
     if complete:
         await upstream.aclose()
         response: Response = Response(
@@ -262,6 +318,18 @@ async def _limited(request: Request, limit: int, finished: asyncio.Event) -> Asy
         if chunk:
             yield chunk
     finished.set()
+
+
+async def _read_whole(chunks: AsyncIterator[bytes], limit: int) -> bytes:
+    """A small upstream answer, whole; BodyTooLarge past limit."""
+    kept: list[bytes] = []
+    size = 0
+    async for chunk in chunks:
+        size += len(chunk)
+        if size > limit:
+            raise BodyTooLarge
+        kept.append(chunk)
+    return b"".join(kept)
 
 
 async def _wait_for_disconnect(request: Request, body_done: asyncio.Event) -> None:

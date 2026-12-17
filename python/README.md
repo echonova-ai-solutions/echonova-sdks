@@ -49,6 +49,8 @@ Create one client and reuse it: it keeps a connection pool and the rate-limit st
 | `download_http_client` | SDK-owned | The client used for signed download links. It must not add credentials. |
 | `on_request`, `on_response` | none | Called with each `httpx.Request` / `httpx.Response`. |
 | `stream_keepalive` | `30` | Seconds a stream may send nothing before it sends a keepalive ping. `None` turns keepalive and the connection checks off. |
+| `max_response_bytes` | 64 MiB | The largest successful response, or download into memory, the SDK reads. Past it: `ProtocolError`, connection closed. Downloads to a file are not capped. |
+| `download_timeout` | `600` | Seconds one download may take, retries included. Past it: `APITimeoutError` (kind `total`), no file left. `None` for no limit. |
 
 Every API method also accepts `timeout`, `max_retries`, `deadline` and `extra_headers` for one call:
 
@@ -187,6 +189,31 @@ Each session is kept as a job. `stt.job_id` is its ID from the start; after `ses
 
 `client.speech_to_text.transcribe_stream(source, sample_rate=)` handles audio of any length: it cuts segments itself, rolls over to a new session before the session limit, and reconnects after a dropped connection. Each session's `SessionSaved` is passed on with the transcripts.
 
+### Live streaming
+
+The live stream shows the words while they are spoken. You don't end segments: about every half second a `PartialTranscript` gives the sentence so far (`confirmed` words won't change, `tentative` ones may), and when the speaker pauses the finished sentence arrives as a `Transcript`, charged like a segment. Partials are not charged.
+
+```python
+from collections.abc import Iterator
+
+from echonova import EchoNova
+from echonova.types.streaming import PartialTranscript, Transcript
+
+
+def microphone_chunks() -> Iterator[bytes]: ...  # your audio: PCM16 mono at 16 kHz
+
+
+client = EchoNova()
+
+for event in client.speech_to_text.transcribe_live(microphone_chunks(), sample_rate=16000):
+    if isinstance(event, PartialTranscript):
+        print("...", event.confirmed, event.tentative)  # replaces the previous partial
+    elif isinstance(event, Transcript):
+        print(event.text)  # the finished sentence
+```
+
+`transcribe_live()` rolls over and reconnects like `transcribe_stream()`; pass `partials=False` for final sentences only. For a session of your own, `client.speech_to_text.connect_live(sample_rate=)` returns an `SttLiveSession` with `send_audio()`, `feed_from()`, `finish_sentence()` (end the current sentence now) and `stop()`. Terminology is not available on the live stream.
+
 ## Sound Cleaning
 
 ```python
@@ -254,12 +281,36 @@ The room `token` is a secret, returned only by `start()`. Hand it only to the cl
 
 Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent raises `ConcurrencyLimitError` at once; `retry_after` says when to try again. `start()` also takes time limits, `client_tools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
+## Manage agents
+
+Create agents and manage their knowledge, tools, workflow and conversations from your server. Reads need the `agents:read` scope and changes `agents:write`; workspace tools, secrets and auth connections need `tools:write`.
+
+```python
+from echonova import EchoNova
+
+client = EchoNova()
+
+agent = client.agents.create(
+    name="Order help",
+    system_prompt="You help callers with their orders. Keep answers short.",
+    voices=[{"voice_id": "...", "language": "ar"}],  # an id from client.agent_voices.list()
+    llm_model="...",  # a model from client.llm.models()
+)
+client.agents.knowledge.add_text(agent, name="Delivery times", content="Orders ship within two working days.")
+client.agents.update(agent, first_message="Hello, how can I help?")  # only the fields you pass are sent
+for conversation in client.agents.conversations.list(agent):
+    print(conversation.id, conversation.status)
+```
+
+Workspace tools, the workflow (with `ConflictError` when someone saved it after you read it), client tools, greeting presets and transcripts are in [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md).
+
 ## Jobs, pages and downloads
 
 - `get`, `wait`, `delete`, `download` and `export` accept a job ID or any job object.
 - `jobs.list(offset=, limit=)` returns a `Page` with `.items`, `.total`, `has_next_page()` and `next_page()`. Iterating a page walks every following page and skips jobs it has already returned (a new job shifts later pages by one).
 - `jobs.wait(job, poll_interval=None, timeout=1200, raise_on_failure=True)` raises `JobFailedError` for a failed job and `JobWaitTimeoutError` when it gives up; calling it again is safe. All `wait()` calls on one client share a budget of 80 polls a minute per endpoint.
-- Download links are signed and expire. `client.download(url, to=None)` sends no API key, returns bytes or streams to a file, and raises `DownloadExpiredError` for an expired link. `jobs.download()` gets the job again for a fresh link.
+- Download links are signed and expire. `client.download(url, to=None, overwrite=False)` sends no API key, returns bytes or streams to a file, and raises `DownloadExpiredError` for an expired link. `jobs.download()` gets the job again for a fresh link.
+- A download into a directory never replaces an existing file with the link's name unless you pass `overwrite=True`; otherwise it raises `UsageError` before anything is sent. A file path you name is always replaced. A failed download leaves no file. Bytes in memory are capped by `max_response_bytes`, and every download by `download_timeout`.
 
 ## Errors and retries
 
@@ -289,9 +340,11 @@ except echonova.APIStatusError as e:
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff.
 
-`text_to_speech.generate`, `speech_to_text.transcribe`, `sound_cleaning.clean`, both `jobs.create` and `agents.sessions.start` send an `Idempotency-Key`: a new one for each call (or yours, from `idempotency_key=`), the same on every retry of that call. Within 24 hours, the API answers a repeated key with the first result and charges once, so the SDK also retries these calls after a lost response or a `500`, `502`, `503` or `504`. Their errors carry `idempotency_key`: sending the call again with it, from any process, returns the first result without a second charge. `RequestInProgressError` (`409`) means the first request with the key was still running when `wait_timeout` ran out ([Long synchronous calls](#long-synchronous-calls)): send it again later with the same key. A key already used for a different request raises `InvalidRequestError` (`409`), and is never retried.
+`text_to_speech.generate`, `speech_to_text.transcribe`, `sound_cleaning.clean`, both `jobs.create`, `agents.sessions.start`, `agents.create`, `agents.duplicate`, `tools.create_webhook` and `tools.create_openapi` send an `Idempotency-Key`: a new one for each call (or yours, from `idempotency_key=`), the same on every retry of that call. Within 24 hours, the API answers a repeated key with the first result and charges once, so the SDK also retries these calls after a lost response or a `500`, `502`, `503` or `504`. Their errors carry `idempotency_key`: sending the call again with it, from any process, returns the first result without a second charge. `RequestInProgressError` (`409`) means the first request with the key was still running when `wait_timeout` ran out ([Long synchronous calls](#long-synchronous-calls)): send it again later with the same key. A key already used for a different request raises `InvalidRequestError` (`409`), and is never retried.
 
 For `agents.sessions.start` the key counts for 10 minutes: after that it starts a new session.
+
+Agent-management changes that send no key, such as `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls (`agents.workflow.save_draft`, `agents.knowledge.set_rag`, ...), are never sent again after a lost response; their errors carry `may_have_executed` and `sent_at`. `DELETE` calls such as `agents.client_tools.remove` are retried, so a retry can raise `NotFoundError` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries).
 
 To recover a job without its key, `jobs.find_candidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
 

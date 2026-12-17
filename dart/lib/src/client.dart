@@ -15,10 +15,12 @@ import 'platform/files.dart' as files;
 import 'platform/platform.dart' as platform;
 import 'polling.dart';
 import 'resources/agents.dart';
+import 'resources/catalog.dart';
 import 'resources/context.dart';
 import 'resources/sound_cleaning.dart';
 import 'resources/speech_to_text.dart';
 import 'resources/text_to_speech.dart';
+import 'resources/tools.dart';
 import 'runtime.dart';
 import 'streaming/options.dart';
 import 'transport/http_transport.dart';
@@ -84,6 +86,14 @@ class EchoNova {
   ///   this long without sending anything (default 30 s), and treat the
   ///   connection as lost when a ping gets no answer within 15 s or nothing
   ///   arrives for 60 s. `null` turns keepalive and these checks off.
+  /// * [maxResponseBytes] caps a successful API response body and a
+  ///   [download] into memory (default 64 MiB). Past it the SDK stops
+  ///   reading, closes the connection and throws [ProtocolException].
+  ///   [downloadTo] is not capped.
+  /// * [downloadTimeout] limits the total time of one download, retries
+  ///   included (default 10 minutes). Past it the download throws
+  ///   [APITimeoutException] with [TimeoutKind.total] and leaves no file.
+  ///   `null` means no limit.
   ///
   /// Throws [UsageException] when there is no API key, and
   /// [UnsupportedEnvironmentException] in a browser unless
@@ -101,6 +111,8 @@ class EchoNova {
     bool rateLimitPreflight = true,
     bool dangerouslyAllowBrowser = false,
     Duration? streamKeepalive = const Duration(seconds: 30),
+    int maxResponseBytes = defaultMaxResponseBytes,
+    Duration? downloadTimeout = defaultDownloadTimeout,
   }) {
     final key =
         (apiKey ?? platform.environmentVariable('ECHONOVA_API_KEY'))?.trim();
@@ -124,6 +136,7 @@ class EchoNova {
             ? defaultBaseUrl
             : Uri.parse(fromEnvironment.trim()));
     _validate(url, maxRetries, timeout, deadline, streamKeepalive);
+    _validateLimits(maxResponseBytes, downloadTimeout);
     _warnIfCleartext(url, 'the API key');
     final authorization = {'Authorization': 'Bearer $key'};
     return EchoNova._(
@@ -136,6 +149,8 @@ class EchoNova {
       defaultHeaders: defaultHeaders ?? const {},
       rateLimitPreflight: rateLimitPreflight,
       streamKeepalive: streamKeepalive,
+      maxResponseBytes: maxResponseBytes,
+      downloadTimeout: downloadTimeout,
       shared: _Shared(
         httpClient: httpClient,
         downloadClient: downloadHttpClient,
@@ -180,8 +195,11 @@ class EchoNova {
     Map<String, String>? defaultHeaders,
     bool rateLimitPreflight = true,
     Duration? streamKeepalive = const Duration(seconds: 30),
+    int maxResponseBytes = defaultMaxResponseBytes,
+    Duration? downloadTimeout = defaultDownloadTimeout,
   }) {
     _validate(baseUrl, maxRetries, timeout, deadline, streamKeepalive);
+    _validateLimits(maxResponseBytes, downloadTimeout);
     _warnIfCleartext(baseUrl, 'the auth headers');
     return EchoNova._(
       baseUrl: baseUrl,
@@ -194,6 +212,8 @@ class EchoNova {
       defaultHeaders: defaultHeaders ?? const {},
       rateLimitPreflight: rateLimitPreflight,
       streamKeepalive: streamKeepalive,
+      maxResponseBytes: maxResponseBytes,
+      downloadTimeout: downloadTimeout,
       shared: _Shared(
         httpClient: httpClient,
         downloadClient: downloadHttpClient,
@@ -214,6 +234,8 @@ class EchoNova {
     required Map<String, String> defaultHeaders,
     required this.rateLimitPreflight,
     required this.streamKeepalive,
+    required this.maxResponseBytes,
+    required this.downloadTimeout,
     required _Shared shared,
     required bool ownsShared,
   })  : _apiKey = apiKey,
@@ -231,6 +253,8 @@ class EchoNova {
           deadline: deadline,
           maxRetries: maxRetries,
           rateLimitPreflight: rateLimitPreflight,
+          maxResponseBytes: maxResponseBytes,
+          downloadTimeout: downloadTimeout,
           rateLimits: shared.rateLimits,
           random: shared.runtime.random,
           sleep: shared.runtime.sleep,
@@ -269,6 +293,17 @@ class EchoNova {
         'streamKeepalive',
         'must be positive, or null to turn keepalive off',
       );
+    }
+  }
+
+  static void _validateLimits(int maxResponseBytes, Duration? downloadTimeout) {
+    if (maxResponseBytes <= 0) {
+      throw ArgumentError.value(
+          maxResponseBytes, 'maxResponseBytes', 'must be positive');
+    }
+    if (downloadTimeout != null && downloadTimeout <= Duration.zero) {
+      throw ArgumentError.value(downloadTimeout, 'downloadTimeout',
+          'must be positive, or null for no limit');
     }
   }
 
@@ -322,6 +357,14 @@ class EchoNova {
   /// or `null` when keepalive and the connection checks are off.
   final Duration? streamKeepalive;
 
+  /// The largest successful response body, and [download] into memory, in
+  /// bytes.
+  final int maxResponseBytes;
+
+  /// The total time for one download, retries included, or `null` for no
+  /// limit.
+  final Duration? downloadTimeout;
+
   /// Whether this client calls your backend proxy instead of EchoNova.
   bool get isProxy => _apiKey == null;
 
@@ -337,8 +380,29 @@ class EchoNova {
   /// Website widgets: tickets for private widgets.
   late final Widgets widgets = Widgets(_context);
 
-  /// Agents: sessions with your agents.
+  /// Agents: manage them (`list`, `create`, `update`, ...) and run
+  /// `sessions` with them.
   late final Agents agents = Agents(_context);
+
+  /// Workspace tools (webhook and OpenAPI) agents can use. Every call needs
+  /// `tools:write`.
+  late final Tools tools = Tools(_context);
+
+  /// The workspace vault's secrets, by ID and name; values are never
+  /// returned. Needs `tools:write`.
+  late final Secrets secrets = Secrets(_context);
+
+  /// The workspace vault's auth connections, by ID and name; credentials
+  /// are never returned. Needs `tools:write`.
+  late final AuthConnections authConnections = AuthConnections(_context);
+
+  /// The voices an agent can speak with: EchoNova's and this workspace's
+  /// clones. Needs `agents:read`.
+  late final AgentVoices agentVoices = AgentVoices(_context);
+
+  /// The language models an agent can think with, and what each costs.
+  /// Needs `agents:read`.
+  late final Llm llm = Llm(_context);
 
   /// The rate limits seen in the most recent response of each operation
   /// (`textToSpeech.jobs.get`, ...).
@@ -346,7 +410,8 @@ class EchoNova {
 
   /// A copy with some options changed. It shares this client's
   /// connections, rate-limit state and polling budget; close this client,
-  /// not the copy. It keeps [streamKeepalive].
+  /// not the copy. It keeps [streamKeepalive], [maxResponseBytes] and
+  /// [downloadTimeout].
   EchoNova withOptions({
     Duration? timeout,
     Duration? deadline,
@@ -367,23 +432,27 @@ class EchoNova {
       defaultHeaders: defaultHeaders ?? _transport.defaultHeaders,
       rateLimitPreflight: rateLimitPreflight ?? this.rateLimitPreflight,
       streamKeepalive: streamKeepalive,
+      maxResponseBytes: maxResponseBytes,
+      downloadTimeout: downloadTimeout,
       shared: _shared,
       ownsShared: false,
     );
   }
 
   /// Downloads a signed link (`audioUrl`, `outputUrl`) and returns its
-  /// bytes.
+  /// bytes, at most [maxResponseBytes] (else [ProtocolException]).
   ///
   /// It sends neither your API key nor your proxy credentials: the link
-  /// points at storage. Transient failures are retried. An expired link
-  /// throws [DownloadExpiredException]: get the job again for a fresh one.
+  /// points at storage. Transient failures are retried, all within
+  /// [downloadTimeout]. An expired link throws [DownloadExpiredException]:
+  /// get the job again for a fresh one.
   Future<Uint8List> download(String url) async {
     final sink = _MemorySink();
     await _transport.download(
       _downloadUri(url),
       sink,
       client: _shared.downloadClient(),
+      maxBytes: maxResponseBytes,
     );
     return sink.takeBytes();
   }
@@ -391,12 +460,21 @@ class EchoNova {
   /// Downloads a signed link to [path] and returns the file's path. When
   /// [path] is a folder, the file keeps the link's name.
   ///
-  /// The file appears only when the download is complete. Not available on
-  /// the web (it throws [UnsupportedEnvironmentException]); use [download]
-  /// there. Otherwise as for [download].
-  Future<String> downloadTo(String url, String path) async {
+  /// In a folder, a file that already has the link's name is replaced only
+  /// with [overwrite]; otherwise this throws [UsageException] before anything
+  /// is sent. A file [path] you name is always replaced. The
+  /// file appears only when the download is complete, and a failed one
+  /// leaves no file. Not available on the web (it throws
+  /// [UnsupportedEnvironmentException]); use [download] there. Otherwise as
+  /// for [download], without the size cap.
+  Future<String> downloadTo(
+    String url,
+    String path, {
+    bool overwrite = false,
+  }) async {
     final uri = _downloadUri(url);
-    final sink = await files.FileDownloadSink.open(path, _fileName(uri));
+    final sink = await files.FileDownloadSink.open(path, _fileName(uri),
+        overwrite: overwrite);
     try {
       await _transport.download(uri, sink, client: _shared.downloadClient());
       return await sink.commit();
@@ -437,9 +515,10 @@ class EchoNova {
     final name = segments.isEmpty ? '' : segments.last;
     // A colon names an alternate data stream (or a drive) on Windows, and
     // control characters, NUL included, have no place in a file name.
+    // A leading dot (a dot segment, or a hidden file such as `.npmrc`) is
+    // never the link's audio.
     if (name.isEmpty ||
-        name == '.' ||
-        name == '..' ||
+        name.startsWith('.') ||
         name.contains('/') ||
         name.contains(r'\') ||
         name.contains(':') ||
@@ -591,6 +670,8 @@ EchoNova clientWithRuntime(EchoNova client, ClientRuntime runtime) {
     defaultHeaders: client._transport.defaultHeaders,
     rateLimitPreflight: client.rateLimitPreflight,
     streamKeepalive: client.streamKeepalive,
+    maxResponseBytes: client.maxResponseBytes,
+    downloadTimeout: client.downloadTimeout,
     shared: _Shared(
       httpClient: shared.httpClient,
       downloadClient: shared._downloadClient,

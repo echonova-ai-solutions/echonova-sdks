@@ -36,8 +36,8 @@ final class Operation {
   /// `false` when a 2xx body is the raw file (transcript export).
   final bool envelope;
 
-  /// The 2xx body carries a secret (a room token or a widget ticket): it is
-  /// never copied into an exception.
+  /// The 2xx body carries a secret (a room token, a widget ticket or a
+  /// signed recording link): it is never copied into an exception.
   final bool secretResponse;
 
   /// The operation accepts an `Idempotency-Key` (`"idempotency_key": true`
@@ -191,6 +191,208 @@ const agentSessionsGet = Operation(
 const agentSessionsEnd = Operation('agents.sessions.end', 'POST',
     '/v1/agents/{agentId}/sessions/{sessionId}/end');
 
+/// `agents.list`.
+const agentsList = Operation('agents.list', 'GET', '/v1/agents');
+
+/// `agents.create`.
+const agentsCreate = Operation(
+  'agents.create',
+  'POST',
+  '/v1/agents',
+  acceptsIdempotencyKey: true,
+);
+
+/// `agents.compare`.
+const agentsCompare = Operation('agents.compare', 'GET', '/v1/agents/compare');
+
+/// `agents.get`.
+const agentsGet = Operation('agents.get', 'GET', '/v1/agents/{agentId}');
+
+/// `agents.update`.
+const agentsUpdate =
+    Operation('agents.update', 'PATCH', '/v1/agents/{agentId}');
+
+/// `agents.duplicate`.
+const agentsDuplicate = Operation(
+  'agents.duplicate',
+  'POST',
+  '/v1/agents/{agentId}/duplicate',
+  acceptsIdempotencyKey: true,
+);
+
+/// `agents.archive`.
+const agentsArchive =
+    Operation('agents.archive', 'POST', '/v1/agents/{agentId}/archive');
+
+/// `agents.restore`.
+const agentsRestore =
+    Operation('agents.restore', 'POST', '/v1/agents/{agentId}/restore');
+
+/// `agents.conversations.list`.
+const agentConversationsList = Operation(
+    'agents.conversations.list', 'GET', '/v1/agents/{agentId}/conversations');
+
+/// `agents.conversations.get`.
+const agentConversationsGet = Operation('agents.conversations.get', 'GET',
+    '/v1/agents/{agentId}/conversations/{sessionId}');
+
+/// `agents.conversations.transcript`.
+const agentConversationsTranscript = Operation(
+    'agents.conversations.transcript',
+    'GET',
+    '/v1/agents/{agentId}/conversations/{sessionId}/transcript');
+
+/// `agents.conversations.recording`. The signed link is a credential.
+const agentConversationsRecording = Operation(
+  'agents.conversations.recording',
+  'GET',
+  '/v1/agents/{agentId}/conversations/{sessionId}/recording',
+  secretResponse: true,
+);
+
+/// `agents.testRuns.list`.
+const agentTestRunsList =
+    Operation('agents.testRuns.list', 'GET', '/v1/agents/{agentId}/test-runs');
+
+/// `agents.testRuns.get`.
+const agentTestRunsGet = Operation(
+    'agents.testRuns.get', 'GET', '/v1/agents/{agentId}/test-runs/{testRunId}');
+
+/// `agents.knowledge.list`.
+const agentKnowledgeList =
+    Operation('agents.knowledge.list', 'GET', '/v1/agents/{agentId}/knowledge');
+
+/// `agents.knowledge.addText`.
+const agentKnowledgeAddText = Operation(
+    'agents.knowledge.addText', 'POST', '/v1/agents/{agentId}/knowledge/text');
+
+/// `agents.knowledge.addWeb`.
+const agentKnowledgeAddWeb = Operation(
+    'agents.knowledge.addWeb', 'POST', '/v1/agents/{agentId}/knowledge/web');
+
+/// `agents.knowledge.setRag`.
+const agentKnowledgeSetRag =
+    Operation('agents.knowledge.setRag', 'PATCH', '/v1/agents/{agentId}/rag');
+
+/// `agents.tools.list`.
+const agentToolsList =
+    Operation('agents.tools.list', 'GET', '/v1/agents/{agentId}/tools');
+
+/// `agents.tools.attach`.
+const agentToolsAttach = Operation(
+    'agents.tools.attach', 'POST', '/v1/agents/{agentId}/tools/attach');
+
+/// `agents.tools.detach`.
+const agentToolsDetach = Operation(
+    'agents.tools.detach', 'POST', '/v1/agents/{agentId}/tools/detach');
+
+/// `agents.tools.setAssignments`.
+const agentToolsSetAssignments = Operation('agents.tools.setAssignments', 'PUT',
+    '/v1/agents/{agentId}/tools/{toolId}/assignments');
+
+/// `agents.workflow.get`.
+const agentWorkflowGet =
+    Operation('agents.workflow.get', 'GET', '/v1/agents/{agentId}/workflow');
+
+/// `agents.workflow.saveDraft`.
+const agentWorkflowSaveDraft = Operation(
+    'agents.workflow.saveDraft', 'PUT', '/v1/agents/{agentId}/workflow/draft');
+
+/// `agents.workflow.publish`.
+const agentWorkflowPublish = Operation(
+    'agents.workflow.publish', 'POST', '/v1/agents/{agentId}/workflow/publish');
+
+/// `agents.workflow.discard`.
+const agentWorkflowDiscard = Operation(
+    'agents.workflow.discard', 'POST', '/v1/agents/{agentId}/workflow/discard');
+
+/// `agents.workflow.remove`.
+const agentWorkflowRemove = Operation(
+    'agents.workflow.remove', 'DELETE', '/v1/agents/{agentId}/workflow');
+
+/// `agents.clientTools.list`.
+const agentClientToolsList = Operation(
+    'agents.clientTools.list', 'GET', '/v1/agents/{agentId}/client-tools');
+
+/// `agents.clientTools.create`.
+const agentClientToolsCreate = Operation(
+    'agents.clientTools.create', 'POST', '/v1/agents/{agentId}/client-tools');
+
+/// `agents.clientTools.update`.
+const agentClientToolsUpdate = Operation('agents.clientTools.update', 'PATCH',
+    '/v1/agents/{agentId}/client-tools/{name}');
+
+/// `agents.clientTools.remove`.
+const agentClientToolsRemove = Operation('agents.clientTools.remove', 'DELETE',
+    '/v1/agents/{agentId}/client-tools/{name}');
+
+/// `agents.greetingPresets.list`.
+const agentGreetingPresetsList = Operation('agents.greetingPresets.list', 'GET',
+    '/v1/agents/{agentId}/greeting-presets');
+
+/// `agents.greetingPresets.put`.
+const agentGreetingPresetsPut = Operation('agents.greetingPresets.put', 'PUT',
+    '/v1/agents/{agentId}/greeting-presets/{key}');
+
+/// `agents.greetingPresets.remove`.
+const agentGreetingPresetsRemove = Operation('agents.greetingPresets.remove',
+    'DELETE', '/v1/agents/{agentId}/greeting-presets/{key}');
+
+/// `agents.variables.usage`.
+const agentVariablesUsage = Operation(
+    'agents.variables.usage', 'GET', '/v1/agents/{agentId}/variable-usage');
+
+/// `agents.variables.rename`.
+const agentVariablesRename = Operation('agents.variables.rename', 'POST',
+    '/v1/agents/{agentId}/variables/{name}/rename');
+
+/// `agents.widget.get`.
+const agentWidgetGet =
+    Operation('agents.widget.get', 'GET', '/v1/agents/{agentId}/widget');
+
+/// `agentVoices.list`.
+const agentVoicesList =
+    Operation('agentVoices.list', 'GET', '/v1/agent-voices');
+
+/// `llm.models`.
+const llmModels = Operation('llm.models', 'GET', '/v1/llm/models');
+
+/// `llm.estimate`.
+const llmEstimate = Operation('llm.estimate', 'GET', '/v1/llm/estimate');
+
+/// `tools.list`.
+const toolsList = Operation('tools.list', 'GET', '/v1/tools');
+
+/// `tools.get`.
+const toolsGet = Operation('tools.get', 'GET', '/v1/tools/{toolId}');
+
+/// `tools.createWebhook`.
+const toolsCreateWebhook = Operation(
+  'tools.createWebhook',
+  'POST',
+  '/v1/tools/webhook',
+  acceptsIdempotencyKey: true,
+);
+
+/// `tools.createOpenApi`.
+const toolsCreateOpenApi = Operation(
+  'tools.createOpenApi',
+  'POST',
+  '/v1/tools/openapi',
+  acceptsIdempotencyKey: true,
+);
+
+/// `tools.previewOpenApi`.
+const toolsPreviewOpenApi =
+    Operation('tools.previewOpenApi', 'POST', '/v1/tools/openapi/preview');
+
+/// `secrets.list`.
+const secretsList = Operation('secrets.list', 'GET', '/v1/secrets');
+
+/// `authConnections.list`.
+const authConnectionsList =
+    Operation('authConnections.list', 'GET', '/v1/auth-connections');
+
 /// Every operation, in the order of the API reference.
 const List<Operation> allOperations = [
   ttsJobsCreate,
@@ -214,4 +416,51 @@ const List<Operation> allOperations = [
   agentSessionsList,
   agentSessionsGet,
   agentSessionsEnd,
+  agentsList,
+  agentsCreate,
+  agentsCompare,
+  agentsGet,
+  agentsUpdate,
+  agentsDuplicate,
+  agentsArchive,
+  agentsRestore,
+  agentConversationsList,
+  agentConversationsGet,
+  agentConversationsTranscript,
+  agentConversationsRecording,
+  agentTestRunsList,
+  agentTestRunsGet,
+  agentKnowledgeList,
+  agentKnowledgeAddText,
+  agentKnowledgeAddWeb,
+  agentKnowledgeSetRag,
+  agentToolsList,
+  agentToolsAttach,
+  agentToolsDetach,
+  agentToolsSetAssignments,
+  agentWorkflowGet,
+  agentWorkflowSaveDraft,
+  agentWorkflowPublish,
+  agentWorkflowDiscard,
+  agentWorkflowRemove,
+  agentClientToolsList,
+  agentClientToolsCreate,
+  agentClientToolsUpdate,
+  agentClientToolsRemove,
+  agentGreetingPresetsList,
+  agentGreetingPresetsPut,
+  agentGreetingPresetsRemove,
+  agentVariablesUsage,
+  agentVariablesRename,
+  agentWidgetGet,
+  agentVoicesList,
+  llmModels,
+  llmEstimate,
+  toolsList,
+  toolsGet,
+  toolsCreateWebhook,
+  toolsCreateOpenApi,
+  toolsPreviewOpenApi,
+  secretsList,
+  authConnectionsList,
 ];

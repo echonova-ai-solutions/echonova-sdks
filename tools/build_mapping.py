@@ -4,7 +4,8 @@ with its name in each SDK.
 
 The SDK method names are curated in SDK_METHODS and STREAM_MESSAGES below.
 Parameter names are derived (Python: snake_case; TypeScript and Dart: camelCase)
-with overrides in RENAMES. The build fails if the vendored spec has an
+with overrides in RENAMES (by API name) and PARAM_RENAMES (one operation's parameter).
+The build fails if the vendored spec has an
 operation or stream message that has no SDK name and is not in EXCLUDED, so a
 new endpoint can't slip past the SDKs unnoticed.
 """
@@ -44,63 +45,59 @@ SDK_METHODS: dict[str, tuple[str, str]] = {
     "V1AgentSessionsController_listSessions": ("agents.sessions.list", "agents.sessions.list"),
     "V1AgentSessionsController_getSession": ("agents.sessions.get", "agents.sessions.get"),
     "V1AgentSessionsController_endSession": ("agents.sessions.end", "agents.sessions.end"),
+    "V1AgentsController_listAgents": ("agents.list", "agents.list"),
+    "V1AgentsWriteController_createAgent": ("agents.create", "agents.create"),
+    "V1AgentsController_compareAgents": ("agents.compare", "agents.compare"),
+    "V1AgentsController_getAgent": ("agents.get", "agents.get"),
+    "V1AgentsWriteController_updateAgent": ("agents.update", "agents.update"),
+    "V1AgentsWriteController_duplicateAgent": ("agents.duplicate", "agents.duplicate"),
+    "V1AgentsWriteController_archiveAgent": ("agents.archive", "agents.archive"),
+    "V1AgentsWriteController_restoreAgent": ("agents.restore", "agents.restore"),
+    "V1AgentsController_listConversations": ("agents.conversations.list", "agents.conversations.list"),
+    "V1AgentsController_getConversation": ("agents.conversations.get", "agents.conversations.get"),
+    "V1AgentsController_getTranscript": ("agents.conversations.transcript", "agents.conversations.transcript"),
+    "V1AgentsController_getRecordingLink": ("agents.conversations.recording", "agents.conversations.recording"),
+    "V1AgentsController_listTestRuns": ("agents.test_runs.list", "agents.testRuns.list"),
+    "V1AgentsController_getTestRun": ("agents.test_runs.get", "agents.testRuns.get"),
+    "V1AgentsController_listKnowledge": ("agents.knowledge.list", "agents.knowledge.list"),
+    "V1AgentsWriteController_addTextKnowledge": ("agents.knowledge.add_text", "agents.knowledge.addText"),
+    "V1AgentsWriteController_addWebKnowledge": ("agents.knowledge.add_web", "agents.knowledge.addWeb"),
+    "V1AgentsWriteController_setRag": ("agents.knowledge.set_rag", "agents.knowledge.setRag"),
+    "V1AgentsController_getAgentTools": ("agents.tools.list", "agents.tools.list"),
+    "V1AgentsWriteController_attachTools": ("agents.tools.attach", "agents.tools.attach"),
+    "V1AgentsWriteController_detachTools": ("agents.tools.detach", "agents.tools.detach"),
+    "V1AgentsWriteController_setToolAssignments": ("agents.tools.set_assignments", "agents.tools.setAssignments"),
+    "V1ToolsController_listTools": ("tools.list", "tools.list"),
+    "V1ToolsController_getTool": ("tools.get", "tools.get"),
+    "V1ToolsController_createWebhookTool": ("tools.create_webhook", "tools.createWebhook"),
+    "V1ToolsController_createOpenApiTool": ("tools.create_openapi", "tools.createOpenApi"),
+    "V1ToolsController_previewOpenApiTool": ("tools.preview_openapi", "tools.previewOpenApi"),
+    "V1ToolsController_listSecrets": ("secrets.list", "secrets.list"),
+    "V1ToolsController_listAuthConnections": ("auth_connections.list", "authConnections.list"),
+    "V1AgentWorkflowController_get": ("agents.workflow.get", "agents.workflow.get"),
+    "V1AgentWorkflowController_saveDraft": ("agents.workflow.save_draft", "agents.workflow.saveDraft"),
+    "V1AgentWorkflowController_publish": ("agents.workflow.publish", "agents.workflow.publish"),
+    "V1AgentWorkflowController_discard": ("agents.workflow.discard", "agents.workflow.discard"),
+    "V1AgentWorkflowController_remove": ("agents.workflow.remove", "agents.workflow.remove"),
+    "V1AgentClientToolsController_list": ("agents.client_tools.list", "agents.clientTools.list"),
+    "V1AgentClientToolsController_create": ("agents.client_tools.create", "agents.clientTools.create"),
+    "V1AgentClientToolsController_update": ("agents.client_tools.update", "agents.clientTools.update"),
+    "V1AgentClientToolsController_remove": ("agents.client_tools.remove", "agents.clientTools.remove"),
+    "V1GreetingPresetsController_list": ("agents.greeting_presets.list", "agents.greetingPresets.list"),
+    "V1GreetingPresetsController_put": ("agents.greeting_presets.put", "agents.greetingPresets.put"),
+    "V1GreetingPresetsController_remove": ("agents.greeting_presets.remove", "agents.greetingPresets.remove"),
+    "V1AgentsController_variableUsage": ("agents.variables.usage", "agents.variables.usage"),
+    "V1AgentsWriteController_renameVariable": ("agents.variables.rename", "agents.variables.rename"),
+    "V1AgentsController_getWidget": ("agents.widget.get", "agents.widget.get"),
+    "V1AgentsController_listAgentVoices": ("agent_voices.list", "agentVoices.list"),
+    "V1AgentsController_listLlmModels": ("llm.models", "llm.models"),
+    "V1AgentsController_estimateLlm": ("llm.estimate", "llm.estimate"),
 }
 
 # Operations deliberately not exposed, with the reason (shown by the coverage gate).
-# The agent-management API (agents, conversations, knowledge, tools, test runs, LLM models,
-# secrets) was added to the published spec on 2026-11-15 and is planned for the 0.1.0 releases.
-AGENTS_MANAGEMENT = "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
-# Added to the published spec on 2026-12-16 (subscription, dialect classification,
-# live speech-to-text stream); not in the SDKs yet.
+# Added to the published spec on 2026-12-16 (subscription, dialect classification); not in the SDKs yet.
 NOT_YET = "added to the published spec on 2026-12-16; not in the SDKs yet"
 EXCLUDED: dict[str, str] = {
-    "V1AgentsController_listAgents": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_createAgent": AGENTS_MANAGEMENT,
-    "V1AgentsController_compareAgents": AGENTS_MANAGEMENT,
-    "V1AgentsController_getAgent": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_updateAgent": AGENTS_MANAGEMENT,
-    "V1AgentsController_listConversations": AGENTS_MANAGEMENT,
-    "V1AgentsController_getConversation": AGENTS_MANAGEMENT,
-    "V1AgentsController_getTranscript": AGENTS_MANAGEMENT,
-    "V1AgentsController_getRecordingLink": AGENTS_MANAGEMENT,
-    "V1AgentsController_listKnowledge": AGENTS_MANAGEMENT,
-    "V1AgentsController_getAgentTools": AGENTS_MANAGEMENT,
-    "V1AgentsController_listTestRuns": AGENTS_MANAGEMENT,
-    "V1AgentsController_getTestRun": AGENTS_MANAGEMENT,
-    "V1AgentsController_getWidget": AGENTS_MANAGEMENT,
-    "V1AgentsController_estimateLlm": AGENTS_MANAGEMENT,
-    "V1AgentsController_listAgentVoices": AGENTS_MANAGEMENT,
-    "V1AgentsController_listLlmModels": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_duplicateAgent": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_archiveAgent": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_restoreAgent": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_attachTools": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_detachTools": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_addTextKnowledge": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_addWebKnowledge": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_setRag": AGENTS_MANAGEMENT,
-    "V1AgentsController_variableUsage": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_renameVariable": AGENTS_MANAGEMENT,
-    "V1AgentsWriteController_setToolAssignments": AGENTS_MANAGEMENT,
-    "V1AgentClientToolsController_list": AGENTS_MANAGEMENT,
-    "V1AgentClientToolsController_create": AGENTS_MANAGEMENT,
-    "V1AgentClientToolsController_update": AGENTS_MANAGEMENT,
-    "V1AgentClientToolsController_remove": AGENTS_MANAGEMENT,
-    "V1GreetingPresetsController_list": AGENTS_MANAGEMENT,
-    "V1GreetingPresetsController_put": AGENTS_MANAGEMENT,
-    "V1GreetingPresetsController_remove": AGENTS_MANAGEMENT,
-    "V1AgentWorkflowController_get": AGENTS_MANAGEMENT,
-    "V1AgentWorkflowController_remove": AGENTS_MANAGEMENT,
-    "V1AgentWorkflowController_saveDraft": AGENTS_MANAGEMENT,
-    "V1AgentWorkflowController_publish": AGENTS_MANAGEMENT,
-    "V1AgentWorkflowController_discard": AGENTS_MANAGEMENT,
-    "V1ToolsController_createWebhookTool": AGENTS_MANAGEMENT,
-    "V1ToolsController_previewOpenApiTool": AGENTS_MANAGEMENT,
-    "V1ToolsController_createOpenApiTool": AGENTS_MANAGEMENT,
-    "V1ToolsController_listTools": AGENTS_MANAGEMENT,
-    "V1ToolsController_getTool": AGENTS_MANAGEMENT,
-    "V1ToolsController_listSecrets": AGENTS_MANAGEMENT,
-    "V1ToolsController_listAuthConnections": AGENTS_MANAGEMENT,
     "V1SubscriptionController_getSubscription": NOT_YET,
     "V1DialectClassificationController_classify": NOT_YET,
     "V1DialectClassificationController_listDialects": NOT_YET,
@@ -111,15 +108,8 @@ EXCLUDED: dict[str, str] = {
 }
 
 # Stream channels and messages deliberately not exposed yet, with the reason.
-EXCLUDED_CHANNELS: dict[str, str] = {
-    "sttLiveStream": NOT_YET,
-}
-EXCLUDED_STREAM_MESSAGES: dict[str, str] = {
-    "sttLiveSessionStarted": NOT_YET,
-    "sttTranscriptPartial": NOT_YET,
-    "sttLiveTranscript": NOT_YET,
-    "sttLiveEndSegment": NOT_YET,
-}
+EXCLUDED_CHANNELS: dict[str, str] = {}
+EXCLUDED_STREAM_MESSAGES: dict[str, str] = {}
 
 # AsyncAPI message -> (python, typescript/dart) SDK surface
 STREAM_MESSAGES: dict[str, tuple[str, str]] = {
@@ -141,6 +131,11 @@ STREAM_MESSAGES: dict[str, tuple[str, str]] = {
     "sttTerminologySet": ("TerminologySet event", "TerminologySetEvent"),
     "sttSessionEnded": ("SessionEnded event / SttSession.stop() result", "SessionEndedEvent / SttSession.stop()"),
     "sttSessionSaved": ("SessionSaved event / SessionSummary.job_id", "SessionSavedEvent / SessionSummary.jobId"),
+    # The live stream (sttLiveStream): audio, stop, session.ended and session.saved are shared with sttStream.
+    "sttLiveSessionStarted": ("SttLiveSession.session_id / connect_live()", "SttLiveSession.sessionId / connectLive()"),
+    "sttLiveEndSegment": ("SttLiveSession.finish_sentence", "SttLiveSession.finishSentence"),
+    "sttTranscriptPartial": ("PartialTranscript event", "PartialTranscriptEvent"),
+    "sttLiveTranscript": ("Transcript event", "TranscriptEvent"),
 }
 
 # API name -> explicit SDK names where the derived ones are wrong or ambiguous.
@@ -149,6 +144,13 @@ RENAMES: dict[str, dict[str, str]] = {
     "format": {"python": "format", "ts": "format"},
     # TypeScript takes it in the request options object; Dart only through RequestOptions.
     "Idempotency-Key": {"python": "idempotency_key", "ts": "idempotencyKey", "dart": "RequestOptions.idempotencyKey"},
+}
+
+
+# (operationId, where, API name) -> SDK names for one parameter of one operation, where two would clash.
+PARAM_RENAMES: dict[tuple[str, str, str], dict[str, str]] = {
+    # The path {name} picks the tool; the body name renames it.
+    ("V1AgentClientToolsController_update", "json", "name"): {"python": "new_name", "ts": "newName"},
 }
 
 
@@ -161,8 +163,8 @@ def camel(name: str) -> str:
     return head + "".join(part[:1].upper() + part[1:] for part in rest)
 
 
-def names(api_name: str) -> dict[str, str]:
-    override = RENAMES.get(api_name, {})
+def names(api_name: str, override: dict[str, str] | None = None) -> dict[str, str]:
+    override = override or RENAMES.get(api_name, {})
     ts = override.get("ts", camel(api_name) if "_" in api_name else api_name)
     return {"python": override.get("python", snake(api_name)), "ts": ts, "dart": override.get("dart", ts)}
 
@@ -206,7 +208,7 @@ def main() -> int:
                 where = "json" if content_type == "application/json" else "form"
                 for prop in schema.get("properties", {}):
                     params.append({"api": prop, "in": where, "required": prop in schema.get("required", []),
-                                   **names(prop)})
+                                   **names(prop, PARAM_RENAMES.get((op_id, where, prop)))})
             python_method, ts_method = SDK_METHODS[op_id]
             operations[op_id] = {
                 "method": method.upper(),

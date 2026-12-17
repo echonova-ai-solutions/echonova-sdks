@@ -5,12 +5,12 @@ import http from 'node:http';
 import express from 'express';
 import { Agent } from 'undici';
 
-import { EXPOSED_HEADERS, requestId, splitUrl, stripPrefix } from './common.js';
+import { EXPOSED_HEADERS, requestId, splitUrl, underPrefix } from './common.js';
 import { ConfigError } from './config.js';
-import { InMemoryJobOwners, InMemoryQuota, demoAuthenticate } from './hooks.js';
+import { InMemoryJobOwners, InMemoryQuota, alwaysActive, demoAuthenticate } from './hooks.js';
 import { handleHttp, sendError } from './http-proxy.js';
 import { createLogger, errorName } from './log.js';
-import { mintStreamToken } from './tokens.js';
+import { StreamTokenLedger, mintStreamToken } from './tokens.js';
 import { createUpgradeHandler } from './ws-proxy.js';
 
 /**
@@ -18,6 +18,7 @@ import { createUpgradeHandler } from './ws-proxy.js';
  * @typedef {import('./hooks.js').Authenticate} Authenticate
  * @typedef {import('./hooks.js').Quota} Quota
  * @typedef {import('./hooks.js').JobOwners} JobOwners
+ * @typedef {import('./hooks.js').IsActive} IsActive
  * @typedef {import('./log.js').Logger} Logger
  *
  * @typedef {object} ProxyContext
@@ -25,16 +26,19 @@ import { createUpgradeHandler } from './ws-proxy.js';
  * @property {Authenticate} authenticate
  * @property {Quota} quota
  * @property {JobOwners} jobs
+ * @property {IsActive} isActive
+ * @property {StreamTokenLedger} streamTokens the stream tokens already used
  * @property {Logger} log
  * @property {Agent} dispatcher HTTP connection pool for upstream calls (with the proxy's timeouts)
  */
 
 // Example values from the docs, which anyone could guess.
 const PLACEHOLDER_TOKENS = new Set(['change-me', 'changeme']);
+const JOB_OWNER_METHODS = ['record', 'isOwner', 'beginDelete', 'endDelete'];
 
 /**
  * @param {Settings} settings
- * @param {{ authenticate?: Authenticate, quota?: Quota, jobs?: JobOwners, logger?: Logger }} [hooks]
+ * @param {{ authenticate?: Authenticate, quota?: Quota, jobs?: JobOwners, isActive?: IsActive, logger?: Logger }} [hooks]
  */
 export function createProxy(settings, hooks = {}) {
   let authenticate = hooks.authenticate;
@@ -47,12 +51,21 @@ export function createProxy(settings, hooks = {}) {
     }
     authenticate = demoAuthenticate(settings.demoToken, settings.sessionCookie);
   }
+  if (hooks.jobs) {
+    // A store written for an older version (hasOtherOwners/release) would fail every job DELETE with a 500.
+    const missing = JOB_OWNER_METHODS.filter((name) => typeof (/** @type {any} */ (hooks.jobs)[name]) !== 'function');
+    if (missing.length > 0) {
+      throw new ConfigError(`the jobs store is missing ${missing.join(', ')}: see JobOwners in hooks.js`);
+    }
+  }
   /** @type {ProxyContext} */
   const ctx = {
     settings,
     authenticate,
     quota: hooks.quota ?? new InMemoryQuota(settings),
     jobs: hooks.jobs ?? new InMemoryJobOwners(),
+    isActive: hooks.isActive ?? alwaysActive,
+    streamTokens: new StreamTokenLedger(),
     log: hooks.logger ?? createLogger(),
     // The pool behind fetch (http-proxy.js), with timeouts suited to the API: long synchronous
     // calls (STT, Sound Cleaning) can take minutes, and undici's default gives up after 300 s.
@@ -76,7 +89,7 @@ export function createProxy(settings, hooks = {}) {
     res.set('cache-control', 'no-store').json({ status: 'ok' });
   });
 
-  // A short-lived token for ?access_token= on a WebSocket URL (for browsers without cookies).
+  // A short-lived, single-use token for ?access_token= on a WebSocket URL (for browsers without cookies).
   app.post(`${settings.prefix}/stream-token`, async (req, res) => {
     const rid = requestId(req.headers['x-request-id']);
     const user = await ctx.authenticate(req);
@@ -149,7 +162,9 @@ export function createProxy(settings, hooks = {}) {
  * - CORS for the origins you list, with credentials, so web apps can use cookies.
  * - Requests that carry an Origin you didn't list are refused (403). CORS alone doesn't stop
  *   another site from *sending* a form post with your users' cookies; this check does. Apps
- *   that aren't browsers (mobile, server-side SDKs) send no Origin and are unaffected.
+ *   that aren't browsers (mobile, server-side SDKs) send no Origin and are unaffected. The path
+ *   is compared the way the router matches it (any case, percent-decoded), so /ECHONOVA/... or
+ *   /%65chonova/... can't reach a route without the check.
  *   WebSocket upgrades get the same check in ws-proxy.js.
  *
  * @param {Settings} settings
@@ -160,7 +175,7 @@ function browserPolicy(settings, log) {
   return (req, res, next) => {
     const [rawPath] = splitUrl(req.originalUrl);
     const origin = req.headers.origin;
-    if (stripPrefix(rawPath, settings.prefix) === null || origin === undefined) return next();
+    if (!underPrefix(rawPath, settings.prefix) || origin === undefined) return next();
     if (!settings.allowedOrigins.has(origin)) {
       const rid = requestId(req.headers['x-request-id']);
       log('origin.rejected', { type: 'http', request_id: rid });

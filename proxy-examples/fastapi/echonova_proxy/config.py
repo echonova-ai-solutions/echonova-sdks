@@ -33,11 +33,12 @@ class Settings:
     # Signs the short-lived stream tokens used as ?access_token= on WebSocket URLs.
     stream_token_secret: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
     stream_token_ttl: int = 60
-    # Demo quota: per user. The EchoNova workspace allows 10 concurrent streams in total.
+    # Demo quota: per user, and in total (TTS and STT together). The EchoNova workspace limits each kind
+    # on its own: concurrentTtsStreams and concurrentSttStreams, 10 each when the plan sets none.
     requests_per_minute: int = 60
     max_streams_per_user: int = 2
     max_streams_total: int = 10
-    # Agents whose sessions apps may start, read and end. None by default: the agent session
+    # Agents whose sessions apps may start, list, read and end. None by default: the agent session
     # routes answer 404 until you list your agents (ECHONOVA_AGENT_IDS, comma-separated).
     agent_ids: frozenset[str] = frozenset()
     # Upload cap. The API takes files up to 150 MiB; this leaves room for multipart overhead.

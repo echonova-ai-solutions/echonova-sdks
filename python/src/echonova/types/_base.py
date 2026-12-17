@@ -68,6 +68,8 @@ def _plain(value: Any) -> Any:
         return value.to_dict()
     if isinstance(value, tuple):
         return [_plain(item) for item in value]
+    if isinstance(value, dict):  # a map of models, such as a comparison's overview
+        return {key: _plain(item) for key, item in value.items()}
     return value
 
 
@@ -80,7 +82,8 @@ def api_field(
 ) -> Any:
     """Declare a model field read from the API key ``api``. A ``secret`` field is left out of ``repr()``.
 
-    A ``link`` field is a signed link: ``repr()`` shows it without the query string that carries the signature.
+    A ``link`` field is a URL, such as a signed link, whose query string or ``user:password@`` may carry a
+    credential: ``repr()`` shows it without them.
     """
     metadata = {"api": api, "convert": convert, "required": required, "link": link}
     if required:

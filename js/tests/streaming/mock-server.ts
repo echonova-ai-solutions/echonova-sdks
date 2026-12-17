@@ -14,6 +14,10 @@
  * connection after one frame, `[close:CODE]` closes with CODE right away,
  * `[bad_utf8]` sends a text frame that is not valid UTF-8.
  *
+ * The live Speech to Text path (`/stream/live`) uses the same script: a sentence
+ * ends every `autoCutSeconds` of audio (standing in for a pause), and a
+ * `transcript.partial` goes out every `partialSeconds` of audio before that.
+ *
  * Billing, as published: a synthesis is charged when it starts; one that stops
  * after its audio started costs the share of audio sent, at least 1 credit.
  * `cancelled` and `error` carry `creditsConsumed` only when something was charged.
@@ -66,6 +70,10 @@ export class SttScript {
   idleTimeout: number | null = null;
   upstreamUnreachable = false;
   autoCutSeconds = 15;
+  /** Live path: a partial every this many seconds of audio. */
+  partialSeconds = 0.5;
+  /** Live path: send one partial with a non-string `confirmed` before the first good one. */
+  malformedPartial = false;
   /** 1-based segment numbers that fail. */
   segmentErrors = new Set<number>();
   failAfterSegments: [number, 'insufficient_balance' | 'spending_limit' | 'upstream_error'] | null = null;
@@ -201,6 +209,7 @@ export class MockServer {
       ws.on('close', () => this.live.delete(ws));
       if (url.pathname.endsWith('/text-to-speech/stream')) new TtsConn(this, ws).run();
       else if (url.pathname.endsWith('/speech-to-text/stream')) new SttConn(this, ws, url).run();
+      else if (url.pathname.endsWith('/speech-to-text/stream/live')) new SttConn(this, ws, url, true).run();
       else close(ws, 1008, 'unknown path');
     });
   }
@@ -406,12 +415,14 @@ class SttConn {
   credits = 0;
   terminologyActive = false;
   done = false;
+  partials = 0;
   readonly sampleRate: number;
 
   constructor(
     readonly server: MockServer,
     readonly ws: WebSocket,
     url: URL,
+    readonly live = false,
   ) {
     this.record = {
       query: Object.fromEntries(url.searchParams),
@@ -455,6 +466,7 @@ class SttConn {
         sampleRate: this.sampleRate,
         maxSessionSeconds: this.script.maxSessionSeconds,
         jobId: this.record.jobId,
+        ...(this.live ? { mode: 'live' } : {}),
       });
     }, this.script.startedDelay);
     let chain = Promise.resolve();
@@ -535,12 +547,31 @@ class SttConn {
       return;
     }
     if (this.segmentBytes >= this.script.autoCutSeconds * this.sampleRate * 2) this.#cut();
+    else if (this.live) this.#partial();
+  }
+
+  #partial(): void {
+    const step = Math.max(2, Math.floor(this.script.partialSeconds * this.sampleRate) * 2);
+    if (Math.floor(this.segmentBytes / step) <= this.partials) return;
+    this.partials = Math.floor(this.segmentBytes / step);
+    if (this.script.malformedPartial) {
+      this.script.malformedPartial = false;
+      send(this.ws, { type: 'transcript.partial', confirmed: 7, tentative: null, audioSeconds: 0 });
+    }
+    send(this.ws, {
+      type: 'transcript.partial',
+      confirmed: `segment ${this.segments + 1}`,
+      tentative: `part ${this.partials}`,
+      language: this.record.query['language'] ?? 'ar',
+      audioSeconds: this.segmentBytes / (this.sampleRate * 2),
+    });
   }
 
   #cut(): void {
     const bytes = this.segmentBytes;
     this.segment = [];
     this.segmentBytes = 0;
+    this.partials = 0;
     if (bytes < 0.05 * this.sampleRate * 2) return; // scenario: too short for a transcript
     this.segments += 1;
     const seconds = bytes / (this.sampleRate * 2);

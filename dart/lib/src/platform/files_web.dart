@@ -33,8 +33,8 @@ Future<Uint8List> readHead(String path, int count) async => _unsupported();
 /// Not available on the web.
 final class FileDownloadSink implements DownloadSink {
   /// Not available on the web.
-  static Future<FileDownloadSink> open(
-          String path, String fallbackName) async =>
+  static Future<FileDownloadSink> open(String path, String fallbackName,
+          {bool overwrite = false}) async =>
       _unsupported();
 
   /// Where the file ends up.

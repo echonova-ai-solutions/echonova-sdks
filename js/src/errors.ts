@@ -77,9 +77,9 @@ export class UnsupportedEnvironmentError extends EchoNovaError {
 
 export interface APIConnectionErrorInit {
   /**
-   * For POST requests: `true` means the request was fully sent, so it may have run
-   * and been charged; `false` means it definitely did not run; `null` means unknown.
-   * Always `false` for other methods.
+   * For POST, PUT and PATCH requests: `true` means the request was fully sent, so it
+   * may have run and been charged; `false` means it definitely did not run; `null`
+   * means unknown. Always `false` for GET and DELETE.
    */
   mayHaveExecuted?: boolean | null | undefined;
   /** When the failed attempt was sent. */
@@ -92,9 +92,10 @@ export interface APIConnectionErrorInit {
 /**
  * No response was received from EchoNova.
  *
- * `mayHaveExecuted` matters for POST requests. `true` means the request was fully
- * sent, so it may have run and been charged: list recent jobs before sending it
- * again. `false` means it definitely did not run. `null` means unknown.
+ * `mayHaveExecuted` matters for POST, PUT and PATCH requests (it is always `false`
+ * for GET and DELETE). `true` means the request was fully sent, so it may have run
+ * and been charged: list recent jobs, or read a changed resource back, before
+ * sending it again. `false` means it definitely did not run. `null` means unknown.
  */
 export class APIConnectionError extends EchoNovaError {
   static {
@@ -107,7 +108,8 @@ export class APIConnectionError extends EchoNovaError {
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
    * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
-   * `soundCleaning.clean` and `agents.sessions.start`; `undefined` elsewhere.
+   * `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+   * `tools.createWebhook` and `tools.createOpenApi`; `undefined` elsewhere.
    * Send the request again with it (`idempotencyKey` in the request options), within
    * 24 hours (10 minutes for a session start), to get the first result without a
    * second charge.
@@ -201,8 +203,8 @@ export class APIStatusError extends EchoNovaError {
   /** Seconds to wait before trying again, from `Retry-After`. */
   readonly retryAfter: number | null;
   /**
-   * For POST requests: `true` if the request may have run and been charged,
-   * `false` if it did not, `null` if unknown. Always `false` for other methods.
+   * For POST, PUT and PATCH requests: `true` if the request may have run and been
+   * charged, `false` if it did not, `null` if unknown. Always `false` for GET and DELETE.
    */
   readonly mayHaveExecuted: boolean | null;
   /** Id of the classification rule that matched (from `spec/error-rules.json`). */
@@ -220,7 +222,8 @@ export class APIStatusError extends EchoNovaError {
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
    * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
-   * `soundCleaning.clean` and `agents.sessions.start`; `undefined` elsewhere.
+   * `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+   * `tools.createWebhook` and `tools.createOpenApi`; `undefined` elsewhere.
    * Send the request again with it (`idempotencyKey` in the request options), within
    * 24 hours (10 minutes for a session start), to get the first result without a
    * second charge.
@@ -275,6 +278,16 @@ function describe(
 export class InvalidRequestError extends APIStatusError {
   static {
     register(this, 'InvalidRequestError');
+  }
+}
+
+/**
+ * 409: the workflow was changed elsewhere since it was read. Read it again, apply your change to the
+ * new revision and save again. It is never retried. `catch` of `InvalidRequestError` still catches it.
+ */
+export class ConflictError extends InvalidRequestError {
+  static {
+    register(this, 'ConflictError');
   }
 }
 
@@ -527,6 +540,7 @@ export const ERROR_CLASSES = {
   StreamConnectionLostError,
   APIStatusError,
   InvalidRequestError,
+  ConflictError,
   AuthenticationError,
   PermissionDeniedError,
   FeatureNotEnabledError,

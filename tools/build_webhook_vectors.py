@@ -44,7 +44,8 @@ def compact(payload: dict) -> str:
 
 
 def vector(name, event, payload, *, secret=SECRET, sign_with=None, timestamp=NOW, body=None, signature=None,
-           webhook_id=WEBHOOK_ID, expect="valid", reason=None, expect_type=None, secrets=None):
+           webhook_id=WEBHOOK_ID, expect="valid", reason=None, expect_type=None, secrets=None,
+           expect_transcript_ids=...):
     body = compact(payload) if body is None else body
     ts = str(timestamp)
     sig = signature if signature is not None else sign(sign_with or secret, webhook_id, ts, body)
@@ -63,6 +64,8 @@ def vector(name, event, payload, *, secret=SECRET, sign_with=None, timestamp=NOW
     if expect_type:
         entry["expect_type"] = expect_type
         entry["expect_webhook_id"] = webhook_id
+    if expect_transcript_ids is not ...:
+        entry["expect_transcript_ids"] = expect_transcript_ids  # ids of the parsed transcript; null when absent
     return entry
 
 
@@ -100,8 +103,31 @@ TRANSCRIPT_READY = {"type": "session.transcript_ready", "timestamp": "2025-11-05
                     "data": {**SESSION, "channel": "web_voice",
                              "transcript_url": "https://api.example.com/v1/agents/a/conversations/s/transcript",
                              "recording_available": False}}
+# Same items as GET /v1/agents/{agentId}/conversations/{sessionId}/transcript returns (Message). Present only when the
+# transcript's JSON is at most 256 KiB.
+TRANSCRIPT = [
+    {"id": "000000000000000000000011", "direction": "inbound", "sender": "customer", "text": "hello",
+     "createdAt": "2025-11-05T00:00:01.000Z", "type": "text"},
+    {"id": "000000000000000000000012", "direction": "outbound", "sender": "bot", "text": "مرحبا",
+     "createdAt": "2025-11-05T00:00:02.000Z", "type": "text", "latencyMs": 420},
+]
+TRANSCRIPT_READY_BODY = TRANSCRIPT_READY["data"]
 TEST_EVENT = {"type": "webhook.test", "timestamp": "2025-11-05T00:00:00.000Z",
               "data": {"message": "This is a test event from EchoNova."}}
+
+# Job and spending bodies also carry their event name under type (signed, unlike X-Webhook-Event). Older deliveries
+# don't, so a body without it is checked by shape alone. Clean jobs carry no result field, so only the type tells a
+# completed clean job from a failed one.
+CLEAN_DONE = {"type": "job.completed", "jobId": "000000000000000000000006", "apiKeyId": "000000000000000000000a01",
+              "service": "clean", "durationSeconds": 4.2}
+CLEAN_FAILED = {"type": "job.failed", "jobId": "000000000000000000000006", "apiKeyId": "000000000000000000000a01",
+                "service": "clean", "error": "Cleaning failed. Try again."}
+MAX_SIGNATURES = 10  # v1 entries in webhook-signature; the gateway sends one per active secret
+
+
+def other_signatures(count: int) -> str:
+    """count well-formed v1 entries that match nothing (made-up bytes)."""
+    return " ".join("v1," + base64.b64encode(bytes([i + 1]) * 32).decode() for i in range(count))
 
 
 def main() -> None:
@@ -117,7 +143,25 @@ def main() -> None:
                {**SESSION_ENDED, "data": {**SESSION_ENDED["data"], "close_reason": "transferred", "channel": None}},
                expect_type="AgentSessionEnded"),
         vector("session.transcript_ready", "session.transcript_ready", TRANSCRIPT_READY,
-               expect_type="AgentTranscriptReady"),
+               expect_type="AgentTranscriptReady", expect_transcript_ids=None),
+        vector("session.transcript_ready with the transcript inside", "session.transcript_ready",
+               {**TRANSCRIPT_READY, "data": {**TRANSCRIPT_READY_BODY, "transcript": TRANSCRIPT}},
+               expect_type="AgentTranscriptReady", expect_transcript_ids=[m["id"] for m in TRANSCRIPT]),
+        vector("session.transcript_ready with an empty transcript", "session.transcript_ready",
+               {**TRANSCRIPT_READY, "data": {**TRANSCRIPT_READY_BODY, "transcript": []}},
+               expect_type="AgentTranscriptReady", expect_transcript_ids=[]),
+        # A transcript that is not a list is treated as absent; a bad item is skipped. Neither fails the delivery.
+        vector("session.transcript_ready with a transcript that is not a list", "session.transcript_ready",
+               {**TRANSCRIPT_READY, "data": {**TRANSCRIPT_READY_BODY, "transcript": "too large"}},
+               expect_type="AgentTranscriptReady", expect_transcript_ids=None),
+        vector("session.transcript_ready with a null transcript", "session.transcript_ready",
+               {**TRANSCRIPT_READY, "data": {**TRANSCRIPT_READY_BODY, "transcript": None}},
+               expect_type="AgentTranscriptReady", expect_transcript_ids=None),
+        vector("session.transcript_ready with a bad item in the transcript", "session.transcript_ready",
+               {**TRANSCRIPT_READY, "data": {**TRANSCRIPT_READY_BODY,
+                                             "transcript": [TRANSCRIPT[0], "oops", {"text": "no id"}, 7,
+                                                            {**TRANSCRIPT[1], "id": 12}]}},
+               expect_type="AgentTranscriptReady", expect_transcript_ids=[TRANSCRIPT[0]["id"]]),
         vector("webhook.test", "webhook.test", TEST_EVENT, expect_type="WebhookTest"),
         vector("unknown event name parses", "agent.created", {"agentId": "000000000000000000000004"},
                expect_type="UnknownEvent"),
@@ -175,6 +219,64 @@ def main() -> None:
         vector("session.ended without its data", "session.ended", {"type": "session.ended"}, expect="invalid",
                reason="payload"),
         vector("job.failed body sent as webhook.test", "webhook.test", FAILED, expect="invalid", reason="payload"),
+        # The event name in the body is signed: when it is there, it must be the event the delivery is sent as.
+        vector("tts job.completed with its type in the body", "job.completed", {"type": "job.completed", **TTS_DONE},
+               expect_type="JobCompleted"),
+        vector("job.failed with its type in the body", "job.failed", {"type": "job.failed", **FAILED},
+               expect_type="JobFailed"),
+        vector("clean job.completed with its type in the body", "job.completed", CLEAN_DONE,
+               expect_type="JobCompleted"),
+        vector("clean job.failed with its type in the body", "job.failed", CLEAN_FAILED, expect_type="JobFailed"),
+        vector("spending.warning with its type in the body", "spending.warning",
+               {"type": "spending.warning", **WARNING}, expect_type="SpendingWarning"),
+        vector("spending.exhausted with its type in the body", "spending.exhausted",
+               {"type": "spending.exhausted", **EXHAUSTED}, expect_type="SpendingExhausted"),
+        vector("clean job.completed body sent as job.failed", "job.failed", CLEAN_DONE, expect="invalid",
+               reason="payload"),
+        vector("clean job.failed body sent as job.completed", "job.completed", CLEAN_FAILED, expect="invalid",
+               reason="payload"),
+        vector("tts body typed job.failed sent as job.completed", "job.completed",
+               {**FAILED, "type": "job.failed", "service": "tts", "audioUrl": "https://storage.example.com/x.wav"},
+               expect="invalid", reason="payload"),
+        vector("typed spending.warning body sent as spending.exhausted", "spending.exhausted",
+               {"type": "spending.warning", **WARNING}, expect="invalid", reason="payload"),
+        vector("typed spending.exhausted body sent as spending.warning", "spending.warning",
+               {"type": "spending.exhausted", **EXHAUSTED}, expect="invalid", reason="payload"),
+        vector("spending-shaped body typed job.failed sent as spending.exhausted", "spending.exhausted",
+               {"type": "job.failed", **WARNING}, expect="invalid", reason="payload"),
+        # Without a type (deliveries from before the API signed the event name) only the shape is checked.
+        vector("spending.exhausted body without a type still parses", "spending.exhausted", EXHAUSTED,
+               expect_type="SpendingExhausted"),
+        vector("clean job.completed body without a type still parses", "job.completed",
+               {k: v for k, v in CLEAN_DONE.items() if k != "type"}, expect_type="JobCompleted"),
+        # Without a type, a completed job never has an error key and a failed job never has a duration.
+        vector("clean job.failed body without a type sent as job.completed", "job.completed",
+               {k: v for k, v in CLEAN_FAILED.items() if k != "type"}, expect="invalid", reason="payload"),
+        vector("clean job.failed body with a null error and no type sent as job.completed", "job.completed",
+               {**{k: v for k, v in CLEAN_FAILED.items() if k != "type"}, "error": None}, expect="invalid",
+               reason="payload"),
+        vector("clean job.completed body without a type sent as job.failed", "job.failed",
+               {k: v for k, v in CLEAN_DONE.items() if k != "type"}, expect="invalid", reason="payload"),
+        vector("clean job.completed body with a null duration and no type sent as job.failed", "job.failed",
+               {**{k: v for k, v in CLEAN_DONE.items() if k != "type"}, "durationSeconds": None}, expect="invalid",
+               reason="payload"),
+        # A type in the body must equal the event name for every event, known or not.
+        vector("typed body sent under a misspelled event name", "Job.Completed", CLEAN_DONE, expect="invalid",
+               reason="payload"),
+        vector("typed body sent under an unknown event name", "job.created", CLEAN_DONE, expect="invalid",
+               reason="payload"),
+        vector("unknown event that names itself in the body parses", "agent.created",
+               {"type": "agent.created", "agentId": "000000000000000000000004"}, expect_type="UnknownEvent"),
+        vector("unknown event with a type that is not a string parses", "agent.created",
+               {"type": 5, "agentId": "000000000000000000000004"}, expect_type="UnknownEvent"),
+        # The gateway sends one v1 entry per active secret. More than 10 is refused before any HMAC is computed.
+        vector("10 signatures, the last one matches", "job.failed", FAILED,
+               signature=other_signatures(MAX_SIGNATURES - 1) + " " + signed, expect_type="JobFailed"),
+        vector("11 signatures are refused even when one matches", "job.failed", FAILED,
+               signature=other_signatures(MAX_SIGNATURES) + " " + signed, expect="invalid", reason="signature"),
+        vector("entries of other versions do not count towards the 10", "job.failed", FAILED,
+               signature="v2,bm90IGEgcmVhbCBzaWduYXR1cmU= " * 5 + other_signatures(MAX_SIGNATURES - 1) + " " + signed,
+               expect_type="JobFailed"),
         # Seconds since the epoch never need more than 15 digits; a longer value is refused before it is parsed.
         vector("timestamp with thousands of leading zeros", "job.failed", FAILED, timestamp="0" * 4990 + str(NOW),
                expect="invalid", reason="timestamp"),

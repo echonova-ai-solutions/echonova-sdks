@@ -19,6 +19,8 @@ The defaults suit most programs: create one client, reuse it, close it at the en
 | Wait for the rate-limit window | `rate_limit_preflight` (default on) | `rateLimitPreflight` (default on) | `rateLimitPreflight` (default on) |
 | Headers on every request | `default_headers` | `defaultHeaders` | `defaultHeaders` |
 | HTTP client | `http_client`, `download_http_client` | `fetch` | `httpClient`, `downloadHttpClient` |
+| Largest response read into memory | `max_response_bytes` (default 64 MiB) | `maxResponseBytes` (default 64 MiB) | `maxResponseBytes` (default 64 MiB) |
+| Total time per download | `download_timeout` (seconds, default 600) | `downloadTimeout` (milliseconds, default 600000) | `downloadTimeout` (`Duration`, default 10 minutes) |
 | Hooks | `on_request`, `on_response` | `onRequest`, `onResponse` | wrap `httpClient` |
 | Logging | the `echonova` logger | `logLevel`, `logger` | none for REST |
 | Browser guard override | none | `dangerouslyAllowBrowser` | `dangerouslyAllowBrowser` |
@@ -33,6 +35,12 @@ Environment variables:
 | `ECHONOVA_API_KEY` | The API key, when you don't pass one. Not read when `auth` is set. | all |
 | `ECHONOVA_BASE_URL` | The base URL, when you don't pass one. | all |
 | `ECHONOVA_LOG` | Turn on logging: `debug`, `info`, `warning` or `error`. | Python, TypeScript |
+
+## Response size and download time
+
+A successful API response, and a download into memory (`client.download(url)` without a file), may be at most `max_response_bytes` / `maxResponseBytes`: 64 MiB by default. A larger body is not read any further. The SDK closes the connection and raises `ProtocolError` (`ProtocolException` in Dart) with the rule `response_too_large`. It is not retried, because the same answer would be just as large. Downloads to a file have no size cap.
+
+Each download, retries included, must finish within `download_timeout` / `downloadTimeout`: 10 minutes by default. Past it the download raises `APITimeoutError` (`APITimeoutException`) with kind `total`, and no file is left behind. Pass `None` / `null` for no limit.
 
 ## Timeouts
 

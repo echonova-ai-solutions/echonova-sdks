@@ -27,7 +27,8 @@ import 'package:crypto/crypto.dart';
 
 import 'core/envelope.dart' show header;
 import 'errors.dart';
-import 'models/base.dart' show readDateTime;
+import 'models/agent_management.dart' show Message;
+import 'models/base.dart' show readDateTime, readObject;
 
 /// The default tolerance between a webhook's timestamp and now.
 const Duration defaultWebhookTolerance = Duration(seconds: 300);
@@ -309,6 +310,7 @@ final class AgentTranscriptReady extends WebhookEvent {
     required this.timestamp,
     required this.raw,
     required this.webhookId,
+    this.transcript,
   });
 
   /// The session; also the conversation ID.
@@ -322,6 +324,11 @@ final class AgentTranscriptReady extends WebhookEvent {
 
   /// An API address, returned in pages: send your API key with it.
   final String transcriptUrl;
+
+  /// The messages `agents.conversations.transcript` returns. `null` when the
+  /// body has none: it is sent only when the transcript's JSON is at most
+  /// 256 KiB, so read [transcriptUrl] then.
+  final List<Message>? transcript;
 
   /// Whether the call was recorded.
   final bool recordingAvailable;
@@ -471,6 +478,14 @@ WebhookEvent verifyWebhook(
     for (final entry in signature.split(_whitespace))
       if (entry.startsWith('v1,')) entry.substring(3),
   ];
+  // Refused before any HMAC, so a long header can't multiply the work done
+  // on an unauthenticated request.
+  if (received.length > _maxSignatures) {
+    throw WebhookVerificationException(
+      'webhook-signature has too many signatures',
+      reason: WebhookFailure.signature,
+    );
+  }
   var valid = false;
   for (final key in keys) {
     final expected = base64.encode(Hmac(sha256, key).convert(message).bytes);
@@ -535,6 +550,19 @@ final _asciiDigits = RegExp(r'^[0-9]+$');
 /// The longest timestamp header accepted, after trimming.
 const _maxTimestampLength = 15;
 
+/// The most `v1` entries accepted in `webhook-signature`. The gateway sends
+/// one per active secret.
+const _maxSignatures = 10;
+
+/// Events whose body may name itself under `type`. When it does, the name
+/// must match; older deliveries have no `type` and get shape checks only.
+const _typedWhenPresent = {
+  'job.completed',
+  'job.failed',
+  'spending.warning',
+  'spending.exhausted',
+};
+
 /// Compares two strings in time that depends only on their lengths.
 bool _constantTimeEquals(String a, String b) {
   if (a.length != b.length) return false;
@@ -543,6 +571,23 @@ bool _constantTimeEquals(String a, String b) {
     difference |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
   }
   return difference == 0;
+}
+
+/// A list counts as a transcript; anything else is absent. An item that is
+/// not a message, or has no string id, is skipped.
+List<Message>? _transcript(Object? value) {
+  if (value is! List) return null;
+  final messages = <Message>[];
+  for (final item in value) {
+    final object = readObject(item);
+    if (object == null || object['id'] is! String) continue;
+    try {
+      messages.add(Message.fromJson(object));
+    } on FormatException {
+      continue;
+    }
+  }
+  return List.unmodifiable(messages);
 }
 
 WebhookEvent _parseEvent(
@@ -559,6 +604,15 @@ WebhookEvent _parseEvent(
       webhookId: webhookId,
     );
   }
+  // The body's type is signed; the header's name isn't.
+  final typed = data.containsKey('type');
+  if ((data['type'] is String || (typed && _typedWhenPresent.contains(name))) &&
+      data['type'] != name) {
+    throw WebhookVerificationException(
+      'webhook payload is not a $name event',
+      reason: WebhookFailure.payload,
+    );
+  }
   switch (name) {
     case 'job.completed':
       final terminology = data['terminology'];
@@ -573,6 +627,7 @@ WebhookEvent _parseEvent(
         case 'stt':
           _requiredString(data, 'transcription');
       }
+      if (!typed) _refusePresent(data, 'error'); // only job.failed has one
       return JobCompleted(
         jobId: jobId,
         apiKeyId: _string(data['apiKeyId']),
@@ -590,6 +645,8 @@ WebhookEvent _parseEvent(
       // A failed job has no result. With one, the body may be a
       // job.completed sent under this event name.
       _refuseKeys(data, const ['audioUrl', 'transcription']);
+      // Only job.completed carries a duration.
+      if (!typed) _refusePresent(data, 'durationSeconds');
       return JobFailed(
         jobId: _requiredString(data, 'jobId'),
         apiKeyId: _string(data['apiKeyId']),
@@ -649,6 +706,7 @@ WebhookEvent _parseEvent(
         agentId: _requiredString(fields, 'agent_id'),
         channel: _string(fields['channel']),
         transcriptUrl: _requiredString(fields, 'transcript_url'),
+        transcript: _transcript(fields['transcript']),
         recordingAvailable: fields['recording_available'] == true,
         timestamp: timestamp,
         raw: data,
@@ -717,6 +775,16 @@ void _refuseKeys(Map<String, Object?> data, List<String> keys) {
         reason: WebhookFailure.payload,
       );
     }
+  }
+}
+
+/// Refuses a body that has [key] at all, even as null.
+void _refusePresent(Map<String, Object?> data, String key) {
+  if (data.containsKey(key)) {
+    throw WebhookVerificationException(
+      'webhook payload has an unexpected $key',
+      reason: WebhookFailure.payload,
+    );
   }
 }
 

@@ -18,9 +18,13 @@ import type {
 } from '../types/params.js';
 import type {
   AudioSource,
+  ConnectSttLiveOptions,
   ConnectSttOptions,
+  SttLiveSession,
   SttSession,
   TranscribeEvent,
+  TranscribeLiveEvent,
+  TranscribeLiveOptions,
   TranscribeStreamOptions,
 } from '../streaming/index.js';
 import { APIResource, jobIdOf, model, parseDelete, type ClientContext, type JobRef, type SyncJob } from './resource.js';
@@ -156,6 +160,27 @@ export class SpeechToText extends APIResource {
   async *transcribeStream(source: AudioSource, init: TranscribeStreamOptions): AsyncGenerator<TranscribeEvent> {
     const streaming = await import('../streaming/index.js');
     yield* streaming.transcribeStream(this._client.streamOptions(), source, init);
+  }
+
+  /**
+   * Open a live Speech to Text session: `PartialTranscript` events while the
+   * speaker talks, and a final `Transcript` per sentence when they pause. End a
+   * sentence at once with `finishSentence()`. No terminology on this stream.
+   */
+  async connectLive(init: ConnectSttLiveOptions): Promise<SttLiveSession> {
+    const streaming = await import('../streaming/index.js');
+    return streaming.connectSttLive(this._client.streamOptions(), init);
+  }
+
+  /**
+   * Transcribe a PCM16LE source over the live stream, rolling over past the
+   * session limit and reconnecting after a drop. Yields `PartialTranscript`
+   * (unless `partials: false`) and `Transcript` events, plus `StreamErrorEvent`,
+   * `Reconnected`, `AudioDropped` and `SessionSaved`.
+   */
+  async *transcribeLive(source: AudioSource, init: TranscribeLiveOptions): AsyncGenerator<TranscribeLiveEvent> {
+    const streaming = await import('../streaming/index.js');
+    yield* streaming.transcribeLive(this._client.streamOptions(), source, init);
   }
 
   /**

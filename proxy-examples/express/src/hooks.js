@@ -7,9 +7,24 @@ import { timingSafeEqual } from 'node:crypto';
  * Returns your user's id, or null to reject the request with 401.
  * Called for REST requests (an Express request) and for WebSocket upgrades (a plain Node
  * IncomingMessage): use only what both have, such as req.headers.
- * Stream tokens (?access_token= on WebSocket URLs) are checked by the proxy before this hook.
+ * Stream tokens (?access_token= on WebSocket URLs) are checked by the proxy instead of this hook.
  * @typedef {(req: import('node:http').IncomingMessage) => Promise<string | null>} Authenticate
  */
+
+/**
+ * Is this user still allowed to stream? false refuses the stream (401) or closes it (1008).
+ * Called when a stream opens with a stream token (the upgrade then carries no credentials of
+ * its own), and on every open stream once per stream token lifetime (60 s by default), so a user
+ * you sign out or block loses stream access within a minute. Return false for a user whose
+ * sessions have all ended or who is blocked.
+ * @typedef {(userId: string) => Promise<boolean>} IsActive
+ */
+
+/**
+ * DEMO ONLY - REPLACE THIS when your users can be signed out or blocked: every user stays active.
+ * @type {IsActive}
+ */
+export const alwaysActive = async () => true;
 
 /**
  * @typedef {object} Quota
@@ -28,15 +43,27 @@ import { timingSafeEqual } from 'node:crypto';
  * jobs apart. The proxy records the job each successful create (and each Speech to Text stream)
  * returns as the calling user's, and answers 404 when another user reads, exports or deletes it.
  * Keep these records in your database, next to the rest of your user's data.
+ *
+ * A delete is two calls, so that the owner check and the delete are one step: beginDelete decides
+ * and marks the job, the proxy deletes it at EchoNova, endDelete settles it. While the mark is
+ * set, record refuses the job: the API can hand the same job to another user for the same input
+ * while it is being deleted, and that user must not be given a job that is about to disappear.
+ * In a database, make beginDelete one transaction (or one conditional update).
  * @typedef {object} JobOwners
- * @property {(product: string, jobId: string, userId: string) => Promise<void>} record
- *   Remember that userId created the job. product is 'text-to-speech', 'speech-to-text' or 'sound-cleaning'.
+ * @property {(product: string, jobId: string, userId: string) => Promise<boolean | void>} record
+ *   Remember that userId created the job. product is 'text-to-speech', 'speech-to-text',
+ *   'sound-cleaning' or 'agent-sessions'. Return false, and record nothing, while the job is being
+ *   deleted (see beginDelete): the proxy then answers 503 and the app retries.
  * @property {(product: string, jobId: string, userId: string) => Promise<boolean>} isOwner
  *   Did userId create the job? false makes the proxy answer 404.
- * @property {(product: string, jobId: string, userId: string) => Promise<boolean>} hasOtherOwners
- *   Does anyone besides userId own the job? Then userId's delete leaves it at EchoNova for them.
- * @property {(product: string, jobId: string, userId: string) => Promise<void>} release
- *   userId deleted the job: stop counting them as an owner. Other owners keep it.
+ * @property {(product: string, jobId: string, userId: string) => Promise<boolean>} beginDelete
+ *   userId deletes the job; in one step: if anyone else owns it too, stop counting userId as an
+ *   owner and return false (the job stays at EchoNova for the others, and the proxy answers the
+ *   delete itself). Otherwise mark the job as being deleted and return true: the proxy deletes it
+ *   at EchoNova, then calls endDelete.
+ * @property {(product: string, jobId: string, userId: string, deleted: boolean) => Promise<void>} endDelete
+ *   The delete that beginDelete started is over. deleted: forget the job. Otherwise (the API
+ *   refused, or couldn't be reached) clear the mark: userId still owns it. Always called once.
  */
 
 /**
@@ -93,8 +120,9 @@ export function demoAuthenticate(token, cookieName = 'session') {
  * Example quota: N requests a minute per user, and a cap on concurrent streams.
  *
  * Every REST request and every stream connection counts as a request. The concurrent-stream
- * caps apply per user and across all users: the EchoNova workspace allows 10 concurrent streams
- * in total (TTS and STT combined), so a proxy that lets more through only gets 429s from upstream.
+ * caps apply per user and across all users. The EchoNova workspace limits each kind on its own
+ * (concurrentTtsStreams and concurrentSttStreams, 10 each when the plan sets none); the default
+ * total of 10 counts both kinds together, so this proxy alone never goes over either.
  *
  * State lives in this process. With several proxy instances, keep these counters in a shared
  * store (Redis or your database) instead.
@@ -182,11 +210,14 @@ export class InMemoryJobOwners {
     this.maxJobs = maxJobs;
     /** @type {Map<string, Set<string>>} oldest first */
     this.owners = new Map();
+    /** @type {Set<string>} jobs whose delete is at EchoNova */
+    this.deleting = new Set();
   }
 
   /** @param {string} product @param {string} jobId @param {string} userId */
   async record(product, jobId, userId) {
     const key = `${product}/${jobId}`;
+    if (this.deleting.has(key)) return false;
     const owners = this.owners.get(key) ?? new Set();
     owners.add(userId);
     this.owners.delete(key); // move to the newest end
@@ -202,18 +233,23 @@ export class InMemoryJobOwners {
     return this.owners.get(`${product}/${jobId}`)?.has(userId) ?? false;
   }
 
+  // No await in these two: each runs in one step, so no record() can come in between.
   /** @param {string} product @param {string} jobId @param {string} userId */
-  async hasOtherOwners(product, jobId, userId) {
-    const owners = this.owners.get(`${product}/${jobId}`);
-    return owners !== undefined && [...owners].some((owner) => owner !== userId);
-  }
-
-  /** @param {string} product @param {string} jobId @param {string} userId */
-  async release(product, jobId, userId) {
+  async beginDelete(product, jobId, userId) {
     const key = `${product}/${jobId}`;
     const owners = this.owners.get(key);
-    if (!owners) return;
-    owners.delete(userId);
-    if (owners.size === 0) this.owners.delete(key);
+    if (owners && [...owners].some((owner) => owner !== userId)) {
+      owners.delete(userId);
+      return false;
+    }
+    this.deleting.add(key);
+    return true;
+  }
+
+  /** @param {string} product @param {string} jobId @param {string} _userId @param {boolean} deleted */
+  async endDelete(product, jobId, _userId, deleted) {
+    const key = `${product}/${jobId}`;
+    this.deleting.delete(key);
+    if (deleted) this.owners.delete(key);
   }
 }

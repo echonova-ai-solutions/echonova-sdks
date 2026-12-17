@@ -3,6 +3,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import httpx
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from scrub import Scrubber, find_leaks  # noqa: E402
@@ -189,3 +192,16 @@ def test_find_leaks_catches_jwts_and_emails() -> None:
     assert find_leaks('{"by": "user@example.com", "cc": "a@docs.example.org"}', fixture=True) == []
     # Truncated or made-up tokens in tests and docs are not JWTs.
     assert find_leaks("eyJhbGciOiJIUzI1NiJ9.room-token-secret eyJ-SECRET-ROOM-TOKEN eyJhbGciOi..") == []
+
+
+def test_a_failed_signed_link_download_is_scrubbed_before_it_is_printed() -> None:
+    # record.py prints Scrubber().text(str(exc)) when the test-audio download fails: httpx's
+    # message holds the full signed link, which must not reach the public CI log.
+    request = httpx.Request("GET", SAS)
+    with pytest.raises(httpx.HTTPStatusError) as info:
+        httpx.Response(403, request=request).raise_for_status()
+    assert "sig=abcDEF" in str(info.value)  # what httpx would print
+    message = Scrubber().text(str(info.value))
+    assert "acct123" not in message and "sig=" not in message and "/tts/" not in message
+    assert "https://storage.example.com/files/1.wav?signature=REDACTED" in message
+    assert find_leaks(message) == []

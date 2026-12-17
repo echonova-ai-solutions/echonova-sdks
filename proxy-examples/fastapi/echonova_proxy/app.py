@@ -21,10 +21,19 @@ from .common import (
     Proxy,
     error_body,
     request_id,
-    strip_prefix,
+    under_prefix,
 )
 from .config import ConfigError, Settings
-from .hooks import Authenticate, InMemoryJobOwners, InMemoryQuota, JobOwners, Quota, demo_authenticate
+from .hooks import (
+    Authenticate,
+    InMemoryJobOwners,
+    InMemoryQuota,
+    IsActive,
+    JobOwners,
+    Quota,
+    always_active,
+    demo_authenticate,
+)
 from .http_proxy import handle_http, proxy_error
 from .log import log_event, quiet_libraries
 from .tokens import mint_stream_token
@@ -35,6 +44,7 @@ ALL_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 # Example values from the docs, which anyone could guess.
 PLACEHOLDER_TOKENS = frozenset({"change-me", "changeme"})
+JOB_OWNER_METHODS = ("record", "is_owner", "begin_delete", "end_delete")
 
 
 def create_app(
@@ -43,6 +53,7 @@ def create_app(
     authenticate: Authenticate | None = None,
     quota: Quota | None = None,
     jobs: JobOwners | None = None,
+    is_active: IsActive | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     if authenticate is None:
@@ -51,6 +62,11 @@ def create_app(
         if settings.demo_token in PLACEHOLDER_TOKENS:
             raise ConfigError("PROXY_DEMO_TOKEN is a placeholder anyone can guess: set it to `openssl rand -hex 32`")
         authenticate = demo_authenticate(settings.demo_token, settings.session_cookie)
+    if jobs is not None:
+        # A store written for an older version (has_other_owners/release) would fail every job DELETE with a 500.
+        missing = [name for name in JOB_OWNER_METHODS if not callable(getattr(jobs, name, None))]
+        if missing:
+            raise ConfigError(f"the jobs store is missing {', '.join(missing)}: see JobOwners in hooks.py")
     if quota is None:
         quota = InMemoryQuota(settings.requests_per_minute, settings.max_streams_per_user, settings.max_streams_total)
     auth, limits = authenticate, quota
@@ -68,7 +84,14 @@ def create_app(
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     # Set here rather than at startup, so the app also works mounted inside another app
     # (mounted apps don't get their own startup and shutdown events).
-    app.state.proxy = Proxy(settings, auth, limits, InMemoryJobOwners() if jobs is None else jobs, client)
+    app.state.proxy = Proxy(
+        settings,
+        auth,
+        limits,
+        InMemoryJobOwners() if jobs is None else jobs,
+        client,
+        always_active if is_active is None else is_active,
+    )
     app.add_middleware(BrowserPolicy, prefix=settings.prefix, allowed_origins=settings.allowed_origins)
 
     @app.api_route("/healthz", methods=["GET", "HEAD"])
@@ -77,7 +100,7 @@ def create_app(
 
     @app.post(f"{settings.prefix}/stream-token")
     async def stream_token(request: Request) -> Response:
-        """A short-lived token for ?access_token= on a WebSocket URL (for browsers without cookies)."""
+        """A short-lived, single-use token for ?access_token= on a WebSocket URL (for browsers without cookies)."""
         rid = request_id(request.headers.get("x-request-id"))
         user = await auth(request)
         if not user:
@@ -126,7 +149,9 @@ class BrowserPolicy:
     - Requests that carry an Origin you didn't list are refused (403), REST and WebSocket
       alike. CORS alone doesn't stop another site from *sending* a form post or opening a
       WebSocket with your users' cookies; this check does. Apps that aren't browsers
-      (mobile, server-side SDKs) send no Origin and are unaffected.
+      (mobile, server-side SDKs) send no Origin and are unaffected. The path is compared the
+      way a router may match it (percent-decoded, any case), so /%65chonova/... can't reach a
+      route without the check.
     - A WebSocket's ?access_token= is taken out of the URL before anything else sees it,
       including the server's own log lines.
     """
@@ -140,7 +165,7 @@ class BrowserPolicy:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         raw_path = (scope.get("raw_path") or scope["path"].encode()).decode("latin-1")
-        if strip_prefix(raw_path, self.prefix) is None:
+        if not under_prefix(raw_path, scope["path"], self.prefix):
             return await self.app(scope, receive, send)
 
         if scope["type"] == "websocket":

@@ -16,6 +16,7 @@ EchoNovaError
 │  └─ StreamConnectionLostError     a stream dropped without a close frame
 ├─ APIStatusError                   the server answered with an error
 │  ├─ InvalidRequestError           400, 405, 409, 413, 415, 422
+│  │  └─ ConflictError              409: the workflow was changed elsewhere
 │  ├─ AuthenticationError           401
 │  ├─ PermissionDeniedError         403
 │  │  └─ FeatureNotEnabledError
@@ -156,8 +157,10 @@ try {
 
 Most EchoNova `POST` requests are paid: they synthesize, transcribe or clean audio. What the SDK may retry depends on whether the API can recognise a repeat:
 
-- **These calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text), `clean` (Sound Cleaning), creating a job (`jobs.create`) and starting an agent session send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
+- **These calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text), `clean` (Sound Cleaning), creating a job (`jobs.create`), starting an agent session, creating or copying an agent (`agents.create`, `agents.duplicate`) and creating a workspace tool (`tools.create_webhook`, `tools.create_openapi`; `createWebhook` and `createOpenApi` in TypeScript and Dart) send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
 - **Other `POST` requests don't**, such as ending an agent session or minting a widget ticket. The SDK retries them only when the first attempt can't have run.
+- **Agent-management changes without a key are not sent again after a lost response either**: `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls such as `agents.workflow.save_draft`. Their errors carry `may_have_executed` (`mayHaveExecuted`). `DELETE` calls such as `agents.client_tools.remove` are retried, so a retry can raise `NotFoundError` although the first try succeeded. See [Managing agents](agent-management.md#retries).
+- **`PUT` and `PATCH` requests are treated like a `POST` without a key**, such as changing an agent or saving its workflow draft: the "Other `POST`" column of the table applies to them.
 
 | Failure | `GET`, `DELETE` | Calls with a key | Other `POST` |
 | --- | --- | --- | --- |
@@ -179,6 +182,7 @@ Some details:
 - **A `503` that isn't JSON is retried for every method**, `POST` without a key included. The SDK treats it as an answer from the hosting proxy in front of the API, sent before the request reached the API. Send an idempotency key with paid calls if you can't rely on that.
 - **A request that is still running is waited for.** If the first attempt is still running when a retry arrives, the API answers `409` "A request with this Idempotency-Key is still running." The SDK sends the request again with the same key every 5 seconds until it gets the answer, within the call's wait budget (below). Past it, it raises `RequestInProgressError`.
 - **A key used for different input** gets `409` "This Idempotency-Key was already used for a different request.", an `InvalidRequestError`.
+- **`ConflictError`** (Dart `ConflictException`): `409` "The workflow was changed elsewhere, reload and try again". Someone saved the agent's workflow after you read it. It is a kind of `InvalidRequestError`, so an existing `except InvalidRequestError` still catches it. It is never retried: read the workflow again, apply your change to the new revision and save again.
 - **A retried `DELETE` that then gets `404`** reports success with `already_deleted` / `alreadyDeleted` set: the first attempt removed the job.
 - **Uploads are retried only when they can be sent again.** A file path is reopened, bytes are reused and a seekable file is rewound. A stream that was already partly read is not retried; its error has `retry_disabled_reason` / `retryDisabledReason` set to `body_not_replayable`.
 - The number of retries, the backoff and the `Retry-After` cap are in [Configuration](configuration.md#retries).
@@ -368,6 +372,9 @@ Two other errors also use `429` or concern limits, but **waiting won't clear the
 - **`JobFailedError`**: `jobs.wait()` found the job `failed`. The job is on the error (`err.job`), with the reason in its `error` field. The API refunds a failed job's credits. Pass `raise_on_failure=False` / `raiseOnFailure: false` to get the failed job back instead.
 - **`JobWaitTimeoutError`**: `wait()` gave up after its `timeout`. The job may still finish: calling `wait()` again is safe. The error has `job_id` and the last state seen (`last_job`).
 - **`DownloadExpiredError`**: a signed link expired. Get the job again for a fresh one, or use `jobs.download()`, which does that for you.
+- **`UsageError`** from a download into a folder: a file with the link's name already exists there. Pass `overwrite=True` / `{ overwrite: true }` / `overwrite: true` to replace it.
+- **`ProtocolError`** with `rule` `response_too_large`: a response or a download into memory was larger than `max_response_bytes` / `maxResponseBytes` (64 MiB by default). Download to a file, or raise the cap.
+- **`APITimeoutError`** with kind `total` from a download: it did not finish within `download_timeout` / `downloadTimeout` (10 minutes by default).
 
 See [Jobs](jobs.md).
 

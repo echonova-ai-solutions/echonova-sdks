@@ -32,11 +32,62 @@ RESPONSES: list[tuple[str, str, type[Model]]] = [
     ("/v1/agents/{agentId}/sessions", "POST", types.StartedAgentSession),
     ("/v1/agents/{agentId}/sessions/{sessionId}", "GET", types.AgentSessionDetail),
     ("/v1/agents/{agentId}/sessions/{sessionId}/end", "POST", types.AgentSessionDetail),
+    ("/v1/agents", "POST", types.Agent),
+    ("/v1/agents/compare", "GET", types.AgentComparison),
+    ("/v1/agents/{agentId}", "GET", types.Agent),
+    ("/v1/agents/{agentId}", "PATCH", types.Agent),
+    ("/v1/agents/{agentId}/duplicate", "POST", types.Agent),
+    ("/v1/agents/{agentId}/archive", "POST", types.Agent),
+    ("/v1/agents/{agentId}/restore", "POST", types.Agent),
+    ("/v1/agents/{agentId}/conversations/{sessionId}", "GET", types.ConversationDetail),
+    ("/v1/agents/{agentId}/conversations/{sessionId}/recording", "GET", types.RecordingLink),
+    ("/v1/agents/{agentId}/test-runs/{testRunId}", "GET", types.TestRunDetail),
+    ("/v1/agents/{agentId}/knowledge/text", "POST", types.KnowledgeItem),
+    ("/v1/agents/{agentId}/knowledge/web", "POST", types.KnowledgeItem),
+    ("/v1/agents/{agentId}/rag", "PATCH", types.RagSettings),
+    ("/v1/agents/{agentId}/tools", "GET", types.AgentToolList),
+    ("/v1/agents/{agentId}/tools/attach", "POST", types.AgentToolList),
+    ("/v1/agents/{agentId}/tools/detach", "POST", types.AgentToolList),
+    ("/v1/agents/{agentId}/tools/{toolId}/assignments", "PUT", types.AgentToolList),
+    ("/v1/tools/{toolId}", "GET", types.Tool),
+    ("/v1/tools/webhook", "POST", types.Tool),
+    ("/v1/tools/openapi", "POST", types.Tool),
+    ("/v1/tools/openapi/preview", "POST", types.OpenApiPreview),
+    ("/v1/agents/{agentId}/workflow", "GET", types.Workflow),
+    ("/v1/agents/{agentId}/workflow", "DELETE", types.WorkflowRemoved),
+    ("/v1/agents/{agentId}/workflow/draft", "PUT", types.Workflow),
+    ("/v1/agents/{agentId}/workflow/publish", "POST", types.WorkflowPublishResult),
+    ("/v1/agents/{agentId}/workflow/discard", "POST", types.Workflow),
+    ("/v1/agents/{agentId}/widget", "GET", types.AgentWidgetSettings),
+    ("/v1/llm/estimate", "GET", types.LlmEstimate),
 ]
 LISTS: list[tuple[str, type[Model]]] = [
     ("/v1/text-to-speech/jobs", types.TtsJob),
     ("/v1/speech-to-text/jobs", types.SttJob),
     ("/v1/sound-cleaning/jobs", types.CleanJob),
+    ("/v1/agents", types.AgentSummary),
+    ("/v1/agents/{agentId}/conversations", types.Conversation),
+    ("/v1/tools", types.Tool),
+    ("/v1/secrets", types.Secret),
+    ("/v1/auth-connections", types.AuthConnection),
+    ("/v1/agent-voices", types.AgentVoice),
+]
+ARRAYS: list[tuple[str, type[Model]]] = [
+    ("/v1/agents/{agentId}/conversations/{sessionId}/transcript", types.Message),
+    ("/v1/agents/{agentId}/test-runs", types.TestRun),
+    ("/v1/agents/{agentId}/knowledge", types.KnowledgeItem),
+    ("/v1/agents/{agentId}/client-tools", types.ClientToolDefinition),
+    ("/v1/agents/{agentId}/greeting-presets", types.GreetingPreset),
+    ("/v1/agents/{agentId}/variable-usage", types.VariableUsage),
+    ("/v1/llm/models", types.LlmModel),
+]
+# Changes that answer with the whole list, as their GET does.
+ARRAY_CHANGES: list[tuple[str, str, type[Model]]] = [
+    ("/v1/agents/{agentId}/client-tools", "POST", types.ClientToolDefinition),
+    ("/v1/agents/{agentId}/client-tools/{name}", "PATCH", types.ClientToolDefinition),
+    ("/v1/agents/{agentId}/client-tools/{name}", "DELETE", types.ClientToolDefinition),
+    ("/v1/agents/{agentId}/greeting-presets/{key}", "PUT", types.GreetingPreset),
+    ("/v1/agents/{agentId}/greeting-presets/{key}", "DELETE", types.GreetingPreset),
 ]
 
 
@@ -57,10 +108,52 @@ NESTED: dict[str, type[Model]] = {
     "warnings": types.TerminologyWarning,
     "options": types.CleanJobOptions,
     "metrics": types.CleanMetrics,
+    "voice": types.AgentVoiceRef,
+    "llm": types.AgentLlm,
+    "opening": types.AgentOpening,
+    "greetingPresets": types.GreetingPreset,
+    "variables": types.AgentVariable,
+    "variableWarnings": types.VariableWarning,
+    "voices": types.AgentVoiceSettings,
+    "settings": types.AgentSettings,
+    "workingHours": types.WorkingHours,
+    "limits": types.CallLimits,
+    "chatLimits": types.ChatLimits,
+    "rag": types.AgentRag,
+    "dbTools": types.AgentDbTools,
+    "fillers": types.AgentFillers,
+    "interruption": types.AgentInterruption,
+    "avatar": types.AgentAvatar,
+    "workflow": types.AgentWorkflowSummary,
+    "createdBy": types.UserRef,
+    "lastModifiedBy": types.UserRef,
+    "agents": types.Agent,
+    "tags": types.ConversationTag,
+    "audio": types.MessageAudio,
+    "clientTools": types.ClientToolCall,
+    "messages": types.Message,
+    "system": types.SystemTool,
+    "attached": types.AttachedTool,
+    "assignments": types.ToolAssignment,
+    "webhook": types.ToolWebhook,
+    "parameters": types.ToolWebhookParam,
+    "openapi": types.ToolOpenApi,
+    "integration": types.ToolIntegration,
+    "operations": types.OpenApiPreviewOperation,
+    "bodyFields": types.OpenApiPreviewBodyField,
+    "needsAttention": types.WorkflowNeedsAttention,
+    "findings": types.WorkflowFinding,
+    "look": types.WidgetLook,
+    "displayName": types.VoiceDisplayName,
+    "creditsPerMillionOnYourPlan": types.TokenPrices,
+    "creditsPerMillionAtCurrentRate": types.TokenPrices,
 }
 NESTED_BY_MODEL: dict[tuple[type[Model], str], type[Model]] = {
     (types.TtsJob, "stream"): types.TtsJobStream,
     (types.SttJob, "stream"): types.SttJobStream,
+    (types.ConversationDetail, "workflow"): types.ConversationWorkflow,
+    (types.OpenApiPreviewOperation, "parameters"): types.OpenApiPreviewParameter,
+    (types.ClientToolDefinition, "parameters"): types.ClientToolDefinitionParameter,
 }
 
 
@@ -100,6 +193,26 @@ def test_list_items_are_documented_job_models(path: str, model: type[Model]) -> 
     item_schema = schema_properties(schema)["items"]["items"]
     assert_covers(model, item_schema)
     assert set(schema_properties(schema)) == {"items", "total"}
+
+
+@pytest.mark.parametrize(("path", "model"), ARRAYS)
+def test_array_items_are_documented_models(path: str, model: type[Model]) -> None:
+    item_schema = data_schema(path, "GET")["items"]
+    assert_covers(model, item_schema)
+    example = example_for(item_schema)
+    assert model._from_json(example).raw == example
+
+
+@pytest.mark.parametrize(("path", "method", "model"), ARRAY_CHANGES, ids=lambda v: getattr(v, "__name__", v))
+def test_array_changes_answer_with_documented_models(path: str, method: str, model: type[Model]) -> None:
+    item_schema = data_schema(path, method)["items"]
+    assert_covers(model, item_schema)
+    example = example_for(item_schema)
+    parsed = model._from_json(example)
+    assert parsed.raw == example
+    for name, api, _, _ in _api_fields(model):
+        if api in example and example[api] is not None:
+            assert getattr(parsed, name) is not None, f"{model.__name__}.{name} did not parse {example[api]!r}"
 
 
 def test_transcript_export_matches_the_documented_example() -> None:
@@ -146,6 +259,38 @@ def test_stream_jobs_say_where_they_came_from() -> None:
     assert stt.audio_url.startswith("https://storage.example.com/")
     rest = types.SttJob._from_json({"id": "j", "status": "completed"})  # a job from the REST endpoints
     assert (rest.stream, rest.audio_url) == (None, None)
+
+
+def test_agent_overview_is_documented() -> None:
+    overview = schema_properties(data_schema("/v1/agents/compare", "GET"))["overview"]["additionalProperties"]
+    assert_covers(types.AgentOverview, overview)
+    parsed = types.AgentOverview._from_json(example_for(overview))
+    assert parsed.voice_calls is not None
+
+
+def test_tools_parse_from_the_examples() -> None:
+    tool = types.Tool._from_json(example_for(data_schema("/v1/tools/{toolId}", "GET")))
+    assert (tool.type, tool.created_at) == ("webhook", datetime(2026, 11, 1, 10, tzinfo=UTC))
+    assert tool.webhook is not None
+    assert tool.webhook.parameters is not None
+    assert tool.webhook.parameters[0].secret_id == "YOUR_SECRET_ID"
+    assert tool.openapi is not None
+    assert tool.openapi.include_operations is not None
+    assert all(isinstance(name, str) for name in tool.openapi.include_operations)
+    assert tool.openapi.error is None
+    listed = types.AgentToolList._from_json(example_for(data_schema("/v1/agents/{agentId}/tools", "GET")))
+    assert listed.system is not None
+    assert listed.system[0].key == "web_search"
+    assert listed.attached is not None
+    assert listed.attached[0].assignments is not None
+    assert listed.attached[0].assignments[0].variable == "order_status"
+    preview = types.OpenApiPreview._from_json(example_for(data_schema("/v1/tools/openapi/preview", "POST")))
+    assert preview.warnings is not None
+    assert all(isinstance(warning, str) for warning in preview.warnings)
+    assert preview.operations is not None
+    assert preview.operations[0].parameters is not None
+    assert preview.operations[0].parameters[0].location == "path"
+    assert preview.operations[0].body_fields is not None
 
 
 def test_widget_ticket_is_kept_out_of_repr() -> None:

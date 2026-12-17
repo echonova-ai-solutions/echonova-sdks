@@ -94,9 +94,9 @@ def test_non_json_proxy_timeout_may_have_executed() -> None:
 
 @pytest.mark.parametrize(
     ("method", "expected"),
-    [("POST", None), ("GET", False), ("DELETE", False)],
+    [("POST", None), ("PUT", None), ("PATCH", None), ("GET", False), ("DELETE", False)],
 )
-def test_may_have_executed_only_applies_to_post(method: str, expected: bool | None) -> None:
+def test_may_have_executed_only_applies_to_writes_that_can_run_twice(method: str, expected: bool | None) -> None:
     error = build_status_error(500, {}, envelope(500, "Something went wrong"), method=method)
     assert error.may_have_executed is expected
 
@@ -112,3 +112,15 @@ def test_empty_body_uses_reason_phrase() -> None:
     error = build_status_error(502, {}, b"", method="GET", reason_phrase="Bad Gateway")
     assert isinstance(error, errors.GatewayError)
     assert error.error_message == "Bad Gateway"
+
+
+def test_conflict_is_its_own_class_under_invalid_request() -> None:
+    message = "The workflow was changed elsewhere, reload and try again"
+    error = build_status_error(409, {}, envelope(409, message), method="PUT")
+    assert type(error) is errors.ConflictError
+    assert isinstance(error, errors.InvalidRequestError)
+    assert error.rule == "workflow_revision_conflict"
+    other = build_status_error(
+        409, {}, envelope(409, "This agent is archived. Restore it before changing it."), method="PUT"
+    )
+    assert type(other) is errors.InvalidRequestError

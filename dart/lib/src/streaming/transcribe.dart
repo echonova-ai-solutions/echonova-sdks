@@ -1,5 +1,5 @@
-/// `transcribeStream`: transcribe an audio source of any length over Speech
-/// to Text sessions.
+/// `transcribeStream` and `transcribeLive`: transcribe an audio source of
+/// any length over Speech to Text sessions.
 ///
 /// * It cuts its own segments every `segmentLength` of audio, so it always
 ///   knows where each cut fell.
@@ -13,6 +13,11 @@
 ///   are not replayed; they are reported as [AudioDropped].
 /// * It never reconnects after a billing or protocol close (4002, 4029,
 ///   1008, 1009).
+///
+/// `transcribeLive` does the same on the live stream, where the server ends
+/// each sentence itself: it never cuts, and after a dropped connection it
+/// replays the audio sent since the last transcript (at most
+/// [liveReplayLimit]), which no transcript has charged yet.
 library;
 
 import 'dart:async';
@@ -57,8 +62,8 @@ const Duration maxBufferDuration = Duration(seconds: 60);
   return null;
 }
 
-/// Transcribes [source] (PCM16LE mono chunks at [sampleRate] Hz) and emits
-/// events as they arrive: [Transcript], [StreamErrorEvent] (one segment
+/// Transcribes [source] (PCM16LE mono chunks at [sampleRate] Hz) over the
+/// segment stream and emits events as they arrive: [Transcript], [StreamErrorEvent] (one segment
 /// failed), [Reconnected], [AudioDropped], [SessionSaved] (once per session)
 /// and [UnknownEvent].
 ///
@@ -86,13 +91,57 @@ Stream<TranscribeEvent> transcribeStream(
   if (segmentLength <= Duration.zero) {
     throw ArgumentError.value(segmentLength, 'segmentLength', 'must be > 0');
   }
-  return _Transcriber(
+  return _Transcriber<TranscribeEvent>(
     options,
     source,
+    plan: SegmentPlan(sampleRate, segmentLength),
+    live: false,
+    partials: false,
     sampleRate: sampleRate,
     language: language,
     terminology: terminology,
-    segmentLength: segmentLength,
+    reconnect: reconnect,
+    realtime: realtime,
+    encoding: encoding,
+    waitForSlot: waitForSlot,
+  ).events;
+}
+
+/// Transcribes [source] (PCM16LE mono chunks at [sampleRate] Hz) over the
+/// live stream and emits events as they arrive: [PartialTranscript] about
+/// every half second while the user speaks (unless [partials] is `false`),
+/// [Transcript] for each finished sentence, [StreamErrorEvent] (one sentence
+/// failed), [Reconnected], [AudioDropped], [SessionSaved] (once per session)
+/// and [UnknownEvent].
+///
+/// The server ends a sentence when the speaker pauses, so nothing is cut
+/// here. After a dropped connection it reconnects and replays the audio sent
+/// since the last transcript, at most [liveReplayLimit]; speech older than
+/// that is reported as [AudioDropped]. Otherwise it behaves as
+/// [transcribeStream]: it rolls over before the session limit, never
+/// reconnects after a billing or protocol close, and nothing happens until
+/// the stream is listened to.
+Stream<LiveTranscribeEvent> transcribeLive(
+  StreamOptions options,
+  Stream<List<int>> source, {
+  required int sampleRate,
+  String? language,
+  ReconnectPolicy reconnect = const ReconnectPolicy(),
+  bool realtime = false,
+  String encoding = 'pcm_s16le',
+  Duration? waitForSlot,
+  bool partials = true,
+}) {
+  sttQuery(sampleRate, language, encoding); // validate before anything starts
+  return _Transcriber<LiveTranscribeEvent>(
+    options,
+    source,
+    plan: LivePlan(sampleRate),
+    live: true,
+    partials: partials,
+    sampleRate: sampleRate,
+    language: language,
+    terminology: null,
     reconnect: reconnect,
     realtime: realtime,
     encoding: encoding,
@@ -108,20 +157,23 @@ final class _Stopped implements Exception {
 /// Markers [_Transcriber._nextItem] returns besides audio.
 enum _Marker { eof, rollover, sessionDown }
 
-final class _Transcriber {
+/// Emits [E]: [TranscribeEvent] or [LiveTranscribeEvent]. Every event it
+/// emits is both.
+final class _Transcriber<E extends Object> {
   _Transcriber(
     this.options,
     this.source, {
+    required this.plan,
+    required this.live,
+    required this.partials,
     required this.sampleRate,
     required this.language,
     required this.terminology,
-    required Duration segmentLength,
     required this.reconnect,
     required this.realtime,
     required this.encoding,
     required this.waitForSlot,
-  })  : plan = SegmentPlan(sampleRate, segmentLength),
-        limiter = AttemptLimiter(
+  })  : limiter = AttemptLimiter(
           maxAttempts: options.maxConnectAttempts,
           window: options.connectWindow,
         ),
@@ -141,18 +193,24 @@ final class _Transcriber {
   final bool realtime;
   final String encoding;
   final Duration? waitForSlot;
-  final SegmentPlan plan;
+  final StreamPlan plan;
+
+  /// On the live stream (`transcribeLive`).
+  final bool live;
+
+  /// Pass [PartialTranscript] events on.
+  final bool partials;
   final AttemptLimiter limiter;
   final int bufferLimit;
 
-  late final StreamController<TranscribeEvent> _out = StreamController(
+  late final StreamController<E> _out = StreamController(
     onListen: () => unawaited(_drive()),
     onCancel: _onCancel,
   );
 
-  Stream<TranscribeEvent> get events => _out.stream;
+  Stream<E> get events => _out.stream;
 
-  SttSession? _session;
+  SttStreamCore? _session;
   StreamSubscription<List<int>>? _sourceSubscription;
   bool _sourcePaused = false;
   final Queue<Uint8List> _chunks = Queue();
@@ -160,7 +218,7 @@ final class _Transcriber {
   bool _sourceDone = false;
   (Object, StackTrace)? _sourceError;
   final Signal _changed = Signal();
-  StreamSubscription<SttEvent>? _forwarder;
+  StreamSubscription<Object>? _forwarder;
   Completer<void>? _forwarderDone;
   bool _stopping = false;
   Future<void>? _shutdown;
@@ -169,7 +227,7 @@ final class _Transcriber {
   Duration? _pacingStart;
   int _bytesPaced = 0;
 
-  SttSession get _current => _session!;
+  SttStreamCore get _current => _session!;
 
   // --- Driver ----------------------------------------------------------------
 
@@ -200,8 +258,8 @@ final class _Transcriber {
     }
   }
 
-  void _emit(TranscribeEvent event) {
-    if (!_stopping && !_out.isClosed) _out.add(event);
+  void _emit(Object event) {
+    if (!_stopping && !_out.isClosed) _out.add(event as E);
   }
 
   void _checkStopping() {
@@ -294,7 +352,7 @@ final class _Transcriber {
     }
   }
 
-  Duration? _rolloverAt(SttSession session) {
+  Duration? _rolloverAt(SttStreamCore session) {
     final startedAt = session.startedAt;
     final limit = session.maxSessionSeconds;
     if (startedAt == null || limit == null) return null;
@@ -334,7 +392,7 @@ final class _Transcriber {
       final session = _current;
       try {
         if (data.isNotEmpty) await session.sendAudio(data);
-        if (piece.cut) plan.cut(await session.endSegment());
+        if (piece.cut) await _cut(session);
         return;
       } on EchoNovaException catch (error) {
         await _recover(error);
@@ -343,18 +401,34 @@ final class _Transcriber {
     }
   }
 
-  Future<SttSession> _open({required bool afterAbnormal}) async {
+  /// Cuts a segment (segment stream only: live pieces are never cut).
+  Future<void> _cut(SttStreamCore session) async {
+    final segments = plan as SegmentPlan;
+    segments.cut(await (session as SttSession).endSegment());
+  }
+
+  Future<SttStreamCore> _open({required bool afterAbnormal}) async {
     _checkStopping();
-    final session = await openSttSession(
-      options,
-      sampleRate: sampleRate,
-      language: language,
-      terminology: terminology,
-      encoding: encoding,
-      waitForSlot: waitForSlot,
-      limiter: limiter,
-      afterAbnormal: afterAbnormal,
-    );
+    final SttStreamCore session = live
+        ? await openSttLiveSession(
+            options,
+            sampleRate: sampleRate,
+            language: language,
+            encoding: encoding,
+            waitForSlot: waitForSlot,
+            limiter: limiter,
+            afterAbnormal: afterAbnormal,
+          )
+        : await openSttSession(
+            options,
+            sampleRate: sampleRate,
+            language: language,
+            terminology: terminology,
+            encoding: encoding,
+            waitForSlot: waitForSlot,
+            limiter: limiter,
+            afterAbnormal: afterAbnormal,
+          );
     if (_stopping) {
       await session.close();
       throw const _Stopped();
@@ -364,10 +438,10 @@ final class _Transcriber {
     return session;
   }
 
-  void _startForwarder(SttSession session) {
+  void _startForwarder(SttStreamCore session) {
     final done = Completer<void>();
     _forwarderDone = done;
-    _forwarder = session.events.listen(
+    _forwarder = session.rawEvents.listen(
       (event) {
         final forwarded = _forward(event);
         if (forwarded != null) _emit(forwarded);
@@ -381,21 +455,24 @@ final class _Transcriber {
     );
   }
 
-  TranscribeEvent? _forward(SttEvent event) {
+  /// The event to pass on, if any.
+  Object? _forward(Object event) {
     switch (event) {
       case Transcript():
         plan.result();
         _failures = 0;
         return event.withIndex(_index++);
+      case PartialTranscript():
+        final livePlan = plan;
+        if (livePlan is LivePlan) livePlan.partial(event);
+        return partials ? event : null;
       case StreamErrorEvent():
-        // This segment failed; the session goes on.
-        if (event.code == 'upstream_error') plan.result();
+        // This segment (or sentence) failed; the session goes on.
+        if (event.code == 'upstream_error') plan.failed();
         return event;
-      case SessionSaved():
+      case SessionSaved() || UnknownEvent():
         return event;
-      case UnknownEvent():
-        return event;
-      case TerminologySet() || SessionEnded():
+      default: // TerminologySet, SessionEnded
         return null;
     }
   }
@@ -452,13 +529,15 @@ final class _Transcriber {
   Future<void> _rollover() async {
     final session = _current;
     try {
-      if (plan.uncut.isNotEmpty) plan.cut(await session.endSegment());
+      // The live stream ends its sentence at stop; nothing to cut.
+      if (!live && plan.hasUncut) await _cut(session);
       await session.stop();
     } on EchoNovaException catch (error) {
       await _recover(error);
       return;
     }
     await _endSession();
+    plan.handedOver();
     final next = await _open(afterAbnormal: false);
     _session = next;
     _emit(Reconnected(reason: 'rollover', sessionId: next.sessionId));
@@ -469,7 +548,7 @@ final class _Transcriber {
       final session = _current;
       try {
         final summary = await session.stop();
-        if (summary.reason == 'max_duration' && plan.uncut.isNotEmpty) {
+        if (summary.reason == 'max_duration' && plan.hasUncut) {
           // Every result of this session has been counted.
           await _joinForwarder();
           if (!plan.tailAnswered) {

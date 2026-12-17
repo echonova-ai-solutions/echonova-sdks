@@ -1,8 +1,10 @@
 /**
- * Speech to Text stream sessions.
+ * Speech to Text stream sessions: `SttSession` on the segment stream, and
+ * `SttLiveSession` on the live stream (partials, and sentences the server ends
+ * at each pause).
  *
  * A session never reconnects on its own: a new connection is a new session with
- * a new `sessionId`. `transcribeStream` builds reconnects on top.
+ * a new `sessionId`. `transcribeStream` and `transcribeLive` build reconnects on top.
  *
  * ```ts
  * await using stt = await connectStt(options, { sampleRate: 16000, language: 'ar' });
@@ -18,10 +20,18 @@ import { asBytes, iterFrames, type BytesLike } from './audio.js';
 import { Mutex, Signal, handled, raceTimeout, waitOrTimeout } from './async-utils.js';
 import { AttemptLimiter, decodeEvent } from './link-rules.js';
 import { Link, LinkClosed, openLink } from './link.js';
-import { STT_PATH, resolveStreamOptions, type ResolvedStreamOptions, type StreamOptions } from './options.js';
+import { STT_LIVE_PATH, STT_PATH, resolveStreamOptions, type ResolvedStreamOptions, type StreamOptions } from './options.js';
 import type { CloseInfo } from './stream-errors.js';
 import { SttProtocol, type SttState } from './stt-protocol.js';
-import type { SegmentMark, SessionSummary, SttEvent, TerminologySet, StreamTerminology, Transcript } from './types.js';
+import type {
+  LiveSttEvent,
+  SegmentMark,
+  SessionSummary,
+  SttEvent,
+  TerminologySet,
+  StreamTerminology,
+  Transcript,
+} from './types.js';
 import type { Language } from '../types/models.js';
 
 const END_SEGMENT_FRAME = '{"type":"end_segment"}';
@@ -61,19 +71,32 @@ export function sttQuery(sampleRate: unknown, language: unknown, encoding: unkno
   return language == null ? { sample_rate: sampleRate, encoding } : { sample_rate: sampleRate, language, encoding };
 }
 
+/** Options for a live session: those of `SttSessionInit` without `terminology` (the live stream has none). */
+export type SttLiveSessionInit = Omit<SttSessionInit, 'terminology'>;
+
+/** @internal Options of the segment stream that the live stream doesn't have are refused, not ignored. */
+export function checkLiveInit(init: object): void {
+  for (const key of ['terminology', 'segmentSeconds']) {
+    if ((init as Record<string, unknown>)[key] != null) throw new UsageError(`${key} is not available on the live stream`);
+  }
+}
+
 /** @internal Options `transcribeStream` passes to the sessions it opens. */
 export interface SttSessionInternals {
   limiter?: AttemptLimiter | undefined;
 }
 
 /**
- * A Speech to Text stream. Create it with `connectStt()`.
+ * What `SttSession` and `SttLiveSession` share: the connection, sending audio,
+ * `stop()`, and iterating the events.
  *
  * Send audio with `sendAudio()` (or `feedFrom()`), and iterate the session for
  * events. If the session ends abnormally, iteration yields every event already
  * received and then throws.
  */
-export class SttSession implements AsyncIterable<SttEvent> {
+export abstract class BaseSttSession<E extends SttEvent | LiveSttEvent> implements AsyncIterable<E> {
+  readonly #label: string;
+  readonly #path: string;
   readonly #options: ResolvedStreamOptions;
   readonly #query: Record<string, string | number>;
   readonly #terminology: StreamTerminology | null;
@@ -88,20 +111,22 @@ export class SttSession implements AsyncIterable<SttEvent> {
   /** The `X-Request-Id` of the handshake. Quote it when contacting support. */
   handshakeRequestId: string | null = null;
 
-  /** @internal Use `connectStt()`. */
-  constructor(options: StreamOptions | ResolvedStreamOptions, init: SttSessionInit, internals: SttSessionInternals = {}) {
+  /** @internal */
+  constructor(options: StreamOptions | ResolvedStreamOptions, init: SttSessionInit, internals: SttSessionInternals, live: boolean) {
+    this.#label = live ? 'SttLiveSession' : 'SttSession';
+    this.#path = live ? STT_LIVE_PATH : STT_PATH;
     this.#options = resolveStreamOptions(options);
     this.#query = sttQuery(init.sampleRate, init.language, init.encoding ?? 'pcm_s16le');
     this.#terminology = init.terminology ?? null;
     this.#waitForSlot = init.waitForSlot ?? null;
     this.#limiter =
       internals.limiter ?? new AttemptLimiter(this.#options.maxConnectAttempts, this.#options.connectWindow);
-    this.#protocol = new SttProtocol(init.sampleRate);
+    this.#protocol = new SttProtocol(init.sampleRate, { live });
   }
 
   /** @internal Connect, and wait for `session.started` (and `terminology.set`). */
   async _start(options: { afterAbnormal?: boolean; signal?: AbortSignal | undefined } = {}): Promise<this> {
-    const link = await openLink(this.#options, STT_PATH, this.#query, {
+    const link = await openLink(this.#options, this.#path, this.#query, {
       limiter: this.#limiter,
       waitForSlot: this.#waitForSlot,
       afterAbnormal: options.afterAbnormal ?? false,
@@ -118,7 +143,7 @@ export class SttSession implements AsyncIterable<SttEvent> {
     try {
       await this.#waitUntil(() => protocol.started || protocol.closed, this.#options.sessionStartTimeout, 'session_start', options.signal);
       if (!protocol.started) throw this.#startError();
-      if (this.#terminology !== null) await this.setTerminology(this.#terminology, options.signal);
+      if (this.#terminology !== null) await this._setTerminology(this.#terminology, options.signal);
     } catch (error) {
       await link.close();
       throw error;
@@ -187,8 +212,8 @@ export class SttSession implements AsyncIterable<SttEvent> {
     });
   }
 
-  /** Transcribe the audio sent since the last segment now (send it when the speaker pauses). */
-  endSegment(): Promise<SegmentMark> {
+  /** @internal Flush the framer and send `end_segment`. */
+  protected _cut(): Promise<SegmentMark> {
     return this.#outLock.run(async () => {
       await this.#settle();
       const { frames, mark } = this.#protocol.cut();
@@ -198,8 +223,8 @@ export class SttSession implements AsyncIterable<SttEvent> {
     });
   }
 
-  /** Set (or with `null`, clear) the terms for later segments. Waits for the server to confirm. */
-  setTerminology(terminology: StreamTerminology | null, signal?: AbortSignal): Promise<TerminologySet> {
+  /** @internal */
+  protected _setTerminology(terminology: StreamTerminology | null, signal?: AbortSignal): Promise<TerminologySet> {
     return this.#terminologyLock.run(async () => {
       const protocol = this.#protocol;
       await this.#outLock.run(async () => {
@@ -273,17 +298,17 @@ export class SttSession implements AsyncIterable<SttEvent> {
 
   // --- Events -----------------------------------------------------------------------------
 
-  [Symbol.asyncIterator](): AsyncIterator<SttEvent> {
+  [Symbol.asyncIterator](): AsyncIterator<E> {
     return this.#events();
   }
 
-  async *#events(): AsyncGenerator<SttEvent, void, undefined> {
+  async *#events(): AsyncGenerator<E, void, undefined> {
     const protocol = this.#protocol;
     this.#readers += 1;
     if (this.#readers > 1) this.#options.logger.warn('a Speech to Text session is being iterated from more than one place');
     try {
       for (;;) {
-        const event = protocol.events.shift();
+        const event = protocol.events.shift() as E | undefined;
         if (event !== undefined) {
           yield event;
           continue;
@@ -301,7 +326,7 @@ export class SttSession implements AsyncIterable<SttEvent> {
 
   /** Only the transcripts. */
   async *transcripts(): AsyncGenerator<Transcript, void, undefined> {
-    for await (const event of this) if (event.type === 'transcript') yield event;
+    for await (const event of this) if (event.type === 'transcript') yield event as Transcript;
   }
 
   // --- Internals --------------------------------------------------------------------------
@@ -370,7 +395,45 @@ export class SttSession implements AsyncIterable<SttEvent> {
   }
 
   toString(): string {
-    return `SttSession(sessionId=${JSON.stringify(this.sessionId)}, state='${this.state}')`;
+    return `${this.#label}(sessionId=${JSON.stringify(this.sessionId)}, state='${this.state}')`;
+  }
+}
+
+/** A Speech to Text segment stream. Create it with `connectStt()`. */
+export class SttSession extends BaseSttSession<SttEvent> {
+  /** @internal Use `connectStt()`. */
+  constructor(options: StreamOptions | ResolvedStreamOptions, init: SttSessionInit, internals: SttSessionInternals = {}) {
+    super(options, init, internals, false);
+  }
+
+  /** Transcribe the audio sent since the last segment now (send it when the speaker pauses). */
+  endSegment(): Promise<SegmentMark> {
+    return this._cut();
+  }
+
+  /** Set (or with `null`, clear) the terms for later segments. Waits for the server to confirm. */
+  setTerminology(terminology: StreamTerminology | null, signal?: AbortSignal): Promise<TerminologySet> {
+    return this._setTerminology(terminology, signal);
+  }
+}
+
+/**
+ * A live Speech to Text stream. Create it with `connectSttLive()`.
+ *
+ * While the speaker talks it yields `PartialTranscript` about every half second;
+ * when they pause for about a second, the sentence is final and arrives as a
+ * `Transcript` (charged). There is no terminology on this stream.
+ */
+export class SttLiveSession extends BaseSttSession<LiveSttEvent> {
+  /** @internal Use `connectSttLive()`. */
+  constructor(options: StreamOptions | ResolvedStreamOptions, init: SttLiveSessionInit, internals: SttSessionInternals = {}) {
+    checkLiveInit(init);
+    super(options, { ...init, terminology: null }, internals, true);
+  }
+
+  /** Finish the current sentence now instead of waiting for a pause (sends `end_segment`). Its transcript follows. */
+  async finishSentence(): Promise<void> {
+    await this._cut();
   }
 }
 

@@ -7,6 +7,8 @@ Two parts of the API let your own product reach your EchoNova agents:
 
 Both hand out a secret that opens a session for one person, and starting a session spends your workspace's credits. So both belong on your server, behind your own sign-in.
 
+To create agents and change their knowledge, tools and workflow from code, see [Managing agents](agent-management.md).
+
 ## Call them from your server only
 
 - **Never call these from a browser or an app.** The API key must stay on your server (see [Authentication](authentication.md)). Your backend decides which of your users may open a widget or start a session, makes the call, and passes the result to that user's client over your own authenticated connection.
@@ -310,6 +312,7 @@ What the API docs say about live sessions (see [Live sessions with an agent](htt
 
 ## See also
 
+- [Managing agents](agent-management.md): create agents, and manage their knowledge, tools, workflow and conversations.
 - [Live sessions with an agent](https://echonova.ai/docs/developers/live-sessions): joining a voice or chat room from your app.
 - API reference: [start](https://echonova.ai/docs/reference/agents-start-session), [list](https://echonova.ai/docs/reference/agents-list-sessions), [get](https://echonova.ai/docs/reference/agents-get-session) and [end](https://echonova.ai/docs/reference/agents-end-session) a session.
 - [Errors](errors.md): what each error means and what to do.

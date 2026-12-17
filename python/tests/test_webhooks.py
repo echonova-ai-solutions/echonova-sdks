@@ -21,6 +21,10 @@ def test_shared_vectors(vector: dict[str, Any]) -> None:
         event = webhooks.verify(body, vector["headers"], vector["secrets"], **kwargs)
         assert type(event).__name__ == vector["expect_type"]
         assert event.webhook_id == event.dedupe_key == vector["expect_webhook_id"]
+        if "expect_transcript_ids" in vector:
+            assert isinstance(event, webhooks.AgentTranscriptReady)
+            ids = None if event.transcript is None else [m.id for m in event.transcript]
+            assert ids == vector["expect_transcript_ids"]
     else:
         with pytest.raises(WebhookVerificationError) as caught:
             webhooks.verify(body, vector["headers"], vector["secrets"], **kwargs)
@@ -210,3 +214,34 @@ def test_timestamp_length_limit() -> None:
     with pytest.raises(WebhookVerificationError) as caught:
         webhooks.verify(body, headers, secret, now=v["now"])
     assert caught.value.reason == "timestamp"
+
+
+def test_too_many_signatures_are_refused_before_any_hmac(monkeypatch: pytest.MonkeyPatch) -> None:
+    v = _vector("11 signatures are refused even when one matches")
+
+    def no_hmac(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("an HMAC was computed")
+
+    monkeypatch.setattr(webhooks.hmac, "new", no_hmac)
+    with pytest.raises(WebhookVerificationError) as caught:
+        webhooks.verify(v["body"].encode(), v["headers"], v["secrets"], now=v["now"])
+    assert caught.value.reason == "signature"
+
+
+@pytest.mark.parametrize("event", ["job.completed", "job.failed", "spending.warning", "spending.exhausted"])
+def test_a_type_in_the_body_must_be_the_event_name(event: str) -> None:
+    body, headers, secret = _signed(
+        event,
+        {
+            "type": "agent.created",
+            "jobId": "1",
+            "service": "clean",
+            "apiKeyId": "k",
+            "creditsUsed": 1,
+            "creditLimit": 2,
+        },
+    )
+    with pytest.raises(WebhookVerificationError) as caught:
+        webhooks.verify(body, headers, secret, now=_vector("job.failed")["now"])
+    assert caught.value.reason == "payload"
+    assert f"webhook payload is not a {event} event" in str(caught.value)

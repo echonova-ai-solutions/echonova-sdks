@@ -30,15 +30,18 @@ import {
   JOB_CREATING_ROUTES,
   JOB_NOT_FOUND,
   MAX_SESSION_START_BODY,
+  SESSION_LIST_ROUTE,
   SESSION_NOT_FOUND,
   SESSION_START_ROUTE,
   agentIdOf,
   createdJobId,
+  isJobId,
   isStreamRoute,
   jobIdOf,
   matchRest,
   productOf,
   sessionIdOf,
+  sessionList,
   sessionStartBody,
 } from './routes.js';
 
@@ -149,6 +152,7 @@ export async function handleHttp(req, res, ctx) {
   const agentId = agentIdOf(route.template, path);
   const sessionId = sessionIdOf(route.template, path);
   const startsSession = `${method} ${route.template}` === SESSION_START_ROUTE;
+  const listsSessions = `${method} ${route.template}` === SESSION_LIST_ROUTE;
   if (agentId !== null && !settings.agentIds.has(agentId)) {
     return fail(404, { message: AGENT_NOT_FOUND, extra: { outcome: 'agent_not_allowed' } });
   }
@@ -160,10 +164,11 @@ export async function handleHttp(req, res, ctx) {
     product = AGENT_SESSIONS;
   }
   const deletesJob = jobId !== null && method === 'DELETE';
-  if (deletesJob && (await ctx.jobs.hasOtherOwners(product, jobId, user))) {
+  // The owner check and the delete are one step (beginDelete): while the delete is at EchoNova,
+  // nobody can be recorded as an owner of the job. See JobOwners in hooks.js.
+  if (deletesJob && !(await ctx.jobs.beginDelete(product, jobId, user))) {
     // Another user owns this job too (the API returned it for the same input), so it stays at
     // EchoNova for them. For this user it is gone, as if the API had deleted it.
-    await ctx.jobs.release(product, jobId, user);
     sendDeleted(res, rid);
     return done(200, { outcome: 'released' });
   }
@@ -230,6 +235,7 @@ export async function handleHttp(req, res, ctx) {
   try {
     upstream = await fetch(settings.upstreamUrl + path + (query ? `?${query}` : ''), /** @type {any} */ (init));
   } catch (err) {
+    if (deletesJob) await ctx.jobs.endDelete(product, jobId, user, false);
     if (hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
     if (/** @type {any} */ (err)?.cause instanceof BodyTooLarge) return fail(413);
     const extra = { upstream_error: errorName(err) };
@@ -267,10 +273,41 @@ export async function handleHttp(req, res, ctx) {
       return fail(502, { extra: { upstream_error: errorName(err) } });
     }
     const created = complete ? createdJobId(Buffer.concat(kept)) : null;
-    if (created) await ctx.jobs.record(product, created, user);
-    else log('job.unrecorded', { route: fields.route, request_id: rid }, 'warning');
+    if (!created) log('job.unrecorded', { route: fields.route, request_id: rid }, 'warning');
+    else if ((await ctx.jobs.record(product, created, user)) === false) {
+      // The API handed back a job that its last owner is deleting right now. A retry gets a new one.
+      return fail(503, { extra: { outcome: 'job_being_deleted' } });
+    }
   }
-  if (deletesJob && ok) await ctx.jobs.release(product, jobId, user);
+  if (deletesJob) await ctx.jobs.endDelete(product, jobId, user, ok);
+
+  /** @type {Buffer | null} the caller's own sessions, from a session list */
+  let owned = null;
+  if (listsSessions && ok) {
+    // The list holds every user's sessions of the agent: relay the caller's, never the list as it came.
+    /** @type {Buffer[]} */
+    const parts = [];
+    let size = 0;
+    try {
+      for await (const chunk of upstream.body ? Readable.fromWeb(/** @type {any} */ (upstream.body)) : []) {
+        size += chunk.length;
+        if (size > MAX_JOB_RESPONSE) throw new BodyTooLarge();
+        parts.push(Buffer.from(chunk));
+      }
+    } catch (err) {
+      if (hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
+      return fail(502, { extra: { upstream_error: errorName(err) } });
+    }
+    const listed = sessionList(Buffer.concat(parts));
+    if (!listed) return fail(502, { extra: { outcome: 'session_list_unreadable' } });
+    const mine = [];
+    for (const session of listed.sessions) {
+      const id = /** @type {{ id?: unknown } | null} */ (session)?.id;
+      if (isJobId(id) && (await ctx.jobs.isOwner(AGENT_SESSIONS, id, user))) mine.push(session);
+    }
+    // A fresh envelope: any other top-level field of the list (a count, a meta block) may describe other users.
+    owned = Buffer.from(JSON.stringify({ data: mine, success: true, statusCode: upstream.status, errorMessage: null }));
+  }
 
   const responseHeaders = safeResponseHeaders(upstream.headers.entries());
   const upstreamRid = upstream.headers.get('x-request-id');
@@ -280,6 +317,10 @@ export async function handleHttp(req, res, ctx) {
   res.statusCode = upstream.status;
   done(upstream.status, { upstream_request_id: upstreamRid ?? undefined });
 
+  if (owned) {
+    res.end(owned);
+    return;
+  }
   if (kept && complete) {
     res.end(Buffer.concat(kept));
     return;

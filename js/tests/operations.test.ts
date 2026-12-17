@@ -64,6 +64,8 @@ const VALUES: Record<string, unknown> = {
   ttlSeconds: 300,
   agentId: 'agent-1',
   sessionId: 'session/1',
+  testRunId: 'run/1',
+  before: '2026-11-02T10:00:00.000Z',
   'Idempotency-Key': 'key-0f8b5c',
   variables: { name: 'Sara', visits: 3, vip: false },
   first_message: { type: 'preset', key: 'resume' },
@@ -75,6 +77,77 @@ const VALUES: Record<string, unknown> = {
   call_type: 'avatar',
   draft_workflow: false,
   status: 'active',
+  q: 'sales',
+  ids: ['agent-1', 'agent-2'], // sent as one comma-separated value
+  name: 'Sales assistant',
+  description: 'Answers questions about plans and prices.',
+  systemPrompt: 'You are a friendly sales assistant.',
+  firstMessage: 'Hello {{ name }}',
+  greetingMode: 'generated',
+  voices: [{ voiceId: 'v1', language: 'ar', isDefault: true }],
+  llmModel: 'model-1',
+  llmTemperature: 0.4,
+  llmReasoningEffort: 'low',
+  settings: { recordCalls: true, limits: { concurrencyLimit: null } },
+  rag: { enabled: true, topK: 4 },
+  dbTools: { enabled: false, resourceIds: [] },
+  soundTags: true,
+  fillers: { enabled: true, thinkSympathy: ['One moment'] },
+  interruption: { mode: 'fast', minSpeechSeconds: 0.5 },
+  opening: { firstSpeaker: 'caller', speakAfterSeconds: 2.5 },
+  variablesOnMissing: 'reject',
+  callsOffered: 'both',
+  avatar: { provider: 'anam', avatarId: 'face-1' },
+  content: 'Plan A costs 10 credits a minute.',
+  url: 'https://example.com/docs',
+  type: 'website',
+  depth: 2,
+  maxUrls: 10,
+  enabled: false,
+  topK: 4,
+  minSimilarity: 0.35,
+  toolIds: ['tool-1', 'tool-2'],
+  toolId: 'tool/1',
+  assignments: [{ path: 'order.status', variable: 'order_status' }],
+  webhook: {
+    target: { url: 'https://api.example.com/orders/{orderId}', method: 'GET', timeoutMs: 5000 },
+    parameters: [{ location: 'path', name: 'orderId', dataType: 'string', required: true, valueType: 'llm' }],
+  },
+  // An OpenAPI document is free-form: its snake_case keys and nulls are data, sent as given.
+  spec: { openapi: '3.0.3', info: { title: 'Orders API', x_owner_team: null }, paths: { '/orders/{order_id}': {} } },
+  baseUrlOverride: 'https://api.example.com',
+  includeOperations: ['get_order'],
+  authConnectionId: 'YOUR_AUTH_CONNECTION_ID',
+  operationEdits: [{ name: 'get_order', fieldValues: [{ target: 'body', name: 'region', valueType: 'constant', constantValue: 'ae' }] }],
+  // A workflow document is the caller's data: snake_case keys, nulls and Arabic text, sent as JSON text.
+  document: { workflow: { nodes: {}, edges: {} }, dynamic_variables: { customer_name: 'أحمد', order_id: null } },
+  revision: 4,
+  parameters: [
+    { name: 'cart_id', type: 'string', required: true },
+    { name: 'size', type: 'enum', enumValues: ['small', 'large'] },
+  ],
+  expectsResponse: false,
+  timeoutSeconds: 20,
+  key: 'returning customer',
+  texts: { ar: 'أهلا {{ customer_name }}', en_gb: 'Welcome back' },
+  isDefault: true,
+  to: 'caller_name',
+  model: 'gpt-4o',
+  // Any dialect the API knows: the SDK keeps no list of them.
+  dialect: 'emirati',
+  gender: 'female',
+};
+
+/** What a parameter's value becomes on the wire, when the SDK changes it: the document goes as JSON text. */
+const SENT: Record<string, unknown> = { document: JSON.stringify(VALUES['document']) };
+
+/** Methods that take their one non-path parameter as a plain argument, as in Python: `agents.compare(ids)`. */
+const POSITIONAL: Record<string, string> = {
+  'agents.compare': 'ids',
+  'agents.tools.attach': 'toolIds',
+  'agents.tools.detach': 'toolIds',
+  'agents.tools.setAssignments': 'assignments',
+  'agents.workflow.saveDraft': 'document', // then `{ revision }`
 };
 
 /** How a value travels in a multipart field. */
@@ -104,7 +177,10 @@ async function invoke(client: any, operation: MappedOperation) {
   const args: unknown[] = operation.params.filter((p) => p.in === 'path').map((p) => VALUES[p.api]);
   const rest = operation.params.filter((p) => p.in !== 'path' && p.in !== 'header');
   const headers = operation.params.filter((p) => p.in === 'header');
-  if (rest.length > 0) args.push(Object.fromEntries(rest.map((p) => [p.ts, VALUES[p.api]])));
+  const positional = POSITIONAL[operation.sdk.ts];
+  if (positional !== undefined) args.push(VALUES[positional]);
+  const named = rest.filter((p) => p.api !== positional);
+  if (named.length > 0) args.push(Object.fromEntries(named.map((p) => [p.ts, VALUES[p.api]])));
   if (headers.length > 0) args.push(Object.fromEntries(headers.map((p) => [p.ts, VALUES[p.api]])));
   return method.apply(target, args);
 }
@@ -138,7 +214,9 @@ describe.each(Object.entries(mapping))('%s', (operationId, operation) => {
     const form = operation.params.filter((p) => p.in === 'form');
     if (json.length > 0) {
       expect(request.headers.get('content-type')).toBe('application/json');
-      expect(JSON.parse(String(request.init.body))).toEqual(Object.fromEntries(json.map((p) => [p.api, VALUES[p.api]])));
+      expect(JSON.parse(String(request.init.body))).toEqual(
+        Object.fromEntries(json.map((p) => [p.api, p.api in SENT ? SENT[p.api] : VALUES[p.api]])),
+      );
     } else if (form.length > 0) {
       expect(request.init.redirect).toBe('error');
       const { fields, file, names } = await partsOf(request);
@@ -168,12 +246,16 @@ describe('the operation table', () => {
     const fromTable = Object.values(OPS).filter((o) => 'idempotencyKey' in o && o.idempotencyKey).map((o) => o.name).sort();
     expect(fromTable).toEqual(fromMapping);
     expect(fromTable).toEqual([
+      'agents.create',
+      'agents.duplicate',
       'agents.sessions.start',
       'soundCleaning.clean',
       'speechToText.jobs.create',
       'speechToText.transcribe',
       'textToSpeech.generate',
       'textToSpeech.jobs.create',
+      'tools.createOpenApi',
+      'tools.createWebhook',
     ]);
   });
 
@@ -195,6 +277,35 @@ describe('the operation table', () => {
     expect(JSON.parse(String(requests[3]!.init.body))).toEqual({});
     expect(JSON.parse(String(requests[4]!.init.body))).toEqual({});
     expect(requests[5]!.url.search).toBe('');
+  });
+
+  it('agents.create sends the camelCase fields as given', async () => {
+    const { client, requests } = makeClient(() => ok({ id: 'agent-1' }));
+    await client.agents.create({
+      name: 'Sales assistant',
+      systemPrompt: 'You are a friendly sales assistant.',
+      voices: [{ voiceId: 'v1', language: 'ar' }],
+      llmModel: 'model-1',
+    });
+    expect(JSON.parse(String(requests[0]!.init.body))).toEqual({
+      name: 'Sales assistant',
+      systemPrompt: 'You are a friendly sales assistant.',
+      voices: [{ voiceId: 'v1', language: 'ar' }],
+      llmModel: 'model-1',
+    });
+  });
+
+  it('agents.update with only a name sends exactly that name', async () => {
+    const { client, requests } = makeClient(() => ok({ id: 'agent-1' }));
+    await client.agents.update('agent-1', { name: 'Support', description: undefined });
+    expect(requests[0]!.method).toBe('PATCH');
+    expect(String(requests[0]!.init.body)).toBe('{"name":"Support"}');
+  });
+
+  it('agents.list with status and q sends exactly those two', async () => {
+    const { client, requests } = makeClient(() => ok({ items: [], total: 0 }));
+    await client.agents.list({ status: 'archived', q: 'sales' });
+    expect(Object.fromEntries(requests[0]!.url.searchParams)).toEqual({ status: 'archived', q: 'sales' });
   });
 
   it('language is optional: left out, no field is sent and the API detects it (auto)', async () => {
@@ -226,7 +337,7 @@ describe('the operation table', () => {
       `/v1/speech-to-text/jobs/${JOB_ID}`,
     ]);
     await expect(client.textToSpeech.jobs.get('  ')).rejects.toThrow(/job ID/);
-    await expect(client.agents.sessions.get('', 's1')).rejects.toThrow(/agentId/);
+    await expect(client.agents.sessions.get('', 's1')).rejects.toThrow(/agent ID/);
   });
 
   it.each([['.'], ['..'], [' .. ']])('refuses %j as a path parameter before sending anything', async (id) => {
@@ -257,6 +368,8 @@ describe('the operation table', () => {
     [OPS.clean, 100 * 1024 * 1024, 810_000],
     [OPS.clean, null, 910_000],
     [OPS.agentSessionsStart, null, 50_000],
+    [OPS.agentsCreate, null, 50_000],
+    [OPS.agentsUpdate, null, 50_000],
   ] as const)('derives the attempt deadline for %o', (operation, bytes, expected) => {
     expect(attemptTimeout(operation, bytes)).toBe(expected);
   });

@@ -30,7 +30,7 @@ from starlette.requests import HTTPConnection
 
 from echonova_proxy import ConfigError, InMemoryJobOwners, Settings, create_app
 from echonova_proxy.log import quiet_libraries
-from echonova_proxy.routes import REST_ROUTES
+from echonova_proxy.routes import REST_ROUTES, SESSION_LIST_ROUTE
 
 pytestmark = pytest.mark.anyio
 
@@ -47,6 +47,27 @@ def concrete(path: str) -> str:
     return path.replace("{jobId}", JOB_ID).replace("{agentId}", AGENT_ID).replace("{sessionId}", SESSION_ID)
 
 
+def lists(h: Harness, sessions: object, status: int = 200, **extra: object) -> None:
+    """Make the fake API answer the next calls with this session list (every user's sessions of the agent)."""
+
+    async def respond(scope, receive, send, recorded: Recorded) -> None:  # type: ignore[no-untyped-def]
+        body = {"data": sessions, "success": status < 400, "statusCode": status, "errorMessage": None, **extra}
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"application/json; charset=utf-8"),
+                    (b"x-ratelimit-remaining", b"98"),
+                    (b"set-cookie", b"upstream_session=abc"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": json.dumps(body).encode()})
+
+    h.fake.respond = respond
+
+
 def scoped(user: str, key: str) -> str:
     """The Idempotency-Key the proxy sends upstream for a user's key (the tests' secret is test-secret)."""
     return hmac.new(b"test-secret", f"{user}\0{key}".encode(), hashlib.sha256).hexdigest()
@@ -58,6 +79,8 @@ async def test_every_allowed_route_is_forwarded(harness: Harness, method: str, p
         await harness.jobs.record(path.split("/")[2], JOB_ID, "demo-user")
     if "{sessionId}" in path:
         await harness.jobs.record("agent-sessions", SESSION_ID, "demo-user")
+    if (method, path) == SESSION_LIST_ROUTE:
+        lists(harness, [])  # the session list is read as a list, to keep only the caller's
     response = await harness.client.request(method, harness.base + concrete(path) + "?limit=5")
     assert response.status_code == 200
     seen = harness.fake.requests[-1]
@@ -289,6 +312,52 @@ async def test_a_co_owners_delete_leaves_the_job_for_the_other_owner(start_proxy
         assert (await h.client.get(url, headers=ALICE)).status_code == 404
 
 
+async def test_a_delete_in_flight_and_another_users_create_of_the_same_job_cant_cross(
+    start_proxy: StartProxy,
+) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        await h.jobs.record("text-to-speech", "tts-race-1", "alice")
+        delete_arrived, answer_delete = asyncio.Event(), asyncio.Event()
+
+        async def respond(scope, receive, send, recorded: Recorded) -> None:  # type: ignore[no-untyped-def]
+            if recorded.method == "DELETE":
+                delete_arrived.set()
+                await answer_delete.wait()
+                data: dict[str, object] = {"deleted": True}
+            else:
+                data = {"jobId": "tts-race-1", "status": "completed"}
+            body = {"data": data, "success": True, "statusCode": 200, "errorMessage": None}
+            await send(
+                {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]}
+            )
+            await send({"type": "http.response.body", "body": json.dumps(body).encode()})
+
+        h.fake.respond = respond
+        deleting = asyncio.ensure_future(h.client.delete(h.base + "/v1/text-to-speech/jobs/tts-race-1", headers=ALICE))
+        await asyncio.wait_for(delete_arrived.wait(), timeout=5)
+        # While Alice's delete is at the API, the API hands the same job to Bob for the same input.
+        # Bob must not be given a job that is about to disappear: he gets a 503 and retries.
+        bobs = await h.client.post(h.base + "/v1/text-to-speech", headers=BOB, json={"text": "x"})
+        assert bobs.status_code == 503
+        assert "temporarily unavailable" in bobs.json()["errorMessage"]
+        assert not await h.jobs.is_owner("text-to-speech", "tts-race-1", "bob")
+        answer_delete.set()
+        assert (await deleting).status_code == 200
+        assert not await h.jobs.is_owner("text-to-speech", "tts-race-1", "alice")
+
+
+async def test_a_delete_the_api_refuses_keeps_the_job(start_proxy: StartProxy) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        await h.jobs.record("text-to-speech", "tts-keep-1", "alice")
+        creates(h, {}, 500)
+        response = await h.client.delete(h.base + "/v1/text-to-speech/jobs/tts-keep-1", headers=ALICE)
+        assert response.status_code == 500
+        assert await h.jobs.is_owner("text-to-speech", "tts-keep-1", "alice")
+        # The delete is over, so the job can be handed out (and recorded) again.
+        assert await h.jobs.record("text-to-speech", "tts-keep-1", "bob") is not False
+        assert await h.jobs.is_owner("text-to-speech", "tts-keep-1", "bob")
+
+
 async def test_every_job_creating_route_records_its_job(start_proxy: StartProxy) -> None:
     async with start_proxy(authenticate=alice_or_bob) as h:
         creates(h, {"jobId": "tts-sync-1", "status": "completed", "audioUrl": "https://storage.example.com/a.wav"})
@@ -353,9 +422,83 @@ async def test_a_session_is_only_its_starters(start_proxy: StartProxy) -> None:
         assert len(h.fake.requests) == before + 2
 
 
+def listed(session_id: str) -> dict[str, str]:
+    return {"id": session_id, "status": "active", "startedAt": "2026-11-07T10:00:00.000Z", "channel": "voice"}
+
+
+async def test_a_user_lists_only_their_own_sessions(start_proxy: StartProxy) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        for who, session_id in ((ALICE, "ses_alice_1"), (BOB, "ses_bob_1")):
+            creates(h, {**STARTED, "id": session_id})
+            started = await h.client.post(f"{h.base}/v1/agents/{AGENT_ID}/sessions", headers=who, json={})
+            assert started.status_code == 200
+        # The API lists every open session of the agent: Alice's, Bob's, and one started elsewhere.
+        upstream = [listed("ses_bob_1"), listed("ses_alice_1"), listed("ses_dashboard_1"), {"status": "active"}]
+        lists(h, upstream, meta={"total": 4})  # other top-level fields (a count of every user's) are not relayed
+        url = f"{h.base}/v1/agents/{AGENT_ID}/sessions?status=active"
+        alices = await h.client.get(url, headers=ALICE)
+        assert alices.status_code == 200
+        assert alices.json() == {
+            "data": [listed("ses_alice_1")],
+            "success": True,
+            "statusCode": 200,
+            "errorMessage": None,
+        }
+        assert alices.headers["x-ratelimit-remaining"] == "98"
+        assert "set-cookie" not in alices.headers
+        seen = h.fake.requests[-1]
+        assert (seen.method, seen.path, seen.query) == ("GET", f"/v1/agents/{AGENT_ID}/sessions", "status=active")
+        assert seen.headers["authorization"] == f"Bearer {API_KEY}"
+        assert (await h.client.get(url, headers=BOB)).json()["data"] == [listed("ses_bob_1")]
+        # A user with no session of their own sees an empty list, not someone else's.
+        async with start_proxy() as other:
+            lists(other, upstream)
+            empty = await other.client.get(f"{other.base}/v1/agents/{AGENT_ID}/sessions?status=active")
+            assert empty.status_code == 200
+            assert empty.json()["data"] == []
+
+
+async def test_a_session_list_the_proxy_cannot_read_is_never_relayed(harness: Harness) -> None:
+    url = f"{harness.base}/v1/agents/{AGENT_ID}/sessions?status=active"
+    await harness.jobs.record("agent-sessions", "ses_1", "demo-user")
+    for sessions in ({"id": "ses_1"}, None, "ses_1"):
+        lists(harness, sessions)
+        response = await harness.client.get(url)
+        assert response.status_code == 502, sessions
+        assert response.json()["data"] is None
+        assert "ses_1" not in response.text
+
+    async def not_json(scope, receive, send, recorded: Recorded) -> None:  # type: ignore[no-untyped-def]
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": b"ses_1 ses_2"})
+
+    harness.fake.respond = not_json
+    response = await harness.client.get(url)
+    assert response.status_code == 502
+    assert "ses_" not in response.text
+    # An error answer holds no sessions: it is relayed as it is.
+    lists(harness, None, 400, errorMessage="status must be one of the following values: active")
+    refused = await harness.client.get(f"{harness.base}/v1/agents/{AGENT_ID}/sessions")
+    assert refused.status_code == 400
+    assert refused.json()["errorMessage"] == "status must be one of the following values: active"
+
+
+async def test_listing_sessions_needs_a_signed_in_user(harness: Harness) -> None:
+    lists(harness, [listed("ses_1")])
+    await harness.jobs.record("agent-sessions", "ses_1", "demo-user")
+    async with httpx.AsyncClient() as anonymous:
+        url = f"{harness.base}/v1/agents/{AGENT_ID}/sessions?status=active"
+        for headers in ({}, {"authorization": "Bearer wrong-token"}, {"authorization": f"Bearer {API_KEY}"}):
+            response = await anonymous.get(url, headers=headers)
+            assert response.status_code == 401
+            assert response.json()["errorMessage"] == "Unauthorized"
+    assert harness.fake.requests == []
+
+
 async def test_only_the_listed_agents_are_forwarded(start_proxy: StartProxy) -> None:
     async with start_proxy() as h:
         for method, path in (
+            ("GET", "/v1/agents/agt_other/sessions?status=active"),
             ("POST", "/v1/agents/agt_other/sessions"),
             ("GET", "/v1/agents/agt_other/sessions/ses_1"),
             ("POST", "/v1/agents/agt_other/sessions/ses_1/end"),
@@ -441,6 +584,22 @@ async def test_the_in_memory_job_store_is_bounded_and_fails_closed() -> None:
     assert await jobs.is_owner("text-to-speech", "a", "alice")
     assert await jobs.is_owner("text-to-speech", "a", "bob")
     assert not await jobs.is_owner("speech-to-text", "a", "alice")
+
+
+async def test_the_in_memory_job_store_checks_the_other_owners_and_starts_a_delete_in_one_step() -> None:
+    jobs = InMemoryJobOwners()
+    await jobs.record("text-to-speech", "a", "alice")
+    await jobs.record("text-to-speech", "a", "bob")
+    assert await jobs.begin_delete("text-to-speech", "a", "bob") is False  # Alice keeps it
+    assert not await jobs.is_owner("text-to-speech", "a", "bob")
+    assert await jobs.is_owner("text-to-speech", "a", "alice")
+    assert await jobs.begin_delete("text-to-speech", "a", "alice") is True  # the last owner: delete it
+    assert await jobs.record("text-to-speech", "a", "bob") is False  # not while the delete runs
+    assert not await jobs.is_owner("text-to-speech", "a", "bob")
+    await jobs.end_delete("text-to-speech", "a", "alice", deleted=True)
+    assert not await jobs.is_owner("text-to-speech", "a", "alice")
+    assert len(jobs.owners) == 0
+    assert await jobs.record("text-to-speech", "a", "bob") is not False
 
 
 async def chunks(total: int, size: int = 64 * 1024, gate: asyncio.Event | None = None) -> AsyncIterator[bytes]:
@@ -632,6 +791,23 @@ async def test_cors_for_listed_origins_only(harness: Harness) -> None:
     assert len(harness.fake.requests) == 1
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/%65chonova/stream-token",  # the router matches the decoded path
+        "/%65%63honova/v1/text-to-speech/sync",
+        "/ECHONOVA/stream-token",
+        "/EchoNova/v1/text-to-speech/sync",
+    ],
+)
+async def test_the_origin_check_covers_every_spelling_of_the_prefix(harness: Harness, path: str) -> None:
+    response = await harness.client.post(harness.proxy.url + path, headers={"origin": "https://evil.example.org"})
+    assert response.status_code == 403
+    assert response.json()["errorMessage"] == "Origin not allowed"
+    assert "access-control-allow-origin" not in response.headers
+    assert harness.fake.requests == []
+
+
 async def test_healthz(harness: Harness) -> None:
     async with httpx.AsyncClient() as anonymous:
         response = await anonymous.get(harness.proxy.url + "/healthz")
@@ -673,6 +849,24 @@ def test_config_refuses_unsafe_settings() -> None:
         create_app(Settings(api_key=API_KEY))  # no auth hook and no demo token: fail closed
     with pytest.raises(ConfigError, match="placeholder"):
         create_app(Settings(api_key=API_KEY, demo_token="change-me"))  # the docs' example value
+
+    class OldStore:  # the interface before begin_delete/end_delete: it fails at startup, not on every DELETE
+        async def record(self, product: str, job_id: str, user_id: str) -> None:
+            return None
+
+        async def is_owner(self, product: str, job_id: str, user_id: str) -> bool:
+            return True
+
+        async def has_other_owners(self, product: str, job_id: str, user_id: str) -> bool:
+            return False
+
+        async def release(self, product: str, job_id: str, user_id: str) -> None:
+            return None
+
+    demo = Settings(api_key=API_KEY, demo_token="a-long-test-token")
+    with pytest.raises(ConfigError, match="missing begin_delete, end_delete"):
+        create_app(demo, jobs=OldStore())  # type: ignore[arg-type]
+    create_app(demo, jobs=InMemoryJobOwners())
     assert API_KEY not in repr(Settings(api_key=API_KEY))
     env = {"ECHONOVA_API_KEY": API_KEY, "PROXY_ALLOWED_ORIGINS": "https://a.example.com/, https://b.example.com"}
     settings = Settings.from_env(env)

@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 
 import { ConfigError, InMemoryJobOwners, createProxy, makeSettings, settingsFromEnv } from '../src/index.js';
-import { REST_ROUTES } from '../src/routes.js';
+import { REST_ROUTES, SESSION_LIST_ROUTE } from '../src/routes.js';
 import { AGENT_ID, API_KEY, AUTH, MiB, ORIGIN, UPSTREAM_RID, USER_TOKEN, closedPort, startProxy } from './helpers.js';
 
 const JOB_ID = '65a1b2c3d4e5f60718293a4b';
@@ -16,6 +17,29 @@ const SESSION_ID = 'ses_65a1b2c3';
 /** @param {string} path */
 const concrete = (path) =>
   path.replace('{jobId}', JOB_ID).replace('{agentId}', AGENT_ID).replace('{sessionId}', SESSION_ID);
+
+/** @param {string} id an open session, as the API lists it */
+const listed = (id) => ({ id, status: 'active', startedAt: '2026-11-07T10:00:00.000Z', channel: 'voice' });
+
+/**
+ * Make the fake API answer the next calls with this session list (every user's sessions of the agent).
+ * @param {{ fake: import('./helpers.js').FakeUpstream }} h
+ * @param {unknown} sessions
+ * @param {number} [status]
+ * @param {Record<string, unknown>} [extra]
+ */
+const lists = (h, sessions, status = 200, extra = {}) => {
+  h.fake.respond = (_req, res) => {
+    res.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'x-ratelimit-remaining': '98',
+      'set-cookie': 'upstream_session=abc',
+    });
+    res.end(
+      JSON.stringify({ data: sessions, success: status < 400, statusCode: status, errorMessage: null, ...extra }),
+    );
+  };
+};
 
 /**
  * The Idempotency-Key the proxy sends upstream for a user's key (the tests' secret is 'test-secret').
@@ -108,6 +132,9 @@ describe('REST relay', () => {
     for (const [method, path] of REST_ROUTES) {
       if (path.includes('{jobId}')) await h.jobs.record(path.split('/')[2], JOB_ID, 'demo-user'); // DELETE releases it
       if (path.includes('{sessionId}')) await h.jobs.record('agent-sessions', SESSION_ID, 'demo-user');
+      // The session list is read as a list, to keep only the caller's.
+      h.fake.respond = null;
+      if (`${method} ${path}` === SESSION_LIST_ROUTE) lists(h, []);
       const response = await call(`${h.base}${concrete(path)}?limit=5`, { method });
       assert.equal(response.status, 200, `${method} ${path}`);
       await response.arrayBuffer();
@@ -387,6 +414,27 @@ describe('REST relay', () => {
     assert.equal(h.fake.requests.length, 1);
   });
 
+  test('the Origin check covers every spelling of the prefix that the router accepts', async () => {
+    reset();
+    // Express matches routes without regard to case, so these all reach the stream-token route.
+    for (const path of [
+      '/ECHONOVA/stream-token',
+      '/EchoNova/stream-token',
+      '/%65chonova/stream-token',
+      '/%45CHONOVA/stream-token',
+      '/echonova/stream-token/',
+    ]) {
+      const response = await call(h.origin + path, { method: 'POST', headers: { origin: 'https://evil.example.org' } });
+      assert.equal(response.status, 403, path);
+      assert.equal(response.headers.get('access-control-allow-origin'), null, path);
+      assert.equal(JSON.parse(await response.text()).errorMessage, 'Origin not allowed', path);
+    }
+    const listed = await call(`${h.origin}/ECHONOVA/stream-token`, { method: 'POST', headers: { origin: ORIGIN } });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.headers.get('access-control-allow-origin'), ORIGIN);
+    await listed.arrayBuffer();
+  });
+
   test('healthz', async () => {
     const response = await fetch(`${h.origin}/healthz`);
     assert.equal(response.status, 200);
@@ -566,6 +614,47 @@ describe('job ownership', () => {
     assert.equal((await send(path, alice)).status, 404);
   });
 
+  test("a delete in flight and another user's create of the same job can't cross", async () => {
+    await h.jobs.record('text-to-speech', 'tts-race-1', 'alice');
+    /** @type {() => void} */
+    let answerDelete = () => {};
+    const deleteHeld = new Promise((resolve) => {
+      answerDelete = () => resolve(undefined);
+    });
+    h.fake.respond = async (req, res) => {
+      if (req.method === 'DELETE') await deleteHeld;
+      const data = req.method === 'DELETE' ? { deleted: true } : { jobId: 'tts-race-1', status: 'completed' };
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ data, success: true, statusCode: 200, errorMessage: null }));
+    };
+    const deleting = send('/v1/text-to-speech/jobs/tts-race-1', alice, 'DELETE');
+    while (!h.fake.requests.some((r) => r.method === 'DELETE' && r.path.endsWith('/tts-race-1'))) await sleep(5);
+    // While Alice's delete is at the API, the API hands the same job to Bob for the same input.
+    // Bob must not be given a job that is about to disappear: he gets a 503 and retries.
+    const bobs = await send('/v1/text-to-speech', bob, 'POST');
+    assert.equal(bobs.status, 503);
+    assert.match(JSON.parse(bobs.body).errorMessage, /temporarily unavailable/);
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-race-1', 'bob'), false);
+    answerDelete();
+    assert.equal((await deleting).status, 200);
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-race-1', 'alice'), false);
+    h.fake.respond = null;
+  });
+
+  test('a delete the API refuses keeps the job', async () => {
+    await h.jobs.record('text-to-speech', 'tts-keep-1', 'alice');
+    h.fake.respond = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ data: null, success: false, statusCode: 500, errorMessage: 'Internal server error' }));
+    };
+    assert.equal((await send('/v1/text-to-speech/jobs/tts-keep-1', alice, 'DELETE')).status, 500);
+    h.fake.respond = null;
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-keep-1', 'alice'), true);
+    // The delete is over, so the job can be handed out (and recorded) again.
+    assert.notEqual(await h.jobs.record('text-to-speech', 'tts-keep-1', 'bob'), false);
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-keep-1', 'bob'), true);
+  });
+
   test("a session is only its starter's", async () => {
     creates({ id: 'ses_alice_1', status: 'active', token: 'room-token', wsUrl: 'wss://room.example' });
     const started = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, {
@@ -589,6 +678,48 @@ describe('job ownership', () => {
     assert.equal((await send(`/v1/agents/${AGENT_ID}/sessions/ses_alice_1`, alice)).status, 200);
     assert.equal((await send(`/v1/agents/${AGENT_ID}/sessions/ses_alice_1/end`, alice, 'POST')).status, 200);
     assert.equal(h.fake.requests.length, before + 2);
+  });
+
+  test('a user lists only their own sessions', async () => {
+    for (const [who, id] of /** @type {const} */ ([
+      [alice, 'ses_alice_1'],
+      [bob, 'ses_bob_1'],
+    ])) {
+      creates({ id, status: 'active', token: 'room-token', wsUrl: 'wss://room.example' });
+      const started = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, {
+        method: 'POST',
+        headers: { ...who, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      assert.equal(started.status, 200);
+      await started.arrayBuffer();
+    }
+    // The API lists every open session of the agent: Alice's, Bob's, and one started elsewhere.
+    // Other top-level fields (a count of every user's sessions) are not relayed.
+    lists(h, [listed('ses_bob_1'), listed('ses_alice_1'), listed('ses_dashboard_1'), { status: 'active' }], 200, {
+      meta: { total: 4 },
+    });
+    const url = `${h.base}/v1/agents/${AGENT_ID}/sessions?status=active`;
+    const alices = await fetch(url, { headers: alice });
+    assert.equal(alices.status, 200);
+    assert.deepEqual(await alices.json(), {
+      data: [listed('ses_alice_1')],
+      success: true,
+      statusCode: 200,
+      errorMessage: null,
+    });
+    assert.equal(alices.headers.get('x-ratelimit-remaining'), '98');
+    assert.equal(alices.headers.get('set-cookie'), null);
+    const seen = h.fake.requests.at(-1);
+    assert.deepEqual(
+      [seen?.method, seen?.path, seen?.query],
+      ['GET', `/v1/agents/${AGENT_ID}/sessions`, 'status=active'],
+    );
+    assert.equal(seen?.headers.authorization, `Bearer ${API_KEY}`);
+    assert.deepEqual(JSON.parse((await send(`/v1/agents/${AGENT_ID}/sessions?status=active`, bob)).body).data, [
+      listed('ses_bob_1'),
+    ]);
+    h.fake.respond = null;
   });
 
   test('the job lists are not forwarded', async () => {
@@ -640,6 +771,22 @@ test('the in-memory job store is bounded and fails closed', async () => {
   assert.equal(await jobs.isOwner('speech-to-text', 'a', 'alice'), false);
 });
 
+test('the in-memory job store checks the other owners and starts a delete in one step', async () => {
+  const jobs = new InMemoryJobOwners();
+  await jobs.record('text-to-speech', 'a', 'alice');
+  await jobs.record('text-to-speech', 'a', 'bob');
+  assert.equal(await jobs.beginDelete('text-to-speech', 'a', 'bob'), false); // Alice keeps it
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'bob'), false);
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'alice'), true);
+  assert.equal(await jobs.beginDelete('text-to-speech', 'a', 'alice'), true); // the last owner: delete it
+  assert.equal(await jobs.record('text-to-speech', 'a', 'bob'), false); // not while the delete runs
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'bob'), false);
+  await jobs.endDelete('text-to-speech', 'a', 'alice', true);
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'alice'), false);
+  assert.equal(jobs.owners.size, 0);
+  assert.notEqual(await jobs.record('text-to-speech', 'a', 'bob'), false);
+});
+
 test('the upload cap', async () => {
   const h = await startProxy({ maxUploadBytes: MiB });
   try {
@@ -686,6 +833,16 @@ test('the config refuses unsafe settings', () => {
   assert.throws(() => makeSettings({ apiKey: API_KEY, upstreamUrl: 'https://api.echonova.ai/v1' }), ConfigError);
   assert.throws(() => createProxy(makeSettings({ apiKey: API_KEY })), ConfigError); // no auth hook, no demo token: fail closed
   assert.throws(() => createProxy(makeSettings({ apiKey: API_KEY, demoToken: 'change-me' })), /placeholder/); // the docs' example value
+  // A jobs store written for the old interface (hasOtherOwners/release) fails at startup, not on every DELETE.
+  const oldStore = /** @type {any} */ ({
+    record: async () => {},
+    isOwner: async () => true,
+    hasOtherOwners: async () => false,
+    release: async () => {},
+  });
+  const demo = makeSettings({ apiKey: API_KEY, demoToken: 'a-long-test-token' });
+  assert.throws(() => createProxy(demo, { jobs: oldStore }), /missing beginDelete, endDelete/);
+  assert.doesNotThrow(() => createProxy(demo, { jobs: new InMemoryJobOwners() }));
   const settings = settingsFromEnv({
     ECHONOVA_API_KEY: API_KEY,
     PROXY_ALLOWED_ORIGINS: 'https://a.example.com/, https://b.example.com',
@@ -707,6 +864,7 @@ describe('agent sessions', () => {
   test('only the listed agents are forwarded', async () => {
     h.fake.requests.length = 0;
     for (const [method, path] of [
+      ['GET', '/v1/agents/agt_other/sessions?status=active'],
       ['POST', '/v1/agents/agt_other/sessions'],
       ['GET', '/v1/agents/agt_other/sessions/ses_1'],
       ['POST', '/v1/agents/agt_other/sessions/ses_1/end'],
@@ -716,6 +874,53 @@ describe('agent sessions', () => {
       assert.equal((await response.json()).errorMessage, 'Agent not found');
     }
     assert.equal(h.fake.requests.length, 0);
+  });
+
+  test('a user with no session of their own sees an empty list', async () => {
+    lists(h, [listed('ses_someone_1')]);
+    const response = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions?status=active`, { headers: AUTH });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, []);
+    h.fake.respond = null;
+  });
+
+  test('a session list the proxy cannot read is never relayed', async () => {
+    const url = `${h.base}/v1/agents/${AGENT_ID}/sessions?status=active`;
+    await h.jobs.record('agent-sessions', 'ses_1', 'demo-user');
+    for (const sessions of [{ id: 'ses_1' }, null, 'ses_1']) {
+      lists(h, sessions);
+      const response = await fetch(url, { headers: AUTH });
+      assert.equal(response.status, 502, JSON.stringify(sessions));
+      const text = await response.text();
+      assert.equal(JSON.parse(text).data, null);
+      assert.ok(!text.includes('ses_1'), text);
+    }
+    h.fake.respond = (_req, res) => {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('ses_1 ses_2');
+    };
+    const notJson = await fetch(url, { headers: AUTH });
+    assert.equal(notJson.status, 502);
+    assert.ok(!(await notJson.text()).includes('ses_'));
+    // An error answer holds no sessions: it is relayed as it is.
+    lists(h, null, 400, { errorMessage: 'status must be one of the following values: active' });
+    const refused = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, { headers: AUTH });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json()).errorMessage, 'status must be one of the following values: active');
+    h.fake.respond = null;
+  });
+
+  test('listing sessions needs a signed-in user', async () => {
+    h.fake.requests.length = 0;
+    lists(h, [listed('ses_1')]);
+    const url = `${h.base}/v1/agents/${AGENT_ID}/sessions?status=active`;
+    for (const headers of [{}, { authorization: 'Bearer wrong-token' }, { authorization: `Bearer ${API_KEY}` }]) {
+      const response = await fetch(url, { headers });
+      assert.equal(response.status, 401);
+      assert.equal((await response.json()).errorMessage, 'Unauthorized');
+    }
+    assert.equal(h.fake.requests.length, 0);
+    h.fake.respond = null;
   });
 
   test('the start body is forwarded', async () => {

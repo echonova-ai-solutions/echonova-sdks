@@ -1,4 +1,5 @@
-"""``transcribe_stream``: transcribe an audio source of any length over Speech to Text sessions.
+"""``transcribe_stream`` and ``transcribe_live``: transcribe an audio source of any length
+over Speech to Text sessions.
 
 - It cuts its own segments every ``segment_seconds`` of audio, so it always
   knows where each cut fell.
@@ -13,6 +14,11 @@
 - It never reconnects after a billing or protocol close (4002, 4029, 1008, 1009).
 - Each session is kept as a job of its own: ``SessionSaved`` is passed on for
   every session that reports one, including those ended by a rollover.
+
+``transcribe_live`` uses the live stream the same way, except that the server
+ends each sentence itself, so nothing is cut: after a dropped connection it
+replays the audio sent since the last final transcript (at most
+``LIVE_REPLAY_SECONDS``), and it passes ``PartialTranscript`` events on.
 """
 
 from __future__ import annotations
@@ -40,10 +46,21 @@ from ..errors import (
 from ._aio import cancel_and_wait, wait_event
 from ._link import AttemptLimiter
 from ._options import ReconnectPolicy, StreamOptions
-from ._stt_protocol import Piece, SegmentPlan
-from ._stt_session import AsyncSttSession, SttSession, Terminology, stt_query
+from ._stt_protocol import LivePlan, Piece, SegmentPlan
+from ._stt_session import (
+    AsyncSttLiveSession,
+    AsyncSttSession,
+    SttLiveSession,
+    SttSession,
+    Terminology,
+    _AsyncSttCore,
+    _SyncSttCore,
+    stt_query,
+)
 from ._types import (
     AudioDropped,
+    LiveTranscribeEvent,
+    PartialTranscript,
     Reconnected,
     SessionSaved,
     StreamErrorEvent,
@@ -63,6 +80,8 @@ _EOF = object()
 _ROLLOVER = object()
 _SESSION_DOWN = object()
 _END = object()
+
+_Event = TranscribeEvent | LiveTranscribeEvent
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -100,14 +119,15 @@ class _Bookkeeping:
         sample_rate: int,
         language: str | None,
         terminology: Terminology | None,
-        segment_seconds: float,
+        segment_seconds: float | None,
         reconnect: ReconnectPolicy,
         realtime: bool,
         encoding: str,
         wait_for_slot: float | None,
+        partials: bool = True,
     ) -> None:
         stt_query(sample_rate, language, encoding)  # validate before anything starts
-        if segment_seconds <= 0:
+        if segment_seconds is not None and segment_seconds <= 0:
             raise UsageError("segment_seconds must be positive")
         self.options = options
         self.clock = options.clock
@@ -118,7 +138,11 @@ class _Bookkeeping:
         self.wait_for_slot = wait_for_slot
         self.reconnect = reconnect
         self.realtime = realtime
-        self.plan = SegmentPlan(sample_rate, segment_seconds)
+        self.live = segment_seconds is None  # the live stream: the server ends sentences itself
+        self.partials = partials
+        self.plan: SegmentPlan | LivePlan = (
+            LivePlan(sample_rate) if segment_seconds is None else SegmentPlan(sample_rate, segment_seconds)
+        )
         self.limiter = AttemptLimiter(options.max_connect_attempts, options.connect_window)
         self.failures = 0
         self.index = 0
@@ -126,7 +150,11 @@ class _Bookkeeping:
         self.audio_seconds = 0.0
         self.started: float | None = None
 
-    def forward(self, event: SttEvent) -> TranscribeEvent | None:
+    def forward(self, event: SttEvent | PartialTranscript) -> _Event | None:
+        if isinstance(event, PartialTranscript):
+            if isinstance(self.plan, LivePlan):
+                self.plan.partial(event)
+            return event if self.partials else None
         if isinstance(event, Transcript):
             self.plan.result()
             self.failures = 0
@@ -135,7 +163,10 @@ class _Bookkeeping:
             return event
         if isinstance(event, StreamErrorEvent):
             if event.code == "upstream_error":  # this segment failed; the session goes on
-                self.plan.result()
+                if isinstance(self.plan, LivePlan):
+                    self.plan.failed()
+                else:
+                    self.plan.result()
             return event
         if isinstance(event, (SessionSaved, UnknownEvent)):
             return event
@@ -164,7 +195,7 @@ class _AsyncTranscriber(_Bookkeeping):
     def __init__(self, source: AsyncIterable[bytes] | Iterable[bytes] | bytes, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.source = source
-        self.session: AsyncSttSession | None = None
+        self.session: _AsyncSttCore | None = None
         self._out: asyncio.Queue[object] = asyncio.Queue()
         self._chunks: deque[bytes] = deque()
         self._buffered = 0
@@ -175,7 +206,7 @@ class _AsyncTranscriber(_Bookkeeping):
         self._forwarder: asyncio.Task[None] | None = None
         self._stopping = False
 
-    async def run(self) -> AsyncIterator[TranscribeEvent]:
+    async def run(self) -> AsyncIterator[_Event]:
         driver = asyncio.create_task(self._drive())
         try:
             while True:
@@ -184,7 +215,7 @@ class _AsyncTranscriber(_Bookkeeping):
                     return
                 if isinstance(item, _Failure):
                     raise item.error
-                yield cast(TranscribeEvent, item)
+                yield cast(_Event, item)
         finally:
             self._stopping = True
             self._notify()
@@ -296,30 +327,46 @@ class _AsyncTranscriber(_Bookkeeping):
                 if data:
                     await session.send_audio(data)
                 if piece.cut:
-                    self.plan.cut(await session.end_segment())
+                    await self._cut(session)
                 return
             except EchoNovaError as exc:
                 await self._recover(exc)
                 data = b""  # the replay after the reconnect included it
 
-    async def _open(self, *, after_abnormal: bool) -> AsyncSttSession:
-        session = AsyncSttSession(
-            self.options,
-            sample_rate=self.sample_rate,
-            language=self.language,
-            terminology=self.terminology,
-            encoding=self.encoding,
-            wait_for_slot=self.wait_for_slot,
-            limiter=self.limiter,
-        )
+    async def _cut(self, session: _AsyncSttCore) -> None:
+        """End the segment (the segment stream only: on the live stream the server ends sentences)."""
+        if isinstance(session, AsyncSttSession) and isinstance(self.plan, SegmentPlan):
+            self.plan.cut(await session.end_segment())
+
+    async def _open(self, *, after_abnormal: bool) -> _AsyncSttCore:
+        session: _AsyncSttCore
+        if self.live:
+            session = AsyncSttLiveSession(
+                self.options,
+                sample_rate=self.sample_rate,
+                language=self.language,
+                encoding=self.encoding,
+                wait_for_slot=self.wait_for_slot,
+                limiter=self.limiter,
+            )
+        else:
+            session = AsyncSttSession(
+                self.options,
+                sample_rate=self.sample_rate,
+                language=self.language,
+                terminology=self.terminology,
+                encoding=self.encoding,
+                wait_for_slot=self.wait_for_slot,
+                limiter=self.limiter,
+            )
         await session._start(after_abnormal=after_abnormal)
         self.plan.new_session()
         self._forwarder = asyncio.create_task(self._forward(session))
         return session
 
-    async def _forward(self, session: AsyncSttSession) -> None:
+    async def _forward(self, session: _AsyncSttCore) -> None:
         try:
-            async for event in session:
+            async for event in session._events():
                 forwarded = self.forward(event)
                 if forwarded is not None:
                     self._emit(forwarded)
@@ -373,12 +420,13 @@ class _AsyncTranscriber(_Bookkeeping):
         assert session is not None
         try:
             if self.plan.uncut:
-                self.plan.cut(await session.end_segment())
+                await self._cut(session)
             await session.stop()
         except EchoNovaError as exc:
             await self._recover(exc)
             return
         await self._end_session()
+        self.plan.handed_over()
         self.session = await self._open(after_abnormal=False)
         self._emit(Reconnected("rollover", self.session.session_id, 0))
 
@@ -438,6 +486,42 @@ def transcribe_stream(
         encoding=encoding,
         wait_for_slot=wait_for_slot,
     )
+    return cast(AsyncIterator[TranscribeEvent], transcriber.run())
+
+
+def transcribe_live(
+    options: StreamOptions,
+    source: AsyncIterable[bytes] | Iterable[bytes] | bytes,
+    *,
+    sample_rate: int,
+    language: str | None = None,
+    reconnect: ReconnectPolicy = DEFAULT_RECONNECT,
+    realtime: bool = False,
+    encoding: str = "pcm_s16le",
+    wait_for_slot: float | None = None,
+    partials: bool = True,
+) -> AsyncIterator[LiveTranscribeEvent]:
+    """Transcribe ``source`` (PCM16LE mono chunks) over the live stream and yield events as they arrive.
+
+    Yields ``PartialTranscript`` (the sentence being spoken; leave them out with
+    ``partials=False``) and a ``Transcript`` for each finished sentence, plus
+    ``StreamErrorEvent``, ``SessionSaved`` (one per session), ``Reconnected`` and
+    ``AudioDropped``. ``realtime=True`` paces sending at 1x, to simulate a live
+    source with a file.
+    """
+    transcriber = _AsyncTranscriber(
+        source,
+        options=options,
+        sample_rate=sample_rate,
+        language=language,
+        terminology=None,
+        segment_seconds=None,
+        reconnect=reconnect,
+        realtime=realtime,
+        encoding=encoding,
+        wait_for_slot=wait_for_slot,
+        partials=partials,
+    )
     return transcriber.run()
 
 
@@ -452,7 +536,7 @@ class _SyncTranscriber(_Bookkeeping):
     def __init__(self, source: Iterable[bytes] | bytes, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.source = source
-        self.session: SttSession | None = None
+        self.session: _SyncSttCore | None = None
         self._out: queue.Queue[object] = queue.Queue()
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
@@ -463,7 +547,7 @@ class _SyncTranscriber(_Bookkeeping):
         self._stopping = False
         self._forwarder: threading.Thread | None = None
 
-    def run(self) -> Iterator[TranscribeEvent]:
+    def run(self) -> Iterator[_Event]:
         driver = threading.Thread(target=self._drive, name="echonova-stt-transcriber", daemon=True)
         reader = threading.Thread(target=self._read_source, name="echonova-stt-source", daemon=True)
         reader.start()
@@ -475,7 +559,7 @@ class _SyncTranscriber(_Bookkeeping):
                     return
                 if isinstance(item, _Failure):
                     raise item.error
-                yield cast(TranscribeEvent, item)
+                yield cast(_Event, item)
         finally:
             with self._cond:
                 self._stopping = True
@@ -590,23 +674,39 @@ class _SyncTranscriber(_Bookkeeping):
                 if data:
                     session.send_audio(data)
                 if piece.cut:
-                    self.plan.cut(session.end_segment())
+                    self._cut(session)
                 return
             except EchoNovaError as exc:
                 self._recover(exc)
                 data = b""
 
-    def _open(self, *, after_abnormal: bool) -> SttSession:
+    def _cut(self, session: _SyncSttCore) -> None:
+        """End the segment (the segment stream only: on the live stream the server ends sentences)."""
+        if isinstance(session, SttSession) and isinstance(self.plan, SegmentPlan):
+            self.plan.cut(session.end_segment())
+
+    def _open(self, *, after_abnormal: bool) -> _SyncSttCore:
         self._check_stopping()
-        session = SttSession(
-            self.options,
-            sample_rate=self.sample_rate,
-            language=self.language,
-            terminology=self.terminology,
-            encoding=self.encoding,
-            wait_for_slot=self.wait_for_slot,
-            limiter=self.limiter,
-        )
+        session: _SyncSttCore
+        if self.live:
+            session = SttLiveSession(
+                self.options,
+                sample_rate=self.sample_rate,
+                language=self.language,
+                encoding=self.encoding,
+                wait_for_slot=self.wait_for_slot,
+                limiter=self.limiter,
+            )
+        else:
+            session = SttSession(
+                self.options,
+                sample_rate=self.sample_rate,
+                language=self.language,
+                terminology=self.terminology,
+                encoding=self.encoding,
+                wait_for_slot=self.wait_for_slot,
+                limiter=self.limiter,
+            )
         session._start(after_abnormal=after_abnormal)
         self.plan.new_session()
         forwarder = threading.Thread(target=self._forward, args=(session,), name="echonova-stt-events", daemon=True)
@@ -614,9 +714,9 @@ class _SyncTranscriber(_Bookkeeping):
         self._forwarder = forwarder
         return session
 
-    def _forward(self, session: SttSession) -> None:
+    def _forward(self, session: _SyncSttCore) -> None:
         try:
-            for event in session:
+            for event in session._events():
                 forwarded = self.forward(event)
                 if forwarded is not None:
                     self._emit(forwarded)
@@ -672,12 +772,13 @@ class _SyncTranscriber(_Bookkeeping):
         assert session is not None
         try:
             if self.plan.uncut:
-                self.plan.cut(session.end_segment())
+                self._cut(session)
             session.stop()
         except EchoNovaError as exc:
             self._recover(exc)
             return
         self._end_session()
+        self.plan.handed_over()
         self.session = self._open(after_abnormal=False)
         self._emit(Reconnected("rollover", self.session.session_id, 0))
 
@@ -723,5 +824,34 @@ def transcribe_stream_sync(
         realtime=realtime,
         encoding=encoding,
         wait_for_slot=wait_for_slot,
+    )
+    return cast(Iterator[TranscribeEvent], transcriber.run())
+
+
+def transcribe_live_sync(
+    options: StreamOptions,
+    source: Iterable[bytes] | bytes,
+    *,
+    sample_rate: int,
+    language: str | None = None,
+    reconnect: ReconnectPolicy = DEFAULT_RECONNECT,
+    realtime: bool = False,
+    encoding: str = "pcm_s16le",
+    wait_for_slot: float | None = None,
+    partials: bool = True,
+) -> Iterator[LiveTranscribeEvent]:
+    """Blocking ``transcribe_live``: a background thread sends; this generator yields events."""
+    transcriber = _SyncTranscriber(
+        source,
+        options=options,
+        sample_rate=sample_rate,
+        language=language,
+        terminology=None,
+        segment_seconds=None,
+        reconnect=reconnect,
+        realtime=realtime,
+        encoding=encoding,
+        wait_for_slot=wait_for_slot,
+        partials=partials,
     )
     return transcriber.run()

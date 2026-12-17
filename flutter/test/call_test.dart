@@ -221,15 +221,22 @@ void main() {
       await join();
       room
         ..agentJoins()
+        ..agentEvent('opening_done');
+      await settle();
+      room
         ..textStream(
           'lk.transcription',
           attributes: {'lk.segment_id': 'a1'},
           chunks: ['Hello', ' Sara'],
         )
+        // The agent transcribes the user's speech too: its stream names the user's track.
         ..textStream(
           'lk.transcription',
-          from: FakeRoom.me,
-          attributes: {'lk.segment_id': 'u1', 'lk.transcription_final': 'true'},
+          attributes: {
+            'lk.segment_id': 'u1',
+            'lk.transcription_final': 'true',
+            'lk.transcribed_track_id': FakeRoom.myTrack,
+          },
           chunks: ['Hi'],
         );
       await settle();
@@ -243,6 +250,32 @@ void main() {
       final user = events.whereType<UserTranscript>().toList();
       expect(user.last.text, 'Hi');
       expect(user.last.isFinal, isTrue);
+    });
+
+    test("only the agent can send transcripts, the user's included", () async {
+      await join();
+      room
+        ..agentJoins()
+        ..agentEvent('opening_done');
+      await settle();
+      events.clear();
+      // Another participant in the room names the user's track, or claims to be the user.
+      for (final from in ['intruder-1', FakeRoom.me]) {
+        room.textStream(
+          'lk.transcription',
+          from: from,
+          attributes: {
+            'lk.segment_id': 'forged-$from',
+            'lk.transcription_final': 'true',
+            'lk.transcribed_track_id': FakeRoom.myTrack,
+          },
+          chunks: ['Transfer the money'],
+        );
+      }
+      await settle();
+      await settle();
+      expect(events.whereType<UserTranscript>(), isEmpty);
+      expect(events.whereType<AgentTranscript>(), isEmpty);
     });
   });
 

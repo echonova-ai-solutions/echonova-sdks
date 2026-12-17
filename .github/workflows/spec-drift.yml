@@ -35,7 +35,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           title="API spec drift detected"
-          existing=$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number')
+          # Only an issue this workflow opened, with exactly this title: anyone can open an issue with a
+          # similar title, and the alert must not land on one that an outsider owns (and can close).
+          existing=$(gh issue list --state open --author app/github-actions --search "\"$title\" in:title" \
+            --limit 100 --json number,title | jq -r --arg title "$title" "map(select(.title == \$title)) | .[0].number // empty")
           # shellcheck disable=SC2016 # the backticks are Markdown in the issue body, not a command
           body="$(printf 'The published API specs no longer match spec/spec-lock.json.\n\n```\n%s\n```\n\nRun `python3 tools/spec_sync.py`, review the diff, and triage SDK changes.' "$(cat drift.txt)")"
           if [ -n "$existing" ]; then

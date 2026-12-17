@@ -24,7 +24,8 @@ export interface RequestOptions {
 /**
  * Per-call options for the calls that send an `Idempotency-Key`: `textToSpeech.generate`,
  * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
- * `soundCleaning.clean` and `agents.sessions.start`.
+ * `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+ * `tools.createWebhook` and `tools.createOpenApi`.
  */
 export interface IdempotentRequestOptions extends RequestOptions {
   /**
@@ -179,7 +180,7 @@ export interface ClientToolParameter {
   required?: boolean;
   /** The allowed values, for type `enum`. */
   enum_values?: readonly string[];
-  /** A fixed value the model never chooses; may use `{{ variable }}`. Note: the agent doesn't send fixed values to the app yet. */
+  /** A fixed value the model never chooses; may use `{{ variable }}`. The agent doesn't send a fixed value to the app. */
   value?: string;
 }
 

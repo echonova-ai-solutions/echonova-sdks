@@ -118,7 +118,7 @@ The token is secret: send it only to the app that joins. `hangUp` then only leav
 
 | Event | When |
 | --- | --- |
-| `UserTranscript` | The user's speech, as the agent transcribed it. Partial updates repeat the whole text with the same `segmentId` until `isFinal`. |
+| `UserTranscript` | The user's speech, as the agent transcribed it. Partial updates repeat the whole text with the same `segmentId` until `isFinal`. Only the agent's transcripts are used: one from any other participant in the room is ignored, even if it names the user's microphone. |
 | `AgentTranscript` | What the agent says, the same way. |
 | `AgentStateChanged` | The agent is `initializing`, `idle`, `listening`, `thinking` or `speaking`. |
 | `AgentReady` | The agent joined and its session started, before the greeting. |

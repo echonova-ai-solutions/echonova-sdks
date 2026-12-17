@@ -10,6 +10,7 @@ import pytest
 from echonova_proxy.routes import (
     JOB_CREATING_ROUTES,
     REST_ROUTES,
+    SESSION_LIST_ROUTE,
     SESSION_START_ROUTE,
     STREAM_ROUTES,
     StartRefused,
@@ -20,9 +21,10 @@ from echonova_proxy.routes import (
     product_of,
     session_id_of,
     session_job_id,
+    session_list,
     session_start_body,
 )
-from echonova_proxy.tokens import mint_stream_token, verify_stream_token
+from echonova_proxy.tokens import StreamTokenLedger, mint_stream_token, verify_stream_token
 
 SPEC = Path(__file__).resolve().parents[3] / "spec"
 needs_spec = pytest.mark.skipif(not (SPEC / "openapi.json").exists(), reason="run inside the SDK repo (needs spec/)")
@@ -34,6 +36,7 @@ JOB_LISTS = {("GET", "/v1/text-to-speech/jobs"), ("GET", "/v1/speech-to-text/job
 
 AGENT_SESSIONS = {
     ("POST", "/v1/agents/{agentId}/sessions"),
+    ("GET", "/v1/agents/{agentId}/sessions"),
     ("GET", "/v1/agents/{agentId}/sessions/{sessionId}"),
     ("POST", "/v1/agents/{agentId}/sessions/{sessionId}/end"),
 }
@@ -52,7 +55,7 @@ def test_rest_allow_list_is_the_speech_routes_without_the_job_lists_and_the_agen
     assert speech >= JOB_LISTS
     assert operations >= AGENT_SESSIONS
     assert set(REST_ROUTES) == (speech - JOB_LISTS) | AGENT_SESSIONS
-    assert len(REST_ROUTES) == 16
+    assert len(REST_ROUTES) == 17
     # Everything else in the spec stays server-side only: widget tickets, which your backend mints
     # for a visitor, and the agent-management API, which only your backend uses.
     management = ("/v1/agents", "/v1/agent-voices", "/v1/tools", "/v1/secrets", "/v1/auth-connections", "/v1/llm/")
@@ -67,8 +70,7 @@ def test_rest_allow_list_is_the_speech_routes_without_the_job_lists_and_the_agen
 def test_stream_allow_list_matches_the_asyncapi_channels_and_their_query() -> None:
     spec = json.loads((SPEC / "asyncapi.json").read_text(encoding="utf-8"))
     channels = {c["address"]: c for c in spec["channels"].values()}
-    not_in_the_sdks_yet = {"/v1/speech-to-text/stream/live"}
-    assert set(STREAM_ROUTES) == set(channels) - not_in_the_sdks_yet
+    assert set(STREAM_ROUTES) == set(channels)
     for address, params in STREAM_ROUTES.items():
         query = channels[address].get("bindings", {}).get("ws", {}).get("query", {}).get("properties", {})
         assert set(params) == set(query)
@@ -112,9 +114,16 @@ def test_wrong_method_reports_the_allowed_ones() -> None:
 
 def test_stream_token_round_trip_and_shared_vector() -> None:
     # The Express proxy's tests check the same vector: both proxies accept each other's tokens.
-    token = mint_stream_token("user-42", b"vector-secret", 60, now=1_700_000_000)
-    assert token == "dXNlci00Mg.1700000060.Ezl3zLWTzcJfGhuqAcZyIvWhytL4KhcAwd-1sBKasUg"
+    token = mint_stream_token("user-42", b"vector-secret", 60, now=1_700_000_000, nonce=bytes([7]) * 16)
+    assert token == "dXNlci00Mg.1700000060.BwcHBwcHBwcHBwcHBwcHBw.Wlg781opyFEiH1sS1tJOjeJ0ppz3EQtZNQJLUDb82jo"
     assert verify_stream_token(token, b"vector-secret", now=1_700_000_059) == "user-42"
+    # The old three-part format (no nonce) is refused: such a token could be used more than once.
+    old = "dXNlci00Mg.1700000060.Ezl3zLWTzcJfGhuqAcZyIvWhytL4KhcAwd-1sBKasUg"
+    assert verify_stream_token(old, b"vector-secret", now=0) is None
+    # The ledger hands out the user once; a second use of the same token is refused.
+    ledger = StreamTokenLedger()
+    assert ledger.redeem(token, b"vector-secret", now=1_700_000_001) == "user-42"
+    assert ledger.redeem(token, b"vector-secret", now=1_700_000_001) is None
     assert verify_stream_token(token, b"vector-secret", now=1_700_000_060) is None  # expired
     assert verify_stream_token(token, b"other-secret", now=1_700_000_000) is None  # forged
     assert verify_stream_token(token.replace("dXNlci00Mg", "dXNlci00Mw"), b"vector-secret", now=0) is None
@@ -162,7 +171,9 @@ def test_agent_session_routes_name_their_agent_and_session() -> None:
     assert agent_id_of("/v1/text-to-speech/sync", "/v1/text-to-speech/sync") is None
     # Other agent routes (the agent-management API) are not forwarded.
     assert match_rest("GET", "/v1/agents/agt_1").allowed == ()
-    assert match_rest("GET", "/v1/agents/agt_1/sessions").allowed == ("POST",)
+    assert match_rest("PUT", "/v1/agents/agt_1/sessions").allowed == ("POST", "GET")
+    assert ("GET", match_rest("GET", "/v1/agents/agt_1/sessions").template) == SESSION_LIST_ROUTE
+    assert agent_id_of(SESSION_LIST_ROUTE[1], "/v1/agents/agt_1/sessions") == "agt_1"
     assert match_rest("POST", "/v1/agents/..%2Fx/sessions").allowed == ()
 
 
@@ -197,3 +208,10 @@ def test_a_start_body_apps_may_not_send_is_refused(body: bytes, message: str) ->
     with pytest.raises(StartRefused) as refused:
         session_start_body(body)
     assert str(refused.value) == message
+
+
+def test_a_session_list_is_read_only_in_the_shape_the_api_answers() -> None:
+    answer = {"data": [{"id": "ses_1"}], "success": True, "statusCode": 200, "errorMessage": None}
+    assert session_list(json.dumps(answer).encode()) == (answer, [{"id": "ses_1"}])
+    for body in (b"", b"not json", b"[]", b'{"data":null}', b'{"data":{"id":"ses_1"}}', b'"ses_1"'):
+        assert session_list(body) is None, body

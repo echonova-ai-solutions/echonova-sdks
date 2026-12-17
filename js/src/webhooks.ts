@@ -17,6 +17,7 @@
 import { header, type HeadersLike } from './core/envelope.js';
 import { parseFloatStrict, roundHalfEven, strip } from './core/text.js';
 import { WebhookVerificationError } from './errors.js';
+import type { Message } from './types/agent-models.js';
 import type { AgentSessionEndReason } from './types/models.js';
 
 export const DEFAULT_TOLERANCE_SECONDS = 300;
@@ -129,6 +130,11 @@ export interface AgentTranscriptReady {
   readonly channel: string | null;
   /** An API address, returned in pages: send your API key with it. */
   readonly transcriptUrl: string;
+  /**
+   * The messages `agents.conversations.transcript` returns. `null` when the body has none: it is
+   * sent only when the transcript's JSON is at most 256 KiB, so read `transcriptUrl` then.
+   */
+  readonly transcript: Message[] | null;
   readonly recordingAvailable: boolean;
   readonly timestamp: number;
   readonly raw: Raw;
@@ -179,6 +185,8 @@ export interface VerifyWebhookOptions {
 }
 
 const MAX_TIMESTAMP_LENGTH = 15;
+/** v1 entries in `webhook-signature`; the gateway sends one per active secret. */
+const MAX_SIGNATURES = 10;
 const SECRET_PREFIX = 'whsec_';
 
 const encoder = new TextEncoder();
@@ -281,9 +289,12 @@ export async function verifyWebhook(
   message.set(prefix);
   message.set(body, prefix.length);
   // One `v1,<base64>` per secret the gateway signed with, space-separated; other versions are ignored.
-  const signatures = signatureHeader
-    .split(/\s+/)
-    .filter((entry) => entry.startsWith('v1,'))
+  const entries = signatureHeader.split(/\s+/).filter((entry) => entry.startsWith('v1,'));
+  // Refused before any HMAC, so a long header can't multiply the work done on an unauthenticated request.
+  if (entries.length > MAX_SIGNATURES) {
+    throw new WebhookVerificationError('webhook-signature has too many signatures', { reason: 'signature' });
+  }
+  const signatures = entries
     .map((entry) => base64ToBytes(entry.slice(3)))
     .filter((bytes): bytes is Uint8Array<ArrayBuffer> => bytes !== null && bytes.length === 32);
   // Check every key (no early exit), like a constant-time comparison would.
@@ -308,6 +319,11 @@ function parseEvent(name: string, data: unknown, timestamp: number, webhookId: s
     return Object.freeze({ type: 'unknown', event: name, timestamp, raw: data, webhookId, dedupeKey: webhookId });
   }
   const raw = data as Raw;
+  // The body's type is signed; the header's name isn't. Older deliveries have no type and get shape checks only.
+  const typed = Object.prototype.hasOwnProperty.call(raw, 'type');
+  if ((typeof raw['type'] === 'string' || (typed && TYPED_WHEN_PRESENT.has(name))) && raw['type'] !== name) {
+    throw new WebhookVerificationError(`webhook payload is not a ${name} event`, { reason: 'payload' });
+  }
   switch (name) {
     case 'job.completed': {
       const jobId = requiredStr(raw, 'jobId');
@@ -316,6 +332,7 @@ function parseEvent(name: string, data: unknown, timestamp: number, webhookId: s
       // completion (for example a job.failed body sent under this event name).
       if (service === 'tts') requiredStr(raw, 'audioUrl');
       else if (service === 'stt') requiredStr(raw, 'transcription');
+      if (!typed) refusePresent(raw, 'error'); // only job.failed carries an error
       const terminology = raw['terminology'];
       return Object.freeze({
         type: 'job.completed',
@@ -340,6 +357,7 @@ function parseEvent(name: string, data: unknown, timestamp: number, webhookId: s
     case 'job.failed': {
       // A failed job has no result. With one, the body may be a job.completed sent under this event name.
       refuseKeys(raw, ['audioUrl', 'transcription']);
+      if (!typed) refusePresent(raw, 'durationSeconds'); // only job.completed carries a duration
       const jobId = requiredStr(raw, 'jobId');
       return Object.freeze({
         type: 'job.failed',
@@ -419,6 +437,7 @@ function parseEvent(name: string, data: unknown, timestamp: number, webhookId: s
         agentId: requiredStr(fields, 'agent_id'),
         channel: str(fields['channel']),
         transcriptUrl: requiredStr(fields, 'transcript_url'),
+        transcript: transcriptOf(fields['transcript']),
         recordingAvailable: fields['recording_available'] === true,
         timestamp,
         raw,
@@ -434,6 +453,8 @@ function parseEvent(name: string, data: unknown, timestamp: number, webhookId: s
       return Object.freeze({ type: 'unknown', event: name, timestamp, raw, webhookId, dedupeKey: webhookId });
   }
 }
+
+const TYPED_WHEN_PRESENT: ReadonlySet<string> = new Set(['job.completed', 'job.failed', 'spending.warning', 'spending.exhausted']);
 
 /** The fields of an event that names itself in its body. The name there is signed; the header's isn't. */
 function eventData(raw: Raw, name: string): Raw {
@@ -468,6 +489,22 @@ function refuseKeys(data: Raw, keys: readonly string[]): void {
       throw new WebhookVerificationError(`webhook payload has an unexpected ${key}`, { reason: 'payload' });
     }
   }
+}
+
+/** Refuses a body that has this key at all, even as null. */
+function refusePresent(data: Raw, key: string): void {
+  if (Object.prototype.hasOwnProperty.call(data, key)) {
+    throw new WebhookVerificationError(`webhook payload has an unexpected ${key}`, { reason: 'payload' });
+  }
+}
+
+/** A list counts as a transcript; anything else is absent. An item without a string `id` is skipped. */
+function transcriptOf(value: unknown): Message[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter(
+    (item): item is Message =>
+      typeof item === 'object' && item !== null && !Array.isArray(item) && typeof (item as { id?: unknown }).id === 'string',
+  );
 }
 
 function str(value: unknown): string | null {

@@ -190,13 +190,15 @@ class TtsJobs(SyncResource):
         return result
 
     @overload
-    def download(self, job_id: JobRef, to: None = None) -> bytes: ...
+    def download(self, job_id: JobRef, to: None = None, *, overwrite: bool = False) -> bytes: ...
     @overload
-    def download(self, job_id: JobRef, to: str | os.PathLike[str]) -> Path: ...
-    def download(self, job_id: JobRef, to: str | os.PathLike[str] | None = None) -> bytes | Path:
+    def download(self, job_id: JobRef, to: str | os.PathLike[str], *, overwrite: bool = False) -> Path: ...
+    def download(
+        self, job_id: JobRef, to: str | os.PathLike[str] | None = None, *, overwrite: bool = False
+    ) -> bytes | Path:
         """Get the job for a fresh link, then download its WAV audio (to a file, or as bytes)."""
         url = _audio_url(self.get(job_id))
-        return self._client.download(url, to=to)
+        return self._client.download(url, to=to, overwrite=overwrite)
 
     def find_candidates(self, sent_at: datetime, *, text: str | None = None) -> builtins.list[TtsJob]:
         """Jobs that may have come from a request whose response was lost.
@@ -409,13 +411,15 @@ class AsyncTtsJobs(AsyncResource):
         return result
 
     @overload
-    async def download(self, job_id: JobRef, to: None = None) -> bytes: ...
+    async def download(self, job_id: JobRef, to: None = None, *, overwrite: bool = False) -> bytes: ...
     @overload
-    async def download(self, job_id: JobRef, to: str | os.PathLike[str]) -> Path: ...
-    async def download(self, job_id: JobRef, to: str | os.PathLike[str] | None = None) -> bytes | Path:
+    async def download(self, job_id: JobRef, to: str | os.PathLike[str], *, overwrite: bool = False) -> Path: ...
+    async def download(
+        self, job_id: JobRef, to: str | os.PathLike[str] | None = None, *, overwrite: bool = False
+    ) -> bytes | Path:
         """Get the job for a fresh link, then download its WAV audio (to a file, or as bytes)."""
         url = _audio_url(await self.get(job_id))
-        return await self._client.download(url, to=to)
+        return await self._client.download(url, to=to, overwrite=overwrite)
 
     async def find_candidates(self, sent_at: datetime, *, text: str | None = None) -> builtins.list[TtsJob]:
         """Jobs that may have come from a request whose response was lost.

@@ -24,8 +24,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
 
+from ._core._envelope import MalformedEnvelopeError
 from .errors import WebhookVerificationError
 from .types._base import to_datetime
+from .types.agent_models import Message
 
 __all__ = [
     "DEFAULT_TOLERANCE_SECONDS",
@@ -49,6 +51,7 @@ TIMESTAMP_HEADER = "webhook-timestamp"
 SIGNATURE_HEADER = "webhook-signature"
 SECRET_PREFIX = "whsec_"  # noqa: S105 - the prefix of every signing secret, not a secret
 MAX_TIMESTAMP_DIGITS = 15  # Unix seconds have 10 digits for centuries; a longer value is refused before int()
+MAX_SIGNATURES = 10  # v1 entries in webhook-signature; the gateway sends one per active secret
 
 
 class HeadersLike(Protocol):
@@ -172,6 +175,9 @@ class AgentTranscriptReady:
     timestamp: int
     raw: dict[str, Any]
     webhook_id: str
+    # The messages ``agents.conversations.transcript`` returns. None when the body has none: it is sent only when
+    # the transcript's JSON is at most 256 KiB, so read ``transcript_url`` then.
+    transcript: tuple[Message, ...] | None = None
     event: str = "session.transcript_ready"
 
     @property
@@ -268,7 +274,11 @@ def verify(
     webhook_id = webhook_id.strip()
     message = webhook_id.encode("utf-8") + b"." + timestamp_text.encode("ascii") + b"." + body
     # One "v1,<base64>" per secret the gateway signed with, space-separated; other versions are ignored.
-    received = [entry[3:].encode("ascii") for entry in signature.split() if entry.startswith("v1,") and entry.isascii()]
+    entries = [entry for entry in signature.split() if entry.startswith("v1,")]
+    # Refused before any HMAC, so a long header can't multiply the work done on an unauthenticated request.
+    if len(entries) > MAX_SIGNATURES:
+        raise WebhookVerificationError("webhook-signature has too many signatures", reason="signature")
+    received = [entry[3:].encode("ascii") for entry in entries if entry.isascii()]
     valid = False
     for key in keys:
         expected = base64.b64encode(hmac.new(key, message, hashlib.sha256).digest())
@@ -313,6 +323,10 @@ def _header(headers: HeadersLike, name: str) -> str | None:
 def _parse_event(name: str, data: Any, timestamp: int, webhook_id: str) -> WebhookEvent:
     if not isinstance(data, dict):
         return UnknownEvent(event=name, timestamp=timestamp, raw=data, webhook_id=webhook_id)
+    typed = "type" in data
+    if (isinstance(data.get("type"), str) or (typed and name in _TYPED_WHEN_PRESENT)) and data["type"] != name:
+        # The body's type is signed; the header's name isn't. Older deliveries have no type and get shape checks only.
+        raise WebhookVerificationError(f"webhook payload is not a {name} event", reason="payload")
     if name == "job.completed":
         job_id = _required_str(data, "jobId")
         service = _required_str(data, "service")
@@ -321,6 +335,8 @@ def _parse_event(name: str, data: Any, timestamp: int, webhook_id: str) -> Webho
             _required_str(data, "audioUrl")
         elif service == "stt":
             _required_str(data, "transcription")
+        if not typed:
+            _refuse_present(data, "error")  # only job.failed carries an error
         return JobCompleted(
             job_id=job_id,
             api_key_id=_str(data.get("apiKeyId")),
@@ -337,6 +353,8 @@ def _parse_event(name: str, data: Any, timestamp: int, webhook_id: str) -> Webho
     if name == "job.failed":
         # A failed job has no result. With one, the body may be a job.completed sent under this event name.
         _refuse_keys(data, ("audioUrl", "transcription"))
+        if not typed:
+            _refuse_present(data, "durationSeconds")  # only job.completed carries a duration
         return JobFailed(
             job_id=_required_str(data, "jobId"),
             api_key_id=_str(data.get("apiKeyId")),
@@ -399,11 +417,30 @@ def _parse_event(name: str, data: Any, timestamp: int, webhook_id: str) -> Webho
             timestamp=timestamp,
             raw=data,
             webhook_id=webhook_id,
+            transcript=_transcript(fields.get("transcript")),
         )
     if name == "webhook.test":
         message = _str(_event_data(data, name).get("message"))
         return WebhookTest(message=message, timestamp=timestamp, raw=data, webhook_id=webhook_id)
     return UnknownEvent(event=name, timestamp=timestamp, raw=data, webhook_id=webhook_id)
+
+
+_TYPED_WHEN_PRESENT = frozenset({"job.completed", "job.failed", "spending.warning", "spending.exhausted"})
+
+
+def _transcript(value: Any) -> tuple[Message, ...] | None:
+    """A list is the transcript; anything else is absent. An item that is not a message is skipped."""
+    if not isinstance(value, list):
+        return None
+    messages = []
+    for item in value:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue  # an item without a string id is skipped
+        try:
+            messages.append(Message._from_json(item))
+        except (MalformedEnvelopeError, ValueError, TypeError):
+            continue
+    return tuple(messages)
 
 
 def _event_data(data: dict[str, Any], name: str) -> dict[str, Any]:
@@ -434,6 +471,12 @@ def _refuse_keys(data: dict[str, Any], keys: tuple[str, ...]) -> None:
         value = data.get(key)
         if isinstance(value, str) and value:
             raise WebhookVerificationError(f"webhook payload has an unexpected {key}", reason="payload")
+
+
+def _refuse_present(data: dict[str, Any], key: str) -> None:
+    """Refuses a body that has this key at all, even as null."""
+    if key in data:
+        raise WebhookVerificationError(f"webhook payload has an unexpected {key}", reason="payload")
 
 
 def _str(value: Any) -> str | None:

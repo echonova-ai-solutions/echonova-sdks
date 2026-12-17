@@ -746,202 +746,1449 @@
     "V1AgentsController_listAgents": {
       "method": "GET",
       "path": "/v1/agents",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.list",
+        "ts": "agents.list",
+        "dart": "agents.list"
+      },
+      "params": [
+        {
+          "api": "offset",
+          "in": "query",
+          "required": false,
+          "python": "offset",
+          "ts": "offset",
+          "dart": "offset"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        },
+        {
+          "api": "status",
+          "in": "query",
+          "required": false,
+          "python": "status",
+          "ts": "status",
+          "dart": "status"
+        },
+        {
+          "api": "q",
+          "in": "query",
+          "required": false,
+          "python": "q",
+          "ts": "q",
+          "dart": "q"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_createAgent": {
       "method": "POST",
       "path": "/v1/agents",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.create",
+        "ts": "agents.create",
+        "dart": "agents.create"
+      },
+      "params": [
+        {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "description",
+          "in": "json",
+          "required": false,
+          "python": "description",
+          "ts": "description",
+          "dart": "description"
+        },
+        {
+          "api": "systemPrompt",
+          "in": "json",
+          "required": true,
+          "python": "system_prompt",
+          "ts": "systemPrompt",
+          "dart": "systemPrompt"
+        },
+        {
+          "api": "firstMessage",
+          "in": "json",
+          "required": false,
+          "python": "first_message",
+          "ts": "firstMessage",
+          "dart": "firstMessage"
+        },
+        {
+          "api": "variables",
+          "in": "json",
+          "required": false,
+          "python": "variables",
+          "ts": "variables",
+          "dart": "variables"
+        },
+        {
+          "api": "voices",
+          "in": "json",
+          "required": true,
+          "python": "voices",
+          "ts": "voices",
+          "dart": "voices"
+        },
+        {
+          "api": "llmModel",
+          "in": "json",
+          "required": true,
+          "python": "llm_model",
+          "ts": "llmModel",
+          "dart": "llmModel"
+        }
+      ],
+      "idempotency_key": true
     },
     "V1AgentsController_compareAgents": {
       "method": "GET",
       "path": "/v1/agents/compare",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.compare",
+        "ts": "agents.compare",
+        "dart": "agents.compare"
+      },
+      "params": [
+        {
+          "api": "ids",
+          "in": "query",
+          "required": true,
+          "python": "ids",
+          "ts": "ids",
+          "dart": "ids"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_getAgent": {
       "method": "GET",
       "path": "/v1/agents/{agentId}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.get",
+        "ts": "agents.get",
+        "dart": "agents.get"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_updateAgent": {
       "method": "PATCH",
       "path": "/v1/agents/{agentId}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.update",
+        "ts": "agents.update",
+        "dart": "agents.update"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": false,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "description",
+          "in": "json",
+          "required": false,
+          "python": "description",
+          "ts": "description",
+          "dart": "description"
+        },
+        {
+          "api": "systemPrompt",
+          "in": "json",
+          "required": false,
+          "python": "system_prompt",
+          "ts": "systemPrompt",
+          "dart": "systemPrompt"
+        },
+        {
+          "api": "firstMessage",
+          "in": "json",
+          "required": false,
+          "python": "first_message",
+          "ts": "firstMessage",
+          "dart": "firstMessage"
+        },
+        {
+          "api": "greetingMode",
+          "in": "json",
+          "required": false,
+          "python": "greeting_mode",
+          "ts": "greetingMode",
+          "dart": "greetingMode"
+        },
+        {
+          "api": "variables",
+          "in": "json",
+          "required": false,
+          "python": "variables",
+          "ts": "variables",
+          "dart": "variables"
+        },
+        {
+          "api": "voices",
+          "in": "json",
+          "required": false,
+          "python": "voices",
+          "ts": "voices",
+          "dart": "voices"
+        },
+        {
+          "api": "llmModel",
+          "in": "json",
+          "required": false,
+          "python": "llm_model",
+          "ts": "llmModel",
+          "dart": "llmModel"
+        },
+        {
+          "api": "llmTemperature",
+          "in": "json",
+          "required": false,
+          "python": "llm_temperature",
+          "ts": "llmTemperature",
+          "dart": "llmTemperature"
+        },
+        {
+          "api": "llmReasoningEffort",
+          "in": "json",
+          "required": false,
+          "python": "llm_reasoning_effort",
+          "ts": "llmReasoningEffort",
+          "dart": "llmReasoningEffort"
+        },
+        {
+          "api": "settings",
+          "in": "json",
+          "required": false,
+          "python": "settings",
+          "ts": "settings",
+          "dart": "settings"
+        },
+        {
+          "api": "rag",
+          "in": "json",
+          "required": false,
+          "python": "rag",
+          "ts": "rag",
+          "dart": "rag"
+        },
+        {
+          "api": "dbTools",
+          "in": "json",
+          "required": false,
+          "python": "db_tools",
+          "ts": "dbTools",
+          "dart": "dbTools"
+        },
+        {
+          "api": "soundTags",
+          "in": "json",
+          "required": false,
+          "python": "sound_tags",
+          "ts": "soundTags",
+          "dart": "soundTags"
+        },
+        {
+          "api": "fillers",
+          "in": "json",
+          "required": false,
+          "python": "fillers",
+          "ts": "fillers",
+          "dart": "fillers"
+        },
+        {
+          "api": "interruption",
+          "in": "json",
+          "required": false,
+          "python": "interruption",
+          "ts": "interruption",
+          "dart": "interruption"
+        },
+        {
+          "api": "opening",
+          "in": "json",
+          "required": false,
+          "python": "opening",
+          "ts": "opening",
+          "dart": "opening"
+        },
+        {
+          "api": "variablesOnMissing",
+          "in": "json",
+          "required": false,
+          "python": "variables_on_missing",
+          "ts": "variablesOnMissing",
+          "dart": "variablesOnMissing"
+        },
+        {
+          "api": "callsOffered",
+          "in": "json",
+          "required": false,
+          "python": "calls_offered",
+          "ts": "callsOffered",
+          "dart": "callsOffered"
+        },
+        {
+          "api": "avatar",
+          "in": "json",
+          "required": false,
+          "python": "avatar",
+          "ts": "avatar",
+          "dart": "avatar"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_listConversations": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/conversations",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.conversations.list",
+        "ts": "agents.conversations.list",
+        "dart": "agents.conversations.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "offset",
+          "in": "query",
+          "required": false,
+          "python": "offset",
+          "ts": "offset",
+          "dart": "offset"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_getConversation": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/conversations/{sessionId}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.conversations.get",
+        "ts": "agents.conversations.get",
+        "dart": "agents.conversations.get"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "sessionId",
+          "in": "path",
+          "required": true,
+          "python": "session_id",
+          "ts": "sessionId",
+          "dart": "sessionId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_getTranscript": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/conversations/{sessionId}/transcript",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.conversations.transcript",
+        "ts": "agents.conversations.transcript",
+        "dart": "agents.conversations.transcript"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "sessionId",
+          "in": "path",
+          "required": true,
+          "python": "session_id",
+          "ts": "sessionId",
+          "dart": "sessionId"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        },
+        {
+          "api": "before",
+          "in": "query",
+          "required": false,
+          "python": "before",
+          "ts": "before",
+          "dart": "before"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_getRecordingLink": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/conversations/{sessionId}/recording",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.conversations.recording",
+        "ts": "agents.conversations.recording",
+        "dart": "agents.conversations.recording"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "sessionId",
+          "in": "path",
+          "required": true,
+          "python": "session_id",
+          "ts": "sessionId",
+          "dart": "sessionId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_listKnowledge": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/knowledge",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.knowledge.list",
+        "ts": "agents.knowledge.list",
+        "dart": "agents.knowledge.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_getAgentTools": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/tools",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.tools.list",
+        "ts": "agents.tools.list",
+        "dart": "agents.tools.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_variableUsage": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/variable-usage",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.variables.usage",
+        "ts": "agents.variables.usage",
+        "dart": "agents.variables.usage"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_listTestRuns": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/test-runs",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.test_runs.list",
+        "ts": "agents.testRuns.list",
+        "dart": "agents.testRuns.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_getTestRun": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/test-runs/{testRunId}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.test_runs.get",
+        "ts": "agents.testRuns.get",
+        "dart": "agents.testRuns.get"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "testRunId",
+          "in": "path",
+          "required": true,
+          "python": "test_run_id",
+          "ts": "testRunId",
+          "dart": "testRunId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_getWidget": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/widget",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.widget.get",
+        "ts": "agents.widget.get",
+        "dart": "agents.widget.get"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_estimateLlm": {
       "method": "GET",
       "path": "/v1/llm/estimate",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "llm.estimate",
+        "ts": "llm.estimate",
+        "dart": "llm.estimate"
+      },
+      "params": [
+        {
+          "api": "model",
+          "in": "query",
+          "required": true,
+          "python": "model",
+          "ts": "model",
+          "dart": "model"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_listAgentVoices": {
       "method": "GET",
       "path": "/v1/agent-voices",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agent_voices.list",
+        "ts": "agentVoices.list",
+        "dart": "agentVoices.list"
+      },
+      "params": [
+        {
+          "api": "offset",
+          "in": "query",
+          "required": false,
+          "python": "offset",
+          "ts": "offset",
+          "dart": "offset"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        },
+        {
+          "api": "dialect",
+          "in": "query",
+          "required": false,
+          "python": "dialect",
+          "ts": "dialect",
+          "dart": "dialect"
+        },
+        {
+          "api": "gender",
+          "in": "query",
+          "required": false,
+          "python": "gender",
+          "ts": "gender",
+          "dart": "gender"
+        },
+        {
+          "api": "q",
+          "in": "query",
+          "required": false,
+          "python": "q",
+          "ts": "q",
+          "dart": "q"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsController_listLlmModels": {
       "method": "GET",
       "path": "/v1/llm/models",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "llm.models",
+        "ts": "llm.models",
+        "dart": "llm.models"
+      },
+      "params": [],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_renameVariable": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/variables/{name}/rename",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.variables.rename",
+        "ts": "agents.variables.rename",
+        "dart": "agents.variables.rename"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "name",
+          "in": "path",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "to",
+          "in": "json",
+          "required": true,
+          "python": "to",
+          "ts": "to",
+          "dart": "to"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_duplicateAgent": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/duplicate",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.duplicate",
+        "ts": "agents.duplicate",
+        "dart": "agents.duplicate"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": false,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        }
+      ],
+      "idempotency_key": true
     },
     "V1AgentsWriteController_archiveAgent": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/archive",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.archive",
+        "ts": "agents.archive",
+        "dart": "agents.archive"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_restoreAgent": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/restore",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.restore",
+        "ts": "agents.restore",
+        "dart": "agents.restore"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_attachTools": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/tools/attach",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.tools.attach",
+        "ts": "agents.tools.attach",
+        "dart": "agents.tools.attach"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "toolIds",
+          "in": "json",
+          "required": true,
+          "python": "tool_ids",
+          "ts": "toolIds",
+          "dart": "toolIds"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_setToolAssignments": {
       "method": "PUT",
       "path": "/v1/agents/{agentId}/tools/{toolId}/assignments",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.tools.set_assignments",
+        "ts": "agents.tools.setAssignments",
+        "dart": "agents.tools.setAssignments"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "toolId",
+          "in": "path",
+          "required": true,
+          "python": "tool_id",
+          "ts": "toolId",
+          "dart": "toolId"
+        },
+        {
+          "api": "assignments",
+          "in": "json",
+          "required": true,
+          "python": "assignments",
+          "ts": "assignments",
+          "dart": "assignments"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_detachTools": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/tools/detach",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.tools.detach",
+        "ts": "agents.tools.detach",
+        "dart": "agents.tools.detach"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "toolIds",
+          "in": "json",
+          "required": true,
+          "python": "tool_ids",
+          "ts": "toolIds",
+          "dart": "toolIds"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_addTextKnowledge": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/knowledge/text",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.knowledge.add_text",
+        "ts": "agents.knowledge.addText",
+        "dart": "agents.knowledge.addText"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "content",
+          "in": "json",
+          "required": true,
+          "python": "content",
+          "ts": "content",
+          "dart": "content"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_addWebKnowledge": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/knowledge/web",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.knowledge.add_web",
+        "ts": "agents.knowledge.addWeb",
+        "dart": "agents.knowledge.addWeb"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "url",
+          "in": "json",
+          "required": true,
+          "python": "url",
+          "ts": "url",
+          "dart": "url"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": false,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "type",
+          "in": "json",
+          "required": false,
+          "python": "type",
+          "ts": "type",
+          "dart": "type"
+        },
+        {
+          "api": "depth",
+          "in": "json",
+          "required": false,
+          "python": "depth",
+          "ts": "depth",
+          "dart": "depth"
+        },
+        {
+          "api": "maxUrls",
+          "in": "json",
+          "required": false,
+          "python": "max_urls",
+          "ts": "maxUrls",
+          "dart": "maxUrls"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentsWriteController_setRag": {
       "method": "PATCH",
       "path": "/v1/agents/{agentId}/rag",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.knowledge.set_rag",
+        "ts": "agents.knowledge.setRag",
+        "dart": "agents.knowledge.setRag"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "enabled",
+          "in": "json",
+          "required": true,
+          "python": "enabled",
+          "ts": "enabled",
+          "dart": "enabled"
+        },
+        {
+          "api": "topK",
+          "in": "json",
+          "required": false,
+          "python": "top_k",
+          "ts": "topK",
+          "dart": "topK"
+        },
+        {
+          "api": "minSimilarity",
+          "in": "json",
+          "required": false,
+          "python": "min_similarity",
+          "ts": "minSimilarity",
+          "dart": "minSimilarity"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentClientToolsController_list": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/client-tools",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.client_tools.list",
+        "ts": "agents.clientTools.list",
+        "dart": "agents.clientTools.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentClientToolsController_create": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/client-tools",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.client_tools.create",
+        "ts": "agents.clientTools.create",
+        "dart": "agents.clientTools.create"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "description",
+          "in": "json",
+          "required": true,
+          "python": "description",
+          "ts": "description",
+          "dart": "description"
+        },
+        {
+          "api": "parameters",
+          "in": "json",
+          "required": true,
+          "python": "parameters",
+          "ts": "parameters",
+          "dart": "parameters"
+        },
+        {
+          "api": "expectsResponse",
+          "in": "json",
+          "required": false,
+          "python": "expects_response",
+          "ts": "expectsResponse",
+          "dart": "expectsResponse"
+        },
+        {
+          "api": "timeoutSeconds",
+          "in": "json",
+          "required": false,
+          "python": "timeout_seconds",
+          "ts": "timeoutSeconds",
+          "dart": "timeoutSeconds"
+        },
+        {
+          "api": "assignments",
+          "in": "json",
+          "required": false,
+          "python": "assignments",
+          "ts": "assignments",
+          "dart": "assignments"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentClientToolsController_update": {
       "method": "PATCH",
       "path": "/v1/agents/{agentId}/client-tools/{name}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.client_tools.update",
+        "ts": "agents.clientTools.update",
+        "dart": "agents.clientTools.update"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "name",
+          "in": "path",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": false,
+          "python": "new_name",
+          "ts": "newName",
+          "dart": "newName"
+        },
+        {
+          "api": "description",
+          "in": "json",
+          "required": false,
+          "python": "description",
+          "ts": "description",
+          "dart": "description"
+        },
+        {
+          "api": "parameters",
+          "in": "json",
+          "required": false,
+          "python": "parameters",
+          "ts": "parameters",
+          "dart": "parameters"
+        },
+        {
+          "api": "expectsResponse",
+          "in": "json",
+          "required": false,
+          "python": "expects_response",
+          "ts": "expectsResponse",
+          "dart": "expectsResponse"
+        },
+        {
+          "api": "timeoutSeconds",
+          "in": "json",
+          "required": false,
+          "python": "timeout_seconds",
+          "ts": "timeoutSeconds",
+          "dart": "timeoutSeconds"
+        },
+        {
+          "api": "assignments",
+          "in": "json",
+          "required": false,
+          "python": "assignments",
+          "ts": "assignments",
+          "dart": "assignments"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentClientToolsController_remove": {
       "method": "DELETE",
       "path": "/v1/agents/{agentId}/client-tools/{name}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.client_tools.remove",
+        "ts": "agents.clientTools.remove",
+        "dart": "agents.clientTools.remove"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "name",
+          "in": "path",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1GreetingPresetsController_list": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/greeting-presets",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.greeting_presets.list",
+        "ts": "agents.greetingPresets.list",
+        "dart": "agents.greetingPresets.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1GreetingPresetsController_put": {
       "method": "PUT",
       "path": "/v1/agents/{agentId}/greeting-presets/{key}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.greeting_presets.put",
+        "ts": "agents.greetingPresets.put",
+        "dart": "agents.greetingPresets.put"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "key",
+          "in": "path",
+          "required": true,
+          "python": "key",
+          "ts": "key",
+          "dart": "key"
+        },
+        {
+          "api": "texts",
+          "in": "json",
+          "required": true,
+          "python": "texts",
+          "ts": "texts",
+          "dart": "texts"
+        },
+        {
+          "api": "isDefault",
+          "in": "json",
+          "required": false,
+          "python": "is_default",
+          "ts": "isDefault",
+          "dart": "isDefault"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1GreetingPresetsController_remove": {
       "method": "DELETE",
       "path": "/v1/agents/{agentId}/greeting-presets/{key}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.greeting_presets.remove",
+        "ts": "agents.greetingPresets.remove",
+        "dart": "agents.greetingPresets.remove"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "key",
+          "in": "path",
+          "required": true,
+          "python": "key",
+          "ts": "key",
+          "dart": "key"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentWorkflowController_get": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/workflow",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.workflow.get",
+        "ts": "agents.workflow.get",
+        "dart": "agents.workflow.get"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentWorkflowController_remove": {
       "method": "DELETE",
       "path": "/v1/agents/{agentId}/workflow",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.workflow.remove",
+        "ts": "agents.workflow.remove",
+        "dart": "agents.workflow.remove"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentWorkflowController_saveDraft": {
       "method": "PUT",
       "path": "/v1/agents/{agentId}/workflow/draft",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.workflow.save_draft",
+        "ts": "agents.workflow.saveDraft",
+        "dart": "agents.workflow.saveDraft"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "document",
+          "in": "json",
+          "required": true,
+          "python": "document",
+          "ts": "document",
+          "dart": "document"
+        },
+        {
+          "api": "revision",
+          "in": "json",
+          "required": true,
+          "python": "revision",
+          "ts": "revision",
+          "dart": "revision"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentWorkflowController_publish": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/workflow/publish",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.workflow.publish",
+        "ts": "agents.workflow.publish",
+        "dart": "agents.workflow.publish"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "revision",
+          "in": "json",
+          "required": true,
+          "python": "revision",
+          "ts": "revision",
+          "dart": "revision"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentWorkflowController_discard": {
       "method": "POST",
       "path": "/v1/agents/{agentId}/workflow/discard",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "agents.workflow.discard",
+        "ts": "agents.workflow.discard",
+        "dart": "agents.workflow.discard"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentSessionsController_startSession": {
       "method": "POST",
@@ -1130,37 +2377,270 @@
     "V1ToolsController_createWebhookTool": {
       "method": "POST",
       "path": "/v1/tools/webhook",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "tools.create_webhook",
+        "ts": "tools.createWebhook",
+        "dart": "tools.createWebhook"
+      },
+      "params": [
+        {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "description",
+          "in": "json",
+          "required": false,
+          "python": "description",
+          "ts": "description",
+          "dart": "description"
+        },
+        {
+          "api": "webhook",
+          "in": "json",
+          "required": true,
+          "python": "webhook",
+          "ts": "webhook",
+          "dart": "webhook"
+        }
+      ],
+      "idempotency_key": true
     },
     "V1ToolsController_previewOpenApiTool": {
       "method": "POST",
       "path": "/v1/tools/openapi/preview",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "tools.preview_openapi",
+        "ts": "tools.previewOpenApi",
+        "dart": "tools.previewOpenApi"
+      },
+      "params": [
+        {
+          "api": "spec",
+          "in": "json",
+          "required": false,
+          "python": "spec",
+          "ts": "spec",
+          "dart": "spec"
+        },
+        {
+          "api": "url",
+          "in": "json",
+          "required": false,
+          "python": "url",
+          "ts": "url",
+          "dart": "url"
+        },
+        {
+          "api": "baseUrlOverride",
+          "in": "json",
+          "required": false,
+          "python": "base_url_override",
+          "ts": "baseUrlOverride",
+          "dart": "baseUrlOverride"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1ToolsController_createOpenApiTool": {
       "method": "POST",
       "path": "/v1/tools/openapi",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "tools.create_openapi",
+        "ts": "tools.createOpenApi",
+        "dart": "tools.createOpenApi"
+      },
+      "params": [
+        {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
+        {
+          "api": "spec",
+          "in": "json",
+          "required": false,
+          "python": "spec",
+          "ts": "spec",
+          "dart": "spec"
+        },
+        {
+          "api": "url",
+          "in": "json",
+          "required": false,
+          "python": "url",
+          "ts": "url",
+          "dart": "url"
+        },
+        {
+          "api": "name",
+          "in": "json",
+          "required": true,
+          "python": "name",
+          "ts": "name",
+          "dart": "name"
+        },
+        {
+          "api": "description",
+          "in": "json",
+          "required": false,
+          "python": "description",
+          "ts": "description",
+          "dart": "description"
+        },
+        {
+          "api": "baseUrlOverride",
+          "in": "json",
+          "required": true,
+          "python": "base_url_override",
+          "ts": "baseUrlOverride",
+          "dart": "baseUrlOverride"
+        },
+        {
+          "api": "includeOperations",
+          "in": "json",
+          "required": false,
+          "python": "include_operations",
+          "ts": "includeOperations",
+          "dart": "includeOperations"
+        },
+        {
+          "api": "authConnectionId",
+          "in": "json",
+          "required": false,
+          "python": "auth_connection_id",
+          "ts": "authConnectionId",
+          "dart": "authConnectionId"
+        },
+        {
+          "api": "operationEdits",
+          "in": "json",
+          "required": false,
+          "python": "operation_edits",
+          "ts": "operationEdits",
+          "dart": "operationEdits"
+        }
+      ],
+      "idempotency_key": true
     },
     "V1ToolsController_listTools": {
       "method": "GET",
       "path": "/v1/tools",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "tools.list",
+        "ts": "tools.list",
+        "dart": "tools.list"
+      },
+      "params": [
+        {
+          "api": "offset",
+          "in": "query",
+          "required": false,
+          "python": "offset",
+          "ts": "offset",
+          "dart": "offset"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1ToolsController_getTool": {
       "method": "GET",
       "path": "/v1/tools/{toolId}",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "tools.get",
+        "ts": "tools.get",
+        "dart": "tools.get"
+      },
+      "params": [
+        {
+          "api": "toolId",
+          "in": "path",
+          "required": true,
+          "python": "tool_id",
+          "ts": "toolId",
+          "dart": "toolId"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1ToolsController_listSecrets": {
       "method": "GET",
       "path": "/v1/secrets",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "secrets.list",
+        "ts": "secrets.list",
+        "dart": "secrets.list"
+      },
+      "params": [
+        {
+          "api": "offset",
+          "in": "query",
+          "required": false,
+          "python": "offset",
+          "ts": "offset",
+          "dart": "offset"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1ToolsController_listAuthConnections": {
       "method": "GET",
       "path": "/v1/auth-connections",
-      "excluded": "agent-management API: planned for the 0.1.0 releases (ADR 0014)"
+      "sdk": {
+        "python": "auth_connections.list",
+        "ts": "authConnections.list",
+        "dart": "authConnections.list"
+      },
+      "params": [
+        {
+          "api": "offset",
+          "in": "query",
+          "required": false,
+          "python": "offset",
+          "ts": "offset",
+          "dart": "offset"
+        },
+        {
+          "api": "limit",
+          "in": "query",
+          "required": false,
+          "python": "limit",
+          "ts": "limit",
+          "dart": "limit"
+        }
+      ],
+      "idempotency_key": false
     }
   },
   "stream_query": [
@@ -1187,6 +2667,30 @@
       "python": "encoding",
       "ts": "encoding",
       "dart": "encoding"
+    },
+    {
+      "channel": "/v1/speech-to-text/stream/live",
+      "api": "sample_rate",
+      "required": true,
+      "python": "sample_rate",
+      "ts": "sampleRate",
+      "dart": "sampleRate"
+    },
+    {
+      "channel": "/v1/speech-to-text/stream/live",
+      "api": "language",
+      "required": false,
+      "python": "language",
+      "ts": "language",
+      "dart": "language"
+    },
+    {
+      "channel": "/v1/speech-to-text/stream/live",
+      "api": "encoding",
+      "required": false,
+      "python": "encoding",
+      "ts": "encoding",
+      "dart": "encoding"
     }
   ],
   "stream_messages": {
@@ -1201,10 +2705,14 @@
       "dart": "SttSession.endSegment"
     },
     "sttLiveEndSegment": {
-      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+      "python": "SttLiveSession.finish_sentence",
+      "ts": "SttLiveSession.finishSentence",
+      "dart": "SttLiveSession.finishSentence"
     },
     "sttTranscriptPartial": {
-      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+      "python": "PartialTranscript event",
+      "ts": "PartialTranscriptEvent",
+      "dart": "PartialTranscriptEvent"
     },
     "sttTerminology": {
       "python": "SttSession.set_terminology",
@@ -1227,10 +2735,14 @@
       "dart": "SttSession.sessionId / connect()"
     },
     "sttLiveSessionStarted": {
-      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+      "python": "SttLiveSession.session_id / connect_live()",
+      "ts": "SttLiveSession.sessionId / connectLive()",
+      "dart": "SttLiveSession.sessionId / connectLive()"
     },
     "sttLiveTranscript": {
-      "excluded": "added to the published spec on 2026-12-16; not in the SDKs yet"
+      "python": "Transcript event",
+      "ts": "TranscriptEvent",
+      "dart": "TranscriptEvent"
     },
     "sttTranscript": {
       "python": "Transcript event",

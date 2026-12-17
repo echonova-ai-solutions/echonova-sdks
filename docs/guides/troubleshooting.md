@@ -21,7 +21,7 @@ The API answers `401 Unauthorized` with the same message for every cause: the `A
 1. **Is the key reaching the process?** `ECHONOVA_API_KEY` must be set where the program runs: in the service's unit file, the container, or the CI secret, not only in your shell. If neither `api_key` nor the variable is set, the SDK raises `UsageError` before sending anything, so a `401` means *some* key was sent.
 2. **Is it the right key?** The portal lists each key by its first 8 characters. Print the same 8 characters of the key your program uses (never the whole key) and compare. A key belongs to one workspace.
 3. **Is the key enabled?** Check its **Status** under **Developers**, **API Keys**. A disabled key returns `401`, not `403`. A deleted key can't come back: create a new one.
-4. **Using proxy mode?** The `401` may come from your proxy: its user check rejected the session, or a stream token expired. The reference proxies answer `Unauthorized` too; their logs say which.
+4. **Using proxy mode?** The `401` may come from your proxy: its user check rejected the session, or a stream token expired or was already used (a stream token opens one stream). The reference proxies answer `Unauthorized` too; their logs say which.
 
 Rejected requests also count against a limit per IP address. Once it is reached, requests from that address get `429` for a while, whatever key they carry: fix the `401`s first.
 

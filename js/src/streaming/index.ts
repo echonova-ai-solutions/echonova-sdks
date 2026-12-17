@@ -2,7 +2,8 @@
  * Streaming: the Text to Speech and Speech to Text WebSockets.
  *
  * The client wires these factories into `client.textToSpeech.connect()` /
- * `speak()` and `client.speechToText.connect()` / `transcribeStream()`, with a
+ * `speak()`, `client.speechToText.connect()` / `transcribeStream()` and
+ * `client.speechToText.connectLive()` / `transcribeLive()`, with a
  * `StreamOptions` built from its own configuration. Nothing here is imported by
  * the REST code, and the `ws` package is loaded only when a stream opens.
  *
@@ -12,7 +13,7 @@
 import { abortReason } from '../runtime/ws-transport.js';
 import type { Audio } from './audio.js';
 import { resolveStreamOptions, type ResolvedStreamOptions, type StreamOptions } from './options.js';
-import { SttSession, type SttSessionInit } from './stt-session.js';
+import { SttLiveSession, SttSession, type SttLiveSessionInit, type SttSessionInit } from './stt-session.js';
 import { TtsSession } from './tts-session.js';
 import type { SynthesisOptions } from './types.js';
 
@@ -89,15 +90,48 @@ export async function connectStt(
   return session._start({ signal });
 }
 
-export { transcribeStream, reconnectReason, type TranscribeStreamOptions } from './transcribe.js';
+export interface ConnectSttLiveOptions extends SttLiveSessionInit {
+  /** Abort the connection attempt. */
+  signal?: AbortSignal | undefined;
+}
+
+/**
+ * Open a live Speech to Text stream. Resolves once the server has started the
+ * session; `sessionId` and `jobId` are then available.
+ */
+export async function connectSttLive(
+  options: StreamOptions | ResolvedStreamOptions,
+  init: ConnectSttLiveOptions,
+): Promise<SttLiveSession> {
+  const { signal, ...sessionInit } = init;
+  const session = new SttLiveSession(resolveStreamOptions(options), sessionInit);
+  return session._start({ signal });
+}
+
+export {
+  transcribeStream,
+  transcribeLive,
+  reconnectReason,
+  type TranscribeStreamOptions,
+  type TranscribeLiveOptions,
+} from './transcribe.js';
 export { TtsSession, Synthesis, type TtsSessionInit, type SpeakStreamOptions, type TextSource } from './tts-session.js';
-export { SttSession, DEFAULT_STOP_TIMEOUT, type AudioSource, type SttSessionInit } from './stt-session.js';
+export {
+  BaseSttSession,
+  SttSession,
+  SttLiveSession,
+  DEFAULT_STOP_TIMEOUT,
+  type AudioSource,
+  type SttSessionInit,
+  type SttLiveSessionInit,
+} from './stt-session.js';
 export type { SttState } from './stt-protocol.js';
 export { Audio, pcmToWav, wavHeader, parseWav, iterFrames, type WavHeaderOptions, type BytesLike } from './audio.js';
 export { PcmFramer, MAX_FRAME_BYTES } from './pcm-framer.js';
 export { chargeStateOf } from './stream-errors.js';
 export {
   DEFAULT_WS_BASE_URL,
+  STT_LIVE_PATH,
   STT_PATH,
   TTS_PATH,
   resolveStreamOptions,
@@ -114,6 +148,9 @@ export type { WsTransport, WsSocket, WsOpenRequest, WsHandlers } from '../runtim
 export type {
   AudioDropped,
   ChargeState,
+  LiveSttEvent,
+  PartialTranscript,
+  PartialTranscriptEvent,
   RawEvent,
   Reconnected,
   SegmentMark,
@@ -131,6 +168,7 @@ export type {
   TerminologySet,
   StreamTerminology,
   TranscribeEvent,
+  TranscribeLiveEvent,
   Transcript,
   UnknownStreamEvent,
 } from './types.js';

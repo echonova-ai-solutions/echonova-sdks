@@ -200,7 +200,11 @@ def cmd_audio(_: argparse.Namespace) -> None:
         response = rec.call(f"tts/sync_ok_{language}", "POST", "/v1/text-to-speech/sync",
                             json={"text": text, "voiceId": voices[language]}, expect=200)
         source = AUDIO / f"{language}.source.wav"
-        source.write_bytes(download.get(response.json()["data"]["audioUrl"]).raise_for_status().content)
+        try:
+            source.write_bytes(download.get(response.json()["data"]["audioUrl"]).raise_for_status().content)
+        except httpx.HTTPError as exc:
+            # httpx puts the signed link in its message, and this log is public: scrub it first.
+            sys.exit(f"could not download the {language} test audio: {Scrubber().text(str(exc))}")
         for ext, (args, _) in STT_FORMATS.items():
             target = AUDIO / f"{language}.{ext}"
             done = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(source), *args, str(target)],

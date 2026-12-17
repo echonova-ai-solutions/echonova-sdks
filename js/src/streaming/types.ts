@@ -156,6 +156,27 @@ export interface Transcript {
   readonly raw: RawEvent;
 }
 
+/**
+ * Live stream only: the sentence being spoken, about every half second. Replace
+ * the previous partial with it. `confirmed` words will not change; `tentative`
+ * ones may (show them greyed). Not charged, not saved; the finished sentence
+ * arrives as a `Transcript`.
+ */
+export interface PartialTranscript {
+  readonly type: 'transcript.partial';
+  readonly confirmed: string;
+  readonly tentative: string;
+  /** `ar` or `en`, once the language is known. */
+  readonly language: string | null;
+  /** Seconds of audio received for the current sentence. Not a timestamp. */
+  readonly audioSeconds: number;
+  readonly sessionId: string | null;
+  readonly raw: RawEvent;
+}
+
+/** The same as `PartialTranscript`, by the name the other SDKs use. */
+export type PartialTranscriptEvent = PartialTranscript;
+
 /** The server accepted a terminology frame. `active` is `false` when the terms were cleared. */
 export interface TerminologySet {
   readonly type: 'terminology.set';
@@ -199,7 +220,7 @@ export interface UnknownStreamEvent {
 }
 
 /**
- * `transcribeStream` opened a new session. `reason` is `rollover` for a planned
+ * `transcribeStream` (or `transcribeLive`) opened a new session. `reason` is `rollover` for a planned
  * handover before the session's time limit, or why the previous connection ended
  * (`connection_lost`, `server_restarting`, `upstream_error`, `session_expired`,
  * `max_duration` or `idle_timeout`).
@@ -212,7 +233,11 @@ export interface Reconnected {
   readonly attempt: number;
 }
 
-/** Segments that were cut but got no result before the connection dropped. Not transcribed, not charged. */
+/**
+ * Segments that were cut but got no result before the connection dropped. Not
+ * transcribed, not charged. On `transcribeLive`: speech older than the 30 s
+ * replay window that no final sentence covered.
+ */
 export interface AudioDropped {
   readonly type: 'audio.dropped';
   readonly segmentMarks: readonly SegmentMark[];
@@ -228,6 +253,12 @@ export type TranscribeEvent =
   | Reconnected
   | AudioDropped
   | UnknownStreamEvent;
+
+/** Events of a live session (`SttLiveSession`). */
+export type LiveSttEvent = PartialTranscript | Transcript | StreamErrorEvent | SessionEnded | SessionSaved | UnknownStreamEvent;
+
+/** Events of `transcribeLive`: those of `transcribeStream`, plus `PartialTranscript` (unless `partials: false`). */
+export type TranscribeLiveEvent = PartialTranscript | TranscribeEvent;
 
 /**
  * Terms for a Speech to Text stream: `{ keywords: [...], options?: {...} }`. Each

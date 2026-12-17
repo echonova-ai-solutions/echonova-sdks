@@ -440,3 +440,57 @@ def test_an_error_envelope_under_the_cap_keeps_its_message() -> None:
     with pytest.raises(NotFoundError) as caught:
         client.text_to_speech.jobs.get(JOB_ID)
     assert caught.value.error_message == "Job not found"
+
+
+def test_success_bodies_past_max_response_bytes_stop_and_raise() -> None:
+    from echonova import ProtocolError
+
+    body = _EndlessBody(b"{")
+    recorder = Recorder(lambda r: httpx.Response(200, content=body.chunks()))
+    client = make_client(recorder, max_response_bytes=10_000)
+    with pytest.raises(ProtocolError, match="max_response_bytes") as caught:
+        client.text_to_speech.jobs.get(JOB_ID)
+    assert caught.value.rule == "response_too_large"
+    assert caught.value.status_code == 200
+    assert caught.value.raw_body is None
+    assert body.pulled <= 11  # stopped reading at the cap
+    assert len(recorder.requests) == 1  # a body that is too large is not retried
+
+
+def test_a_declared_success_length_past_max_response_bytes_is_not_read() -> None:
+    from echonova import ProtocolError
+
+    body = _EndlessBody()
+    client = make_client(
+        lambda r: httpx.Response(200, content=body.chunks(), headers={"Content-Length": str(1024 * 1024)}),
+        max_response_bytes=10_000,
+    )
+    with pytest.raises(ProtocolError, match="max_response_bytes"):
+        client.text_to_speech.jobs.get(JOB_ID)
+    assert body.pulled == 0
+
+
+def test_a_post_whose_answer_is_too_large_may_have_run_and_keeps_its_key() -> None:
+    from echonova import ProtocolError
+
+    body = _EndlessBody()
+    client = make_client(lambda r: httpx.Response(200, content=body.chunks()), max_response_bytes=10_000)
+    with pytest.raises(ProtocolError) as caught:
+        client.text_to_speech.jobs.create(text="hi", voice_id="v1", idempotency_key="key-1")
+    assert caught.value.may_have_executed is True
+    assert caught.value.idempotency_key == "key-1"
+
+
+def test_async_success_bodies_past_max_response_bytes() -> None:
+    from echonova import ProtocolError
+
+    body = _EndlessBody()
+    client = make_async_client(lambda r: httpx.Response(200, content=body.achunks()), max_response_bytes=10_000)
+    with pytest.raises(ProtocolError, match="max_response_bytes"):
+        asyncio.run(client.text_to_speech.jobs.get(JOB_ID))
+    assert body.pulled <= 11
+
+
+def test_success_bodies_under_max_response_bytes_are_read_whole() -> None:
+    client = make_client(job_handler, max_response_bytes=10_000)
+    assert client.text_to_speech.jobs.get(JOB_ID).id == JOB_ID

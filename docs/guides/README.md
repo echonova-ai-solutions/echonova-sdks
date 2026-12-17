@@ -15,6 +15,7 @@ Task-oriented guides for the official EchoNova SDKs: Python, TypeScript / JavaSc
 - [Jobs](jobs.md): async jobs, `wait()`, listing, downloads and deleting.
 - [Streaming](streaming.md): low-latency speech and live transcription over WebSockets.
 - [Agents and widgets](agents-and-widgets.md): live agent sessions and website widget tickets, from your server.
+- [Managing agents](agent-management.md): create agents, and manage their knowledge, tools, workflow, client tools and conversations.
 
 ## Building for production
 

@@ -1,5 +1,5 @@
-/// Request parameters with structure: terminology, widget visitors and what
-/// an agent session starts with.
+/// Request parameters with structure: terminology, widget visitors, what
+/// an agent session starts with, and agent settings.
 library;
 
 import 'dart:convert';
@@ -192,8 +192,8 @@ final class ClientToolParameter {
   }) : value = null;
 
   /// Creates an argument whose [value] is fixed: the model never chooses it.
-  /// It may use `{{ variable }}`. Note: the agent doesn't send fixed values to
-  /// the app yet.
+  /// It may use `{{ variable }}`. The agent doesn't send a fixed value to the
+  /// app.
   const ClientToolParameter.fixed(
     this.name,
     String this.value, {
@@ -275,3 +275,286 @@ final class ClientToolSpec {
   @override
   String toString() => 'ClientToolSpec($name)';
 }
+
+// --- Agent management ---------------------------------------------------------
+
+/// A voice the agent speaks with, as the API's JSON: `voiceId` (from
+/// `agentVoices.list`) and `language` (`ar` or `en`), and optionally
+/// `isDefault`, `speed`, `cfg`, `numSteps`, `tashkeel` and `expressiveness`.
+/// Mark at most one `isDefault`; with none marked, the first voice is the
+/// default.
+typedef AgentVoiceInput = Map<String, Object?>;
+
+/// A dynamic variable, as the API's JSON: `name`, `kind` (`input`, `state`
+/// or `secret`) and `type` (`string`, `number`, `boolean` or `enum`), and
+/// optionally `enumValues`, `required`, `default` and `description`.
+typedef AgentVariableInput = Map<String, Object?>;
+
+/// When the agent answers: `enabled`, `startMinute` and `endMinute`
+/// (minutes after local midnight). Send all three.
+typedef WorkingHoursInput = Map<String, Object?>;
+
+/// Limits on voice calls: `maxDurationSeconds`, `idleTimeoutSeconds`,
+/// `concurrencyLimit` and `dailyLimit`. A `null` limit removes that cap.
+typedef CallLimitsInput = Map<String, Object?>;
+
+/// Limits on chats: `maxDurationSeconds`, `maxMessages`, `concurrencyLimit`
+/// and `dailyLimit`. A `null` limit removes that cap.
+typedef ChatLimitsInput = Map<String, Object?>;
+
+/// Call settings: `recordCalls`, `normalizeNumbers`, `timeZone`,
+/// `workingHours` ([WorkingHoursInput]), `limits` ([CallLimitsInput]) and
+/// `chatLimits` ([ChatLimitsInput]).
+typedef AgentSettingsInput = Map<String, Object?>;
+
+/// Answering from knowledge: `enabled`, and optionally `topK` and
+/// `minSimilarity`.
+typedef AgentRagInput = Map<String, Object?>;
+
+/// Looking things up in your databases: `enabled`, `topK`,
+/// `scoreThreshold` and `resourceIds` (the whole list; empty means none).
+/// Linking databases also needs Manage tools for the key's creator.
+typedef AgentDbToolsInput = Map<String, Object?>;
+
+/// What the agent says while it waits: `enabled`, `ack`, `hold`, `think`
+/// and `thinkSympathy`. An empty list uses the default lines.
+typedef AgentFillersInput = Map<String, Object?>;
+
+/// How callers can cut in: `mode` (`off`, `smart` or `fast`), `minWords`,
+/// `minSpeechSeconds`, `resumeAfterSeconds`, `ignoreBackchannels` and
+/// `extraIgnoreWords`.
+typedef AgentInterruptionInput = Map<String, Object?>;
+
+/// The first seconds of a call: `firstSpeaker` (`agent` or `caller`),
+/// `speakAfterSeconds`, `instructions` and `interruptible`.
+typedef AgentOpeningInput = Map<String, Object?>;
+
+/// The face for avatar calls: `provider` (`anam`, `tavus` or
+/// `liveavatar`) and `avatarId`, and optionally `avatarModel` and
+/// `videoQuality`. It replaces the stored one.
+typedef AgentAvatarInput = Map<String, Object?>;
+
+/// What `agents.create` sends. Nested values use the API's camelCase keys
+/// and are sent as given.
+final class CreateAgentParams {
+  /// The fields of a new agent. [voices] come from `agentVoices.list` and
+  /// [llmModel] from `llm.models`.
+  const CreateAgentParams({
+    required this.name,
+    required this.systemPrompt,
+    required this.voices,
+    required this.llmModel,
+    this.description,
+    this.firstMessage,
+    this.variables,
+  });
+
+  /// The agent name.
+  final String name;
+
+  /// The instructions.
+  final String systemPrompt;
+
+  /// The voices the agent speaks with.
+  final List<AgentVoiceInput> voices;
+
+  /// The language model.
+  final String llmModel;
+
+  /// What the agent is for.
+  final String? description;
+
+  /// The opening line; `{{ variables }}` are filled in.
+  final String? firstMessage;
+
+  /// The dynamic variables.
+  final List<AgentVariableInput>? variables;
+
+  /// The API's JSON: only the fields that are set.
+  Map<String, Object?> toJson() => {
+        'name': name,
+        if (description case final value?) 'description': value,
+        'systemPrompt': systemPrompt,
+        if (firstMessage case final value?) 'firstMessage': value,
+        if (variables case final value?) 'variables': value,
+        'voices': voices,
+        'llmModel': llmModel,
+      };
+
+  @override
+  String toString() => 'CreateAgentParams($name)';
+}
+
+/// What `agents.update` sends: only the fields you set, the rest keep their
+/// value. An empty [description] or [firstMessage] clears it. [variables]
+/// and [voices] replace the whole list. Nested values use the API's
+/// camelCase keys and are sent as given, so a `null` inside [settings]
+/// (such as `{'limits': {'concurrencyLimit': null}}`) is sent as JSON null
+/// and removes that cap.
+final class UpdateAgentParams {
+  /// The fields to change.
+  const UpdateAgentParams({
+    this.name,
+    this.description,
+    this.systemPrompt,
+    this.firstMessage,
+    this.greetingMode,
+    this.variables,
+    this.voices,
+    this.llmModel,
+    this.llmTemperature,
+    this.llmReasoningEffort,
+    this.settings,
+    this.rag,
+    this.dbTools,
+    this.soundTags,
+    this.fillers,
+    this.interruption,
+    this.opening,
+    this.variablesOnMissing,
+    this.callsOffered,
+    this.avatar,
+  });
+
+  /// The agent name.
+  final String? name;
+
+  /// What the agent is for; empty clears it.
+  final String? description;
+
+  /// The instructions.
+  final String? systemPrompt;
+
+  /// The opening line; empty clears it.
+  final String? firstMessage;
+
+  /// `text`, `generated` or `none`.
+  final String? greetingMode;
+
+  /// The dynamic variables: the whole list.
+  final List<AgentVariableInput>? variables;
+
+  /// The voices: the whole list.
+  final List<AgentVoiceInput>? voices;
+
+  /// The language model, from `llm.models`.
+  final String? llmModel;
+
+  /// The sampling temperature.
+  final double? llmTemperature;
+
+  /// `none`, `minimal`, `low`, `medium`, `high` or `xhigh`; empty for the
+  /// model's default.
+  final String? llmReasoningEffort;
+
+  /// Recording, number reading, working hours and limits.
+  final AgentSettingsInput? settings;
+
+  /// Answering from knowledge.
+  final AgentRagInput? rag;
+
+  /// Looking things up in your databases. Linking databases also needs
+  /// Manage tools for the key's creator.
+  final AgentDbToolsInput? dbTools;
+
+  /// Whether sound tags are on.
+  final bool? soundTags;
+
+  /// What the agent says while it waits.
+  final AgentFillersInput? fillers;
+
+  /// How callers can cut in.
+  final AgentInterruptionInput? interruption;
+
+  /// The first seconds of a call.
+  final AgentOpeningInput? opening;
+
+  /// `keep`, `empty` or `reject`.
+  final String? variablesOnMissing;
+
+  /// `voice`, `avatar` or `both`.
+  final String? callsOffered;
+
+  /// The face for avatar calls.
+  final AgentAvatarInput? avatar;
+
+  /// The API's JSON: only the fields that are set.
+  Map<String, Object?> toJson() => {
+        for (final MapEntry(:key, :value) in {
+          'name': name,
+          'description': description,
+          'systemPrompt': systemPrompt,
+          'firstMessage': firstMessage,
+          'greetingMode': greetingMode,
+          'variables': variables,
+          'voices': voices,
+          'llmModel': llmModel,
+          'llmTemperature': llmTemperature,
+          'llmReasoningEffort': llmReasoningEffort,
+          'settings': settings,
+          'rag': rag,
+          'dbTools': dbTools,
+          'soundTags': soundTags,
+          'fillers': fillers,
+          'interruption': interruption,
+          'opening': opening,
+          'variablesOnMissing': variablesOnMissing,
+          'callsOffered': callsOffered,
+          'avatar': avatar,
+        }.entries)
+          if (value != null) key: value,
+      };
+
+  @override
+  String toString() => 'UpdateAgentParams()';
+}
+
+// --- Tools -----------------------------------------------------------------------
+
+/// Save the response field `path` (such as `order.status`) into the agent's
+/// state variable `variable`, as the API's JSON: `{'path': ..., 'variable':
+/// ...}`.
+typedef ToolAssignmentInput = Map<String, Object?>;
+
+/// Where a webhook tool calls: a public https `url` with `{curly}` path
+/// placeholders, its `method` (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`),
+/// and optionally `timeoutMs`.
+typedef WebhookTargetInput = Map<String, Object?>;
+
+/// A value a webhook tool sends: `location` (`path`, `query`, `body` or
+/// `header`), `name`, `dataType` (`string`, `number` or `boolean`),
+/// `required` and `valueType`, and optionally `description`,
+/// `constantValue` and `secretId`. `valueType` is `llm` (the model fills
+/// it, guided by `description`), `constant` (a fixed, non-secret
+/// `constantValue`) or `secret` (a vault `secretId` from `secrets.list`,
+/// header parameters only).
+typedef WebhookParamInput = Map<String, Object?>;
+
+/// The call a webhook tool makes: `target` ([WebhookTargetInput]), and
+/// optionally `parameters` ([WebhookParamInput]s) and `connectionId` (an
+/// auth connection from `authConnections.list`).
+typedef WebhookInput = Map<String, Object?>;
+
+/// A fixed value for a field the OpenAPI document declares: `target`
+/// (`parameter`, with its `location`, or `body`), `name` and `valueType`
+/// (`constant` with `constantValue`, or `secret` with `secretId`, header
+/// parameters only).
+typedef OperationFieldValueInput = Map<String, Object?>;
+
+/// Which auth an operation uses: `mode` `inherit` (the tool's), `none`, or
+/// `connection` with `connectionId`.
+typedef OperationEditAuthInput = Map<String, Object?>;
+
+/// Changes to one imported operation, by its `name` from
+/// `tools.previewOpenApi`: optionally `description`, `fieldValues`
+/// ([OperationFieldValueInput]s) and `auth` ([OperationEditAuthInput]).
+typedef OperationEditInput = Map<String, Object?>;
+
+// --- Client tools ----------------------------------------------------------------
+
+/// One argument of an agent's client tool, as the API's JSON: `name` and
+/// `type` (`string`, `number`, `boolean` or `enum`), and optionally
+/// `description`, `required`, `enumValues` (for `enum`) and `value` (a fixed
+/// value the model never chooses; it may use `{{ variable }}`). The keys are
+/// camelCase, unlike a session's [ClientToolParameter].
+typedef ClientToolParameterInput = Map<String, Object?>;

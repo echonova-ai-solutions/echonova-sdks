@@ -12,6 +12,7 @@
     "StreamConnectionLostError": "APIConnectionError",
     "APIStatusError": "EchoNovaError",
     "InvalidRequestError": "APIStatusError",
+    "ConflictError": "InvalidRequestError",
     "AuthenticationError": "APIStatusError",
     "PermissionDeniedError": "APIStatusError",
     "FeatureNotEnabledError": "PermissionDeniedError",
@@ -65,6 +66,7 @@
     {"id": "idempotency_key_reused", "row": "R19", "match": {"status": 409, "message_equals": "This Idempotency-Key was already used for a different request."}, "error": "InvalidRequestError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": false, "delay": "none"}, "may_have_executed": "no"},
     {"id": "idempotency_in_progress", "row": "R20", "match": {"status": 409, "message_equals": "A request with this Idempotency-Key is still running."}, "error": "RequestInProgressError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": true, "WS": false, "delay": "retry_after_or_backoff"}, "may_have_executed": "yes"},
     {"id": "same_request_starting", "row": "R20", "match": {"status": 409, "message_equals": "The same request is still being started. Send it again in a few seconds."}, "error": "RequestInProgressError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": true, "WS": false, "delay": "retry_after_or_backoff"}, "may_have_executed": "yes"},
+    {"id": "workflow_revision_conflict", "row": "R5", "match": {"status": 409, "message_equals": "The workflow was changed elsewhere, reload and try again"}, "error": "ConflictError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": false, "delay": "none"}, "may_have_executed": "no"},
     {"id": "invalid_request", "row": "R5", "match": {"status": [400, 405, 409, 413, 415, 422]}, "error": "InvalidRequestError", "retry": {"GET": false, "DELETE": false, "POST": false, "POST_IDEMPOTENT": false, "WS": false, "delay": "none"}, "may_have_executed": "no"},
     {"id": "request_timeout", "row": "R10", "match": {"status": 408}, "error": "RequestTimeoutError", "retry": {"GET": true, "DELETE": true, "POST": true, "POST_IDEMPOTENT": true, "WS": true, "delay": "backoff"}, "may_have_executed": "no"},
     {"id": "unavailable_refunded", "row": "R13", "match": {"status": 503, "json": true, "message_contains": "temporarily unavailable"}, "error": "ServiceUnavailableError", "retry": {"GET": true, "DELETE": true, "POST": true, "POST_IDEMPOTENT": true, "WS": true, "delay": "retry_after_or_backoff"}, "may_have_executed": "no"},
@@ -138,6 +140,8 @@
     {"status": 409, "json": true, "retry_after": false, "message": "This Idempotency-Key was already used for a different request.", "expect_rule": "idempotency_key_reused", "expect_error": "InvalidRequestError"},
     {"status": 409, "json": true, "retry_after": false, "message": "A request with this Idempotency-Key is still running.", "expect_rule": "idempotency_in_progress", "expect_error": "RequestInProgressError"},
     {"status": 409, "json": true, "retry_after": false, "message": "The same request is still being started. Send it again in a few seconds.", "expect_rule": "same_request_starting", "expect_error": "RequestInProgressError"},
+    {"status": 409, "json": true, "retry_after": false, "message": "The workflow was changed elsewhere, reload and try again", "expect_rule": "workflow_revision_conflict", "expect_error": "ConflictError"},
+    {"status": 409, "json": true, "retry_after": false, "message": "This agent is archived. Restore it before changing it.", "expect_rule": "invalid_request", "expect_error": "InvalidRequestError"},
     {"status": 429, "json": true, "retry_after": true, "message": "This agent is busy. Try again in a moment.", "expect_rule": "agent_busy", "expect_error": "ConcurrencyLimitError"},
     {"status": 409, "json": true, "retry_after": false, "message": "This agent has reached its call limit for today. Try again tomorrow.", "expect_rule": "agent_limit_reached", "expect_error": "ConcurrencyLimitError"}
   ]

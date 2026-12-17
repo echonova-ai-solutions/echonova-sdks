@@ -45,8 +45,9 @@ final class RequestOptions {
 
   /// The `Idempotency-Key` for `textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create`, `soundCleaning.clean` or
-  /// `agents.sessions.start`, which accept one.
+  /// `speechToText.jobs.create`, `soundCleaning.clean`,
+  /// `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+  /// `tools.createWebhook` or `tools.createOpenApi`, which accept one.
   ///
   /// Those calls always send a key, so the SDK can retry them safely: by
   /// default a new random one per call, the same on every retry. Pass your

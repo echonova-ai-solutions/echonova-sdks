@@ -95,6 +95,8 @@ print(done.transcription);
 | `httpClient` | SDK-owned | Your own `package:http` client (proxies, certificates, cookies). `close()` leaves it open. Streams don't use it: outside the browser they connect with the platform's default proxy and certificate settings. |
 | `downloadHttpClient` | SDK-owned | The client for signed download links. It must not add credentials. |
 | `streamKeepalive` | 30 s | How long a stream may send nothing before it sends a keepalive ping. `null` turns keepalive and the connection checks off. |
+| `maxResponseBytes` | 64 MiB | The largest successful response, or `download()` into memory, the SDK reads. Past it: `ProtocolException`, connection closed. `downloadTo` is not capped. |
+| `downloadTimeout` | 10 minutes | How long one download may take, retries included. Past it: `APITimeoutException` (`TimeoutKind.total`), no file left. `null` for no limit. |
 
 Every API method also takes `options` for one call:
 
@@ -111,7 +113,7 @@ await client.textToSpeech.jobs.get(
 final fast = client.withOptions(timeout: const Duration(seconds: 10)); // shares connections and rate limits
 ```
 
-`textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean` and both `jobs.create` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
+`textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
 
 Default time limits per attempt (`package:http` has one deadline per request, so each is the connect, write and read limits added together):
 
@@ -190,7 +192,7 @@ final srt = await client.speechToText.jobs.export(done.id, format: ExportFormat.
 final data = await client.speechToText.jobs.exportJson(done.id); // TranscriptExport
 ```
 
-`language` is optional on `transcribe`, `jobs.create`, `connect` and `transcribeStream`: `auto` (what the API uses when you leave it out) detects Arabic or English, `ar` is for Arabic and mixed Arabic/English, `en` only for wholly English speech. Results report the language as the API returns it, which can be `auto`.
+`language` is optional on `transcribe`, `jobs.create`, `connect`, `transcribeStream`, `connectLive` and `transcribeLive`: `auto` (what the API uses when you leave it out) detects Arabic or English, `ar` is for Arabic and mixed Arabic/English, `en` only for wholly English speech. Results report the language as the API returns it, which can be `auto`.
 
 `TerminologyResult.rawText` holds the API's `raw` field, because `raw` is the JSON on every result. A job saved from the Speech to Text stream has `stream.sessionId` and `audioUrl`, a signed link to the recording.
 
@@ -249,6 +251,35 @@ The room `token` is a secret, returned only by `start()`. Hand it only to the cl
 
 Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent throws `ConcurrencyLimitException` at once; `retryAfter` says when to try again. `start()` also takes time limits, `clientTools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
+## Manage agents
+
+Create agents and manage their knowledge, tools, workflow and conversations from your server. Reads need the `agents:read` scope and changes `agents:write`; workspace tools, secrets and auth connections need `tools:write`. Flutter apps don't manage agents: they only join calls.
+
+```dart
+import 'package:echonova_ai/echonova_ai.dart';
+
+final client = EchoNova();
+
+final agent = await client.agents.create(const CreateAgentParams(
+  name: 'Order help',
+  systemPrompt: 'You help callers with their orders. Keep answers short.',
+  voices: [
+    {'voiceId': '...', 'language': 'ar'}, // an id from client.agentVoices.list
+  ],
+  llmModel: '...', // a model from client.llm.models
+));
+await client.agents.knowledge.addText(agent,
+    name: 'Delivery times', content: 'Orders ship within two working days.');
+await client.agents.update(agent,
+    const UpdateAgentParams(firstMessage: 'Hello, how can I help?'));
+await for (final conversation in client.agents.conversations.listAll(agent)) {
+  print('${conversation.id} ${conversation.status}');
+}
+client.close();
+```
+
+Workspace tools, the workflow (with `ConflictException` when someone saved it after you read it), client tools, greeting presets and transcripts are in [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md).
+
 ## Jobs, pages and downloads
 
 - `jobs.list(offset:, limit:)` returns a `Page` with `items`, `total`, `hasNextPage` and `nextPage()`.
@@ -256,6 +287,7 @@ Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API a
 - `jobs.wait(jobId, pollInterval:, timeout:, raiseOnFailure:)` throws `JobFailedException` for a failed job and `JobWaitTimeoutException` when it gives up; calling it again is safe. Unknown statuses count as not finished. All `wait` calls on one client share a budget of 80 polls a minute per endpoint.
 - When `textToSpeech.generate`, `speechToText.transcribe` or `soundCleaning.clean` is still processing after 220 s, the API answers `202` and the SDK waits for the job the same way (every 3 s for Text to Speech, 5 s otherwise, within the same polling budget), then returns the usual result. A failed job throws `JobFailedException`. `RequestOptions(waitTimeout:)` bounds the wait (default 20 minutes, and never past the call's `deadline`); past it, `JobWaitTimeoutException` has the `jobId`, and the job keeps running.
 - Download links are signed and expire. `client.download(url)` returns the bytes and `client.downloadTo(url, path)` writes a file (not on the web). Neither sends your API key or proxy credentials. An expired link throws `DownloadExpiredException`. `jobs.download(jobId)` gets the job again for a fresh link.
+- `downloadTo` into a folder never replaces an existing file with the link's name unless you pass `overwrite: true`; otherwise it throws `UsageException` before anything is sent. A file path you name is always replaced. A failed download leaves no file. Bytes in memory are capped by `maxResponseBytes`, and every download by `downloadTimeout`.
 
 ## Errors and retries
 
@@ -290,9 +322,9 @@ try {
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff.
 
-`textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean` and `agents.sessions.start` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours (10 minutes for a session start) returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within `waitTimeout` (shared with the wait after a `202`), and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
+`textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours (10 minutes for a session start) returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within `waitTimeout` (shared with the wait after a `202`), and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
 
-Any other request that may already have run, such as ending an agent session, is **never resent**. Such errors have `mayHaveExecuted == true` and `sentAt`. For a job whose key you no longer have, `jobs.findCandidates(sentAt)` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
+Any other request that may already have run, such as ending an agent session, is **never resent**. Such errors have `mayHaveExecuted == true` and `sentAt`. That includes agent-management changes, such as `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls (`agents.workflow.saveDraft`, `agents.knowledge.setRag`, ...). `DELETE` calls such as `agents.clientTools.remove` are retried, so a retry can throw `NotFoundException` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries). For a job whose key you no longer have, `jobs.findCandidates(sentAt)` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
 
 After a `429` with `Retry-After`, the client holds further calls to that endpoint until the wait is over, instead of sending more. A wait longer than 60 s, or past the call's `deadline`, throws `RateLimitException` without sending.
 
@@ -381,6 +413,36 @@ await for (final event in client.speechToText.transcribeStream(chunks, sampleRat
 ```
 
 Sessions never reconnect on their own; `transcribeStream` does, replaying only audio that was never cut into a segment. Each session is saved as a Speech to Text job.
+
+Live Speech to Text shows the words while the user is still speaking. About every half second a `PartialTranscript` brings the sentence so far: `confirmed` words will not change, `tentative` ones may (show them greyed), and each partial replaces the one before. When the speaker pauses, the sentence arrives as a `Transcript`, charged like a segment. Partials are not charged and not saved. Terminology is not available on this stream.
+
+```dart
+import 'package:echonova_ai/echonova_ai.dart';
+
+final microphone = Stream<List<int>>.empty(); // your audio: PCM16LE mono at 16 kHz
+
+final client = EchoNova();
+
+await for (final event in client.speechToText.transcribeLive(microphone, sampleRate: 16000, language: 'ar')) {
+  switch (event) {
+    case PartialTranscript(:final confirmed, :final tentative):
+      print('$confirmed [$tentative]'); // replace the previous partial
+    case Transcript(:final text):
+      print(text); // the finished sentence
+    default:
+  }
+}
+
+// Lower level: one session, no reconnects
+final live = await client.speechToText.connectLive(sampleRate: 16000);
+final feeding = live.feedFrom(microphone);
+await for (final partial in live.partials) {
+  print(partial.confirmed);
+}
+await feeding; // SessionSummary
+```
+
+`transcribeLive(partials: false)` yields only the finished sentences. You don't need to cut sentences; `finishSentence()` on a session ends the current one at once. After a dropped connection `transcribeLive` reconnects and replays the audio sent since the last transcript, which no transcript has charged yet (at most 30 s; older speech is reported as `AudioDropped`).
 
 **Flutter web:** browsers can't send headers on a WebSocket, so streams there only work through your proxy, authenticated with cookies or `EchoNova.proxy(streamQuery: () async => {'access_token': await streamToken()})`. There `auth` isn't called for streams, since its headers couldn't be sent. On Android, iOS and desktop, the proxy's `auth` headers are sent as usual.
 

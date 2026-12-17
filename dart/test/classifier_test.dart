@@ -190,11 +190,14 @@ void main() {
     });
   }
 
-  test('executedFlag only applies to POST', () {
+  test('executedFlag only applies to POST, PUT and PATCH', () {
     expect(executedFlag(Executed.yes, 'post'), isTrue);
     expect(executedFlag(Executed.unknown, 'POST'), isNull);
     expect(executedFlag(Executed.no, 'POST'), isFalse);
+    expect(executedFlag(Executed.unknown, 'PUT'), isNull);
+    expect(executedFlag(Executed.yes, 'patch'), isTrue);
     expect(executedFlag(Executed.yes, 'GET'), isFalse);
+    expect(executedFlag(Executed.yes, 'DELETE'), isFalse);
   });
 
   test('a throttle carries Retry-After', () {
@@ -226,6 +229,25 @@ void main() {
     expect(error.transport, TransportKind.websocket);
     expect(error.mayHaveExecuted, isFalse);
     expect(error.headers, {'X-Request-Id': 'abc'});
+  });
+
+  test('conflict_is_its_own_class_under_invalid_request', () {
+    final error = buildStatusError(
+      409,
+      {'x-request-id': 'r-409'},
+      envelope(409, 'The workflow was changed elsewhere, reload and try again'),
+      method: 'PUT',
+    );
+    expect(error, isA<ConflictException>());
+    expect(error, isA<InvalidRequestException>());
+    expect(error.rule, 'workflow_revision_conflict');
+    final other = buildStatusError(
+      409,
+      {'x-request-id': 'r-409'},
+      envelope(409, 'This agent is archived. Restore it before changing it.'),
+      method: 'PUT',
+    );
+    expect(other.runtimeType, InvalidRequestException);
   });
 
   test('every rule maps to a concrete status exception', () {
