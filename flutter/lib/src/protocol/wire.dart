@@ -34,6 +34,18 @@ const protocolVersion = 1;
 /// The largest RPC payload, either way, in UTF-8 bytes.
 const maxRpcPayloadBytes = 15360;
 
+/// The agent's error names for [pauseMethod] and [resumeMethod].
+abstract final class PauseErrors {
+  /// The session doesn't allow pausing.
+  static const disabled = 'PAUSE_DISABLED';
+
+  /// The call is already paused.
+  static const alreadyPaused = 'ALREADY_PAUSED';
+
+  /// The call isn't paused.
+  static const notPaused = 'NOT_PAUSED';
+}
+
 /// RPC error codes, as LiveKit defines them.
 abstract final class RpcCodes {
   /// No handler for the method (or, here, for the tool).

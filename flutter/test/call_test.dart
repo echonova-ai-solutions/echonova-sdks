@@ -94,12 +94,168 @@ void main() {
       await expectLater(
         join(
           config: AgentSessionConfig(
-            clientTools: [ClientTool('Bad', (_) => null)],
+            clientTools: [ClientTool('not a name', (_) => null)],
           ),
         ),
         throwsArgumentError,
       );
       expect(room.log, isEmpty);
+    });
+  });
+
+  group('pausing', () {
+    const pause = (FakeRoom.agent, 'echonova.pause', '{"v":1}');
+    const resume = (FakeRoom.agent, 'echonova.resume', '{"v":1}');
+
+    Future<AgentCall> talking() async {
+      final call = await join();
+      room
+        ..agentJoins()
+        ..agentEvent('opening_done');
+      await settle();
+      expect(room.micEnabled, isTrue);
+      room.log.clear();
+      return call;
+    }
+
+    void refuse(String name, {int code = 4001}) =>
+        room.rpcResponder = (_, _) => throw RoomRpcException(code, name);
+
+    test(
+      'mutes before it asks the agent, and unmutes after the resume',
+      () async {
+        final call = await talking();
+        room.rpcResponder = (method, _) {
+          room.log.add(method);
+          return '{"ok":true}';
+        };
+        await call.pause();
+        expect(call.isPaused, isTrue);
+        await call.resume();
+        expect(call.isPaused, isFalse);
+        expect(room.log, [
+          'mic:false',
+          'echonova.pause',
+          'echonova.resume',
+          'mic:true',
+        ]);
+        expect(room.rpcCalls, [pause, resume]);
+      },
+    );
+
+    test(
+      'twice in a row pauses once; a resume always asks the agent',
+      () async {
+        final call = await talking();
+        await Future.wait([call.pause(), call.pause()]);
+        expect(room.rpcCalls, [pause]);
+        refuse('NOT_PAUSED', code: 4003);
+        await Future.wait([call.resume(), call.resume()]);
+        expect(room.rpcCalls, [pause, resume, resume]);
+        expect(room.micEnabled, isTrue);
+        expect(call.isPaused, isFalse);
+      },
+    );
+
+    test('a pause whose answer was lost can still be resumed', () async {
+      final call = await talking();
+      refuse('Response timeout', code: 1502); // the agent did pause
+      await expectLater(call.pause(), throwsA(isA<PauseException>()));
+      expect(call.isPaused, isFalse);
+      room.rpcResponder = null;
+      await call.resume();
+      expect(room.rpcCalls.last, resume);
+    });
+
+    test(
+      'a microphone being turned on is off once the pause is done',
+      () async {
+        final call = await talking();
+        await call.setMicrophoneEnabled(false);
+        final unmute = call.setMicrophoneEnabled(true); // not awaited yet
+        await call.pause();
+        await unmute;
+        expect(room.micEnabled, isFalse);
+        await call.resume();
+        expect(room.micEnabled, isTrue);
+      },
+    );
+
+    test('a call that ended is not paused', () async {
+      final call = await talking();
+      await call.pause();
+      room.agentEvent('call_ended', {'reason': 'pause_timeout'});
+      await settle();
+      expect(call.isPaused, isFalse);
+    });
+
+    test('a muted user stays muted after the resume', () async {
+      final call = await talking();
+      await call.setMicrophoneEnabled(false);
+      await call.pause();
+      await call.resume();
+      expect(room.micEnabled, isFalse);
+    });
+
+    test('the microphone never opens during a pause', () async {
+      final call = await join();
+      room.agentJoins();
+      await call.pause();
+      room.agentEvent('opening_done');
+      await settle();
+      expect(room.micEnabled, isFalse);
+      await call.resume();
+      expect(room.micEnabled, isTrue);
+      await call.pause();
+      await call.setMicrophoneEnabled(true);
+      expect(room.micEnabled, isFalse);
+    });
+
+    test('a refused pause changes nothing and says why', () async {
+      final call = await talking();
+      refuse('PAUSE_DISABLED');
+      await expectLater(
+        call.pause(),
+        throwsA(
+          isA<PauseException>().having((e) => e.disabled, 'disabled', isTrue),
+        ),
+      );
+      expect(call.isPaused, isFalse);
+      expect(room.micEnabled, isTrue);
+    });
+
+    test(
+      'a refused resume leaves the call paused; a later one works',
+      () async {
+        final call = await talking();
+        await call.pause();
+        refuse('Response timeout', code: 1502);
+        await expectLater(
+          call.resume(),
+          throwsA(
+            isA<PauseException>().having(
+              (e) => e.disabled,
+              'disabled',
+              isFalse,
+            ),
+          ),
+        );
+        expect(call.isPaused, isTrue);
+        expect(room.micEnabled, isFalse);
+        refuse('NOT_PAUSED', code: 4003); // the first resume did reach it
+        await call.resume();
+        expect(call.isPaused, isFalse);
+        expect(room.micEnabled, isTrue);
+      },
+    );
+
+    test('without the agent, or after the end, it fails', () async {
+      final call = await join();
+      await expectLater(call.pause(), throwsA(isA<PauseException>()));
+      await expectLater(call.resume(), throwsA(isA<PauseException>()));
+      await call.hangUp();
+      await expectLater(call.pause(), throwsA(isA<PauseException>()));
+      expect(room.rpcCalls, isEmpty);
     });
   });
 
