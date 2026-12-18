@@ -1,7 +1,12 @@
-"""Speech to Text stream sessions: ``AsyncSttSession`` and ``SttSession``.
+"""Speech to Text stream sessions.
+
+``AsyncSttSession`` and ``SttSession`` use the segment stream; ``AsyncSttLiveSession``
+and ``SttLiveSession`` the live stream, which also sends ``PartialTranscript`` events
+and ends each sentence itself. Both share one core per flavour.
 
 A session never reconnects on its own: a new connection is a new session with
-a new ``session_id``. ``transcribe_stream`` builds reconnects on top.
+a new ``session_id``. ``transcribe_stream`` and ``transcribe_live`` build reconnects
+on top.
 """
 
 from __future__ import annotations
@@ -12,16 +17,16 @@ import threading
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future
 from types import TracebackType
-from typing import Any
+from typing import Any, Self, cast
 
 from ..audio import iter_frames
 from ..errors import APITimeoutError, EchoNovaError, SessionEndedError, StreamClosedError, TimeoutKind
 from ._aio import wait_event
 from ._errors import CloseInfo
 from ._link import AttemptLimiter, decode_event
-from ._options import STT_PATH, StreamOptions
+from ._options import STT_LIVE_PATH, STT_PATH, StreamOptions
 from ._stt_protocol import SttProtocol, SttState
-from ._types import SegmentMark, SessionSummary, SttEvent, TerminologySet, Transcript
+from ._types import PartialTranscript, SegmentMark, SessionSummary, SttEvent, SttLiveEvent, TerminologySet, Transcript
 from ._ws_async import AsyncLink, open_websocket
 from ._ws_async import LinkClosed as AsyncLinkClosed
 from ._ws_sync import LinkClosed as SyncLinkClosed
@@ -119,39 +124,32 @@ class _SttBase:
 # --- Async ----------------------------------------------------------------------------------------
 
 
-class AsyncSttSession(_SttBase):
-    """A Speech to Text stream. Create it with ``connect_stt()``.
-
-    Send audio with ``send_audio()`` (or ``feed_from()``), and iterate the session
-    for events. If the session ends abnormally, iteration yields every event
-    already received and then raises.
-    """
+class _AsyncSttCore(_SttBase):
+    """What the async segment and live sessions share: connecting, audio, ``stop()`` and events."""
 
     def __init__(
         self,
         options: StreamOptions,
         *,
+        path: str,
         sample_rate: int,
-        language: str | None = None,
-        terminology: Terminology | None = None,
-        encoding: str = "pcm_s16le",
-        wait_for_slot: float | None = None,
-        limiter: AttemptLimiter | None = None,
+        language: str | None,
+        encoding: str,
+        wait_for_slot: float | None,
+        limiter: AttemptLimiter | None,
     ) -> None:
         self._options = options
         self._clock = options.clock
-        self._url = options.url(STT_PATH, stt_query(sample_rate, language, encoding))
-        self._terminology = terminology
+        self._url = options.url(path, stt_query(sample_rate, language, encoding))
         self._wait_for_slot = wait_for_slot
         self._limiter = limiter or AttemptLimiter(options.max_connect_attempts, options.connect_window)
         self._protocol = SttProtocol(sample_rate)
         self._link: AsyncLink | None = None
         self._changed = asyncio.Event()
         self._out_lock = asyncio.Lock()
-        self._terminology_lock = asyncio.Lock()
         self.handshake_request_id = None
 
-    async def _start(self, *, after_abnormal: bool = False) -> AsyncSttSession:
+    async def _start(self, *, after_abnormal: bool = False) -> Self:
         ws = await open_websocket(
             self._options,
             self._url,
@@ -170,12 +168,14 @@ class AsyncSttSession(_SttBase):
             )
             if not protocol.started:
                 raise self._start_error()
-            if self._terminology is not None:
-                await self.set_terminology(self._terminology)
+            await self._after_start()
         except BaseException:
             await self._link.close()
             raise
         return self
+
+    async def _after_start(self) -> None:
+        """Runs once ``session.started`` has arrived, before the session is handed out."""
 
     # --- Sending -------------------------------------------------------------------------------------
 
@@ -185,33 +185,6 @@ class AsyncSttSession(_SttBase):
             await self._settle()
             for frame in self._protocol.push_audio(audio):
                 await self._send(frame)
-
-    async def end_segment(self) -> SegmentMark:
-        """Transcribe the audio sent since the last segment now (send it when the speaker pauses)."""
-        async with self._out_lock:
-            await self._settle()
-            frames, mark = self._protocol.cut()
-            for frame in frames:
-                await self._send(frame)
-            await self._send(END_SEGMENT_FRAME)
-            return mark
-
-    async def set_terminology(self, terminology: Terminology | None) -> TerminologySet:
-        """Set (or with None, clear) the terms for later segments. Waits for the server to confirm."""
-        async with self._terminology_lock:
-            async with self._out_lock:
-                await self._settle()
-                await self._send(self._protocol.begin_terminology(terminology))
-            protocol = self._protocol
-            await self._wait_until(
-                lambda: not protocol.terminology_waiting, self._options.session_start_timeout, "read"
-            )
-            reply = protocol.terminology_reply
-            if isinstance(reply, EchoNovaError):
-                raise reply
-            if reply is None:  # pragma: no cover - the wait ends only with a reply
-                raise SessionEndedError("no reply to the terminology frame")
-            return reply
 
     async def stop(self, timeout: float | None = DEFAULT_STOP_TIMEOUT) -> SessionSummary:
         """Finish: transcribe the remaining audio, wait for the last transcripts and ``session.ended``.
@@ -274,10 +247,7 @@ class AsyncSttSession(_SttBase):
 
     # --- Events --------------------------------------------------------------------------------------
 
-    def __aiter__(self) -> AsyncIterator[SttEvent]:
-        return self._events()
-
-    async def _events(self) -> AsyncIterator[SttEvent]:
+    async def _events(self) -> AsyncIterator[SttEvent | PartialTranscript]:
         protocol = self._protocol
         while True:
             if protocol.events:
@@ -291,11 +261,11 @@ class AsyncSttSession(_SttBase):
 
     async def transcripts(self) -> AsyncIterator[Transcript]:
         """Only the transcripts."""
-        async for event in self:
+        async for event in self._events():
             if isinstance(event, Transcript):
                 yield event
 
-    async def __aenter__(self) -> AsyncSttSession:
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(
@@ -341,6 +311,15 @@ class AsyncSttSession(_SttBase):
             self._protocol.check_sendable()
             raise SessionEndedError("the session is closed") from None
 
+    async def _send_end_segment(self) -> SegmentMark:
+        async with self._out_lock:
+            await self._settle()
+            frames, mark = self._protocol.cut()
+            for frame in frames:
+                await self._send(frame)
+            await self._send(END_SEGMENT_FRAME)
+            return mark
+
     def _on_text(self, text: str) -> None:
         event = decode_event(text)
         if event.get("type") == "pong":
@@ -358,13 +337,12 @@ class AsyncSttSession(_SttBase):
         self._notify()
 
 
-# --- Sync -----------------------------------------------------------------------------------------
+class AsyncSttSession(_AsyncSttCore):
+    """A Speech to Text stream. Create it with ``connect_stt()``.
 
-
-class SttSession(_SttBase):
-    """A Speech to Text stream (blocking). Create it with ``connect_stt_sync()``.
-
-    A background thread reads the socket; iterate the session for events.
+    Send audio with ``send_audio()`` (or ``feed_from()``), and iterate the session
+    for events. If the session ends abnormally, iteration yields every event
+    already received and then raises.
     """
 
     def __init__(
@@ -378,10 +356,106 @@ class SttSession(_SttBase):
         wait_for_slot: float | None = None,
         limiter: AttemptLimiter | None = None,
     ) -> None:
+        super().__init__(
+            options,
+            path=STT_PATH,
+            sample_rate=sample_rate,
+            language=language,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+            limiter=limiter,
+        )
+        self._terminology = terminology
+        self._terminology_lock = asyncio.Lock()
+
+    async def _after_start(self) -> None:
+        if self._terminology is not None:
+            await self.set_terminology(self._terminology)
+
+    async def end_segment(self) -> SegmentMark:
+        """Transcribe the audio sent since the last segment now (send it when the speaker pauses)."""
+        return await self._send_end_segment()
+
+    async def set_terminology(self, terminology: Terminology | None) -> TerminologySet:
+        """Set (or with None, clear) the terms for later segments. Waits for the server to confirm."""
+        async with self._terminology_lock:
+            async with self._out_lock:
+                await self._settle()
+                await self._send(self._protocol.begin_terminology(terminology))
+            protocol = self._protocol
+            await self._wait_until(
+                lambda: not protocol.terminology_waiting, self._options.session_start_timeout, "read"
+            )
+            reply = protocol.terminology_reply
+            if isinstance(reply, EchoNovaError):
+                raise reply
+            if reply is None:  # pragma: no cover - the wait ends only with a reply
+                raise SessionEndedError("no reply to the terminology frame")
+            return reply
+
+    def __aiter__(self) -> AsyncIterator[SttEvent]:
+        return cast(AsyncIterator[SttEvent], self._events())
+
+
+class AsyncSttLiveSession(_AsyncSttCore):
+    """A live Speech to Text stream. Create it with ``connect_stt_live()``.
+
+    Send audio with ``send_audio()`` (or ``feed_from()``), and iterate the session
+    for events: ``PartialTranscript`` about every half second while someone
+    speaks, and a ``Transcript`` for each finished sentence. The server ends a
+    sentence when the speaker pauses; ``finish_sentence()`` ends it at once. If
+    the session ends abnormally, iteration yields every event already received
+    and then raises.
+    """
+
+    def __init__(
+        self,
+        options: StreamOptions,
+        *,
+        sample_rate: int,
+        language: str | None = None,
+        encoding: str = "pcm_s16le",
+        wait_for_slot: float | None = None,
+        limiter: AttemptLimiter | None = None,
+    ) -> None:
+        super().__init__(
+            options,
+            path=STT_LIVE_PATH,
+            sample_rate=sample_rate,
+            language=language,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+            limiter=limiter,
+        )
+
+    async def finish_sentence(self) -> None:
+        """Finish the current sentence now instead of waiting for a pause. Its ``Transcript`` follows."""
+        await self._send_end_segment()
+
+    def __aiter__(self) -> AsyncIterator[SttLiveEvent]:
+        return cast(AsyncIterator[SttLiveEvent], self._events())
+
+
+# --- Sync -----------------------------------------------------------------------------------------
+
+
+class _SyncSttCore(_SttBase):
+    """What the blocking segment and live sessions share: connecting, audio, ``stop()`` and events."""
+
+    def __init__(
+        self,
+        options: StreamOptions,
+        *,
+        path: str,
+        sample_rate: int,
+        language: str | None,
+        encoding: str,
+        wait_for_slot: float | None,
+        limiter: AttemptLimiter | None,
+    ) -> None:
         self._options = options
         self._clock = options.clock
-        self._url = options.url(STT_PATH, stt_query(sample_rate, language, encoding))
-        self._terminology = terminology
+        self._url = options.url(path, stt_query(sample_rate, language, encoding))
         self._wait_for_slot = wait_for_slot
         self._limiter = limiter or AttemptLimiter(options.max_connect_attempts, options.connect_window)
         self._protocol = SttProtocol(sample_rate)
@@ -389,10 +463,9 @@ class SttSession(_SttBase):
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._out_lock = threading.Lock()
-        self._terminology_lock = threading.Lock()
         self.handshake_request_id = None
 
-    def _start(self, *, after_abnormal: bool = False) -> SttSession:
+    def _start(self, *, after_abnormal: bool = False) -> Self:
         ws = open_websocket_sync(
             self._options,
             self._url,
@@ -416,12 +489,14 @@ class SttSession(_SttBase):
             )
             if not protocol.started:
                 raise self._start_error()
-            if self._terminology is not None:
-                self.set_terminology(self._terminology)
+            self._after_start()
         except BaseException:
             self._link.close()
             raise
         return self
+
+    def _after_start(self) -> None:
+        """Runs once ``session.started`` has arrived, before the session is handed out."""
 
     # --- Sending -------------------------------------------------------------------------------------
 
@@ -433,34 +508,6 @@ class SttSession(_SttBase):
                 frames = self._protocol.push_audio(audio)
             for frame in frames:
                 self._send(frame)
-
-    def end_segment(self) -> SegmentMark:
-        """Transcribe the audio sent since the last segment now (send it when the speaker pauses)."""
-        with self._out_lock:
-            self._settle()
-            with self._lock:
-                frames, mark = self._protocol.cut()
-            for frame in frames:
-                self._send(frame)
-            self._send(END_SEGMENT_FRAME)
-            return mark
-
-    def set_terminology(self, terminology: Terminology | None) -> TerminologySet:
-        """Set (or with None, clear) the terms for later segments. Waits for the server to confirm."""
-        with self._terminology_lock:
-            with self._out_lock:
-                self._settle()
-                with self._lock:
-                    text = self._protocol.begin_terminology(terminology)
-                self._send(text)
-            protocol = self._protocol
-            self._wait_until(lambda: not protocol.terminology_waiting, self._options.session_start_timeout, "read")
-            reply = protocol.terminology_reply
-            if isinstance(reply, EchoNovaError):
-                raise reply
-            if reply is None:  # pragma: no cover
-                raise SessionEndedError("no reply to the terminology frame")
-            return reply
 
     def stop(self, timeout: float | None = DEFAULT_STOP_TIMEOUT) -> SessionSummary:
         """Finish: transcribe the remaining audio, wait for the last transcripts and ``session.ended``.
@@ -528,7 +575,7 @@ class SttSession(_SttBase):
 
     # --- Events --------------------------------------------------------------------------------------
 
-    def __iter__(self) -> Iterator[SttEvent]:
+    def _events(self) -> Iterator[SttEvent | PartialTranscript]:
         protocol = self._protocol
         while True:
             with self._lock:
@@ -544,11 +591,11 @@ class SttSession(_SttBase):
 
     def transcripts(self) -> Iterator[Transcript]:
         """Only the transcripts."""
-        for event in self:
+        for event in self._events():
             if isinstance(event, Transcript):
                 yield event
 
-    def __enter__(self) -> SttSession:
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(
@@ -593,6 +640,16 @@ class SttSession(_SttBase):
                 self._protocol.check_sendable()
             raise SessionEndedError("the session is closed") from None
 
+    def _send_end_segment(self) -> SegmentMark:
+        with self._out_lock:
+            self._settle()
+            with self._lock:
+                frames, mark = self._protocol.cut()
+            for frame in frames:
+                self._send(frame)
+            self._send(END_SEGMENT_FRAME)
+            return mark
+
     def _on_text(self, text: str) -> None:
         event = decode_event(text)
         with self._lock:
@@ -610,3 +667,97 @@ class SttSession(_SttBase):
         with self._lock:
             self._protocol.connection_closed(info)
             self._cond.notify_all()
+
+
+class SttSession(_SyncSttCore):
+    """A Speech to Text stream (blocking). Create it with ``connect_stt_sync()``.
+
+    A background thread reads the socket; iterate the session for events.
+    """
+
+    def __init__(
+        self,
+        options: StreamOptions,
+        *,
+        sample_rate: int,
+        language: str | None = None,
+        terminology: Terminology | None = None,
+        encoding: str = "pcm_s16le",
+        wait_for_slot: float | None = None,
+        limiter: AttemptLimiter | None = None,
+    ) -> None:
+        super().__init__(
+            options,
+            path=STT_PATH,
+            sample_rate=sample_rate,
+            language=language,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+            limiter=limiter,
+        )
+        self._terminology = terminology
+        self._terminology_lock = threading.Lock()
+
+    def _after_start(self) -> None:
+        if self._terminology is not None:
+            self.set_terminology(self._terminology)
+
+    def end_segment(self) -> SegmentMark:
+        """Transcribe the audio sent since the last segment now (send it when the speaker pauses)."""
+        return self._send_end_segment()
+
+    def set_terminology(self, terminology: Terminology | None) -> TerminologySet:
+        """Set (or with None, clear) the terms for later segments. Waits for the server to confirm."""
+        with self._terminology_lock:
+            with self._out_lock:
+                self._settle()
+                with self._lock:
+                    text = self._protocol.begin_terminology(terminology)
+                self._send(text)
+            protocol = self._protocol
+            self._wait_until(lambda: not protocol.terminology_waiting, self._options.session_start_timeout, "read")
+            reply = protocol.terminology_reply
+            if isinstance(reply, EchoNovaError):
+                raise reply
+            if reply is None:  # pragma: no cover
+                raise SessionEndedError("no reply to the terminology frame")
+            return reply
+
+    def __iter__(self) -> Iterator[SttEvent]:
+        return cast(Iterator[SttEvent], self._events())
+
+
+class SttLiveSession(_SyncSttCore):
+    """A live Speech to Text stream (blocking). Create it with ``connect_stt_live_sync()``.
+
+    A background thread reads the socket; iterate the session for events:
+    ``PartialTranscript`` about every half second while someone speaks, and a
+    ``Transcript`` for each finished sentence.
+    """
+
+    def __init__(
+        self,
+        options: StreamOptions,
+        *,
+        sample_rate: int,
+        language: str | None = None,
+        encoding: str = "pcm_s16le",
+        wait_for_slot: float | None = None,
+        limiter: AttemptLimiter | None = None,
+    ) -> None:
+        super().__init__(
+            options,
+            path=STT_LIVE_PATH,
+            sample_rate=sample_rate,
+            language=language,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+            limiter=limiter,
+        )
+
+    def finish_sentence(self) -> None:
+        """Finish the current sentence now instead of waiting for a pause. Its ``Transcript`` follows."""
+        self._send_end_segment()
+
+    def __iter__(self) -> Iterator[SttLiveEvent]:
+        return cast(Iterator[SttLiveEvent], self._events())

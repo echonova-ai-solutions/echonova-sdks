@@ -125,6 +125,40 @@ void main() {
     }, timeout: quick, skip: liveSkip([apiKeyVar, widgetIdVar]));
   }, skip: liveSkip([apiKeyVar]));
 
+  group('C. agent management, read only', () {
+    setUpAll(() => client = liveClient());
+    tearDownAll(() => client.close());
+
+    test('9. agents, agent voices and language models answer', () async {
+      final agents = await client.agents.list(limit: 1);
+      expect(agents.items.length, lessThanOrEqualTo(1));
+      expect(agents.total, isNotNull);
+      final voices = await client.agentVoices.list(limit: 1);
+      expect(voices.items.length, lessThanOrEqualTo(1));
+      final models = await client.llm.models();
+      expect(models, isNotEmpty);
+      for (final model in models) {
+        expect(model.model, isNotEmpty);
+      }
+      log('${agents.total} agents, ${models.length} models '
+          '(request ${agents.requestId})');
+    }, timeout: quick);
+
+    test('10. agent get, conversations, knowledge and workflow', () async {
+      final agentId = env(agentIdVar)!;
+      final agent = await client.agents.get(agentId);
+      expect(agent.id, agentId);
+      final conversations =
+          await client.agents.conversations.list(agentId, limit: 1);
+      expect(conversations.items.length, lessThanOrEqualTo(1));
+      final knowledge = await client.agents.knowledge.list(agentId);
+      final workflow = await client.agents.workflow.get(agentId);
+      expect(workflow.revision, isNotNull);
+      log('${knowledge.length} knowledge items, revision ${workflow.revision} '
+          '(request ${conversations.requestId})');
+    }, timeout: quick, skip: liveSkip([apiKeyVar, agentIdVar]));
+  }, skip: liveSkip([apiKeyVar]));
+
   group('B. other keys', () {
     test(
         '7a. a Text to Speech only key gets PermissionDeniedException for '

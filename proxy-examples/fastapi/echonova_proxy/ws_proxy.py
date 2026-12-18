@@ -1,4 +1,4 @@
-"""WebSocket pass-through for the two EchoNova streams.
+"""WebSocket pass-through for the EchoNova streams (Text to Speech, and both Speech to Text streams).
 
 The app's upgrade is held until EchoNova has accepted (or refused) the proxy's own upgrade, so:
 - a refused upstream handshake is answered with the same HTTP status, JSON body and safe headers;
@@ -9,6 +9,9 @@ The app's upgrade is held until EchoNova has accepted (or refused) the proxy's o
   no code (1005) is repeated as 1000, because a server can't send "no code" here.
 - the job id a Speech to Text session announces is recorded as the user's (JobOwners in hooks.py)
   before the message carrying it reaches the app.
+- a stream token opens one stream, and only while is_active (hooks.py) says its user may stream.
+  Every open stream is re-checked with is_active once per stream token lifetime; a user who is
+  no longer active has the stream closed with 1008 (and the upstream side with 1000).
 """
 
 from __future__ import annotations
@@ -38,11 +41,11 @@ from .common import (
     user_agent,
 )
 from .log import log_event
-from .routes import JOB_CREATING_STREAM, STREAM_ROUTES, session_job_id
-from .tokens import verify_stream_token
+from .routes import JOB_CREATING_STREAMS, STREAM_ROUTES, session_job_id
 
 MAX_FRAME_BYTES = 16 * 1024 * 1024  # frames from EchoNova (the API itself caps app frames at 1 MiB)
 MAX_REJECTION_BODY = 64 * 1024
+MAX_RECHECK_FAILURES = 3  # is_active errors in a row before an open stream is closed with 1011
 
 
 async def deny(websocket: WebSocket, status: int, rid: str, body: bytes, headers: list[tuple[str, str]]) -> None:
@@ -89,7 +92,11 @@ async def handle_ws(websocket: WebSocket) -> None:
 
     token = websocket.scope.get(STREAM_TOKEN_SCOPE_KEY)
     if token is not None:
-        user = verify_stream_token(token, settings.stream_token_secret)
+        # A stream token stands in for credentials the upgrade can't carry: it is used up here, and
+        # its user is checked again, since the session behind it may have ended after it was issued.
+        user = proxy.stream_tokens.redeem(token, settings.stream_token_secret)
+        if user is not None and not await proxy.is_active(user):
+            user = None
     else:
         user = await proxy.authenticate(websocket)
     if not user:
@@ -155,9 +162,41 @@ async def handle_ws(websocket: WebSocket) -> None:
                 except Exception as exc:
                     log_event("job.unrecorded", logging.ERROR, **fields, error=type(exc).__name__)
 
-            closed_by, code, _ = await _relay(
-                websocket, upstream, counts, watch if path == JOB_CREATING_STREAM else None
-            )
+            async def recheck(user: str) -> None:
+                # A long stream outlives the session it was opened with: check the user again from time to time.
+                failures = 0
+                while True:
+                    await asyncio.sleep(settings.stream_token_ttl)
+                    try:
+                        active = await proxy.is_active(user)
+                    except Exception as exc:
+                        log_event("ws.recheck_failed", logging.ERROR, **fields, error=type(exc).__name__)
+                        failures += 1
+                        if failures < MAX_RECHECK_FAILURES:
+                            continue
+                        # A hook that keeps failing can't confirm the user any more: don't stream on unchecked.
+                        log_event("ws.recheck_gave_up", logging.ERROR, **fields)
+                        with contextlib.suppress(Exception):
+                            await websocket.close(code=1011, reason="User check failed")
+                        with contextlib.suppress(Exception):
+                            await upstream.close()
+                        return
+                    failures = 0
+                    if not active:
+                        log_event("ws.revoked", **fields)
+                        with contextlib.suppress(Exception):
+                            await websocket.close(code=1008, reason="Unauthorized")
+                        with contextlib.suppress(Exception):
+                            await upstream.close()
+                        return
+
+            rechecks = asyncio.ensure_future(recheck(user))
+            try:
+                closed_by, code, _ = await _relay(
+                    websocket, upstream, counts, watch if path in JOB_CREATING_STREAMS else None
+                )
+            finally:
+                rechecks.cancel()
             log("ws.close", closed_by=closed_by, code=code, **counts)
         finally:
             with contextlib.suppress(Exception):

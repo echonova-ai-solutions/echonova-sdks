@@ -23,6 +23,8 @@ import httpx
 from . import _operations as ops
 from ._config import (
     DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_DOWNLOAD_TIMEOUT,
+    DEFAULT_MAX_RESPONSE_BYTES,
     DEFAULT_MAX_RETRIES,
     Runtime,
     Timeout,
@@ -41,7 +43,7 @@ from ._core._retry import RetryDecision, RetryPolicy, retry_column
 from ._logging import logger, redact_url, setup_from_env
 from ._polling import PollLimiter, wait_flow
 from ._response import ApiResponse, RawResponse
-from ._transport import PHASE_MESSAGES, Authenticate, Flow, Send, Sleep, classify_exception
+from ._transport import PHASE_MESSAGES, Authenticate, Flow, ResponseTooLarge, Send, Sleep, classify_exception
 from .errors import (
     APIConnectionError,
     APIStatusError,
@@ -133,6 +135,53 @@ async def aread_error_body(response: httpx.Response) -> None:
     response._content = bytes(body[:ERROR_BODY_LIMIT])
 
 
+def _check_declared_length(response: httpx.Response, limit: int | None) -> None:
+    length = response.headers.get("content-length", "")
+    if limit is not None and length.isdigit() and int(length) > limit:
+        raise ResponseTooLarge(response, limit)
+
+
+class _BodyReader:
+    """Reads a 2xx body into a ``Send``'s sink (or the response's ``content``) within its size cap and deadline."""
+
+    def __init__(self, response: httpx.Response, action: Send, clock: Callable[[], float]) -> None:
+        _check_declared_length(response, action.max_bytes)
+        self._response, self._action, self._clock = response, action, clock
+        self._size = 0
+        self._body = bytearray()
+
+    def add(self, chunk: bytes) -> None:
+        action = self._action
+        self._size += len(chunk)
+        if action.max_bytes is not None and self._size > action.max_bytes:
+            raise ResponseTooLarge(self._response, action.max_bytes)
+        if action.sink is None:
+            self._body += chunk
+        else:
+            action.sink.write(chunk)
+        if action.deadline_at is not None and self._clock() >= action.deadline_at:
+            # The flow turns this into the download_timeout error.
+            raise httpx.ReadTimeout("the download deadline expired", request=self._response.request)
+
+    def done(self) -> None:
+        if self._action.sink is None:
+            self._response._content = bytes(self._body)
+
+
+def read_success_body(response: httpx.Response, action: Send, clock: Callable[[], float]) -> None:
+    reader = _BodyReader(response, action, clock)
+    for chunk in response.iter_bytes():
+        reader.add(chunk)
+    reader.done()
+
+
+async def aread_success_body(response: httpx.Response, action: Send, clock: Callable[[], float]) -> None:
+    reader = _BodyReader(response, action, clock)
+    async for chunk in response.aiter_bytes():
+        reader.add(chunk)
+    reader.done()
+
+
 class _Pool(Generic[HttpT]):
     """HTTP clients shared by a client and its ``with_options()`` copies."""
 
@@ -172,10 +221,12 @@ class _Limits:
 class _Sink:
     """Where a download goes: memory, or a temporary file renamed into place on success."""
 
-    def __init__(self, to: str | os.PathLike[str] | None, url: str) -> None:
+    def __init__(self, to: str | os.PathLike[str] | None, url: str, *, overwrite: bool = False) -> None:
         self.target: Path | None = None
         self.temp: Path | None = None
         self._buffer: io.BytesIO | None = None
+        # Only a name chosen by the link is protected; a path the caller names is replaced as asked.
+        self._refuse = False
         if to is None:
             self._buffer = io.BytesIO()
             self.file: IO[bytes] = self._buffer
@@ -184,12 +235,23 @@ class _Sink:
         if target.is_dir():
             directory, name = target, _link_file_name(url)
             target = directory / name
+            self._refuse = not overwrite
             # Defence in depth: the file must land in the directory the caller named.
             if target.name != name or target.parent.resolve() != directory.resolve():
                 raise UsageError(f"the download link's file name would leave the directory {os.fspath(to)!r}")
+        self._refuse_existing(target)  # before anything is sent
         handle, temp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".part", dir=target.parent or ".")
         self.target, self.temp = target, Path(temp)
         self.file = os.fdopen(handle, "w+b")
+
+    @property
+    def in_memory(self) -> bool:
+        return self._buffer is not None
+
+    def _refuse_existing(self, target: Path) -> None:
+        """In a folder the link names the file, so an existing one is replaced only when the caller says so."""
+        if self._refuse and (target.exists() or target.is_symlink()):
+            raise UsageError(f"{os.fspath(target)!r} already exists; pass overwrite=True to replace it")
 
     def reset(self) -> None:
         self.file.seek(0)
@@ -201,6 +263,7 @@ class _Sink:
         assert self.target is not None
         assert self.temp is not None
         self.file.close()
+        self._refuse_existing(self.target)  # again: the file may have appeared during the download
         os.replace(self.temp, self.target)
         return self.target
 
@@ -226,11 +289,12 @@ def _link_file_name(url: str) -> str:
     """The file name of a signed link: its decoded last path segment, never a path of its own.
 
     ``%2F`` and ``%5C`` decode to separators, so only the text after the last one is
-    kept. A name that is empty, a dot segment or has control characters becomes "download".
+    kept. A name that is empty, starts with a dot (a dot segment or a hidden file such as
+    ``.npmrc``) or has control characters becomes "download".
     """
     name = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
     name = name.replace("\\", "/").rsplit("/", 1)[-1]
-    if name in ("", ".", "..") or not name.isprintable():
+    if not name or name.startswith(".") or not name.isprintable():
         return "download"
     return name
 
@@ -284,6 +348,8 @@ class BaseClient(Generic[HttpT]):
         runtime: Runtime | None,
         limits: _Limits | None,
         stream_keepalive: float | None,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        download_timeout: float | None = DEFAULT_DOWNLOAD_TIMEOUT,
         api_key_from_env: bool = False,
     ) -> None:
         setup_from_env()
@@ -318,6 +384,15 @@ class BaseClient(Generic[HttpT]):
             or stream_keepalive <= 0
         ):
             raise UsageError("stream_keepalive must be a positive number of seconds, or None to turn keepalive off")
+        if isinstance(max_response_bytes, bool) or not isinstance(max_response_bytes, int) or max_response_bytes <= 0:
+            raise UsageError("max_response_bytes must be a positive whole number of bytes")
+        if download_timeout is not None and (
+            isinstance(download_timeout, bool)
+            or not isinstance(download_timeout, (int, float))
+            or not math.isfinite(download_timeout)
+            or download_timeout <= 0
+        ):
+            raise UsageError("download_timeout must be a positive number of seconds, or None for no limit")
         self._timeout = Timeout.coerce(timeout)
         self._max_retries = max_retries
         self._deadline = deadline
@@ -326,6 +401,8 @@ class BaseClient(Generic[HttpT]):
         self._on_request = on_request
         self._on_response = on_response
         self._stream_keepalive = None if stream_keepalive is None else float(stream_keepalive)
+        self._max_response_bytes = max_response_bytes
+        self._download_timeout = None if download_timeout is None else float(download_timeout)
         self._runtime = runtime or Runtime()
         self._limits = limits or _Limits(
             tracker=RateLimitTracker(clock=self._runtime.clock), limiter=PollLimiter(clock=self._runtime.clock)
@@ -423,6 +500,8 @@ class BaseClient(Generic[HttpT]):
             "on_request": self._on_request,
             "on_response": self._on_response,
             "stream_keepalive": self._stream_keepalive,
+            "max_response_bytes": self._max_response_bytes,
+            "download_timeout": self._download_timeout,
         }
         unknown = set(changes) - set(current) - {"http_client"}
         if unknown:
@@ -572,13 +651,26 @@ class BaseClient(Generic[HttpT]):
                 first_sent_at = first_sent_at or sent_at
                 started = clock()
                 attempt += 1
-                result = yield Send(request)
+                result = yield Send(request, max_bytes=self._max_response_bytes)
             finally:
                 if spec.file is not None:
                     spec.file.close_attempt()
             elapsed = clock() - started
             replayable = spec.file.replayable if spec.file is not None else True
 
+            if isinstance(result, ResponseTooLarge):
+                # Not retried: the same answer would be just as large. The body is never kept.
+                big = result.response
+                self._limits.tracker.observe(bucket, big.headers)
+                raise ProtocolError(
+                    status_code=big.status_code,
+                    error_message=f"the response to {what} is larger than max_response_bytes ({result.limit} bytes)",
+                    request_id=big.headers.get("x-request-id"),
+                    headers=dict(big.headers.items()),
+                    may_have_executed=executed_flag("yes", method),
+                    rule="response_too_large",
+                    sent_at=first_sent_at,
+                )
             if isinstance(result, Exception):
                 phase, kind = classify_exception(result)
                 logger.debug("%s failed: %s (attempt %d, %.2f s)", what, type(result).__name__, attempt, elapsed)
@@ -597,6 +689,8 @@ class BaseClient(Generic[HttpT]):
                         ". It may have run: send it again with the same idempotency_key to get its result,"
                         " without a second charge."
                     )
+                elif executed and method in {"PUT", "PATCH"}:
+                    message += ". The change may have been applied: read it back before sending it again."
                 elif executed:
                     message += ". It may have run and been charged: check recent jobs before sending it again."
                 error: APIConnectionError = (
@@ -663,7 +757,7 @@ class BaseClient(Generic[HttpT]):
                     error_message=f"unexpected HTTP {status} {response.reason_phrase}".strip(),
                     request_id=request_id,
                     headers=dict(response.headers.items()),
-                    may_have_executed=None if method == "POST" else False,
+                    may_have_executed=executed_flag("unknown", method),  # POST, PUT, PATCH: unknown
                     sent_at=first_sent_at,
                 )
 
@@ -762,24 +856,46 @@ class BaseClient(Generic[HttpT]):
         return RawResponse(last, processing.result) if raw else processing.result(last)
 
     def _download_flow(self, url: str, sink: _Sink) -> Flow[None]:
-        """GET a signed link with no credentials, retrying transient failures."""
+        """GET a signed link with no credentials, retrying transient failures within ``download_timeout``.
+
+        Into memory, the body may not pass ``max_response_bytes``.
+        """
         shown = redact_url(url)
+        what = f"download {shown}"
         policy = RetryPolicy(max_retries=self._max_retries, rng=self._runtime.random)
         timeout = self._timeout_for(ops.DOWNLOAD_WRITE_TIMEOUT, ops.DOWNLOAD_READ_TIMEOUT, None)
         clock = self._runtime.clock
+        deadline_at = None if self._download_timeout is None else clock() + self._download_timeout
+        max_bytes = self._max_response_bytes if sink.in_memory else None
+
+        def expired() -> APITimeoutError:
+            return APITimeoutError(
+                f"{what} did not finish within download_timeout ({self._download_timeout:g} s)",
+                kind="total",
+                may_have_executed=False,
+            )
+
         retries = 0
         while True:
+            if deadline_at is not None and clock() >= deadline_at:
+                raise expired()
             sink.reset()
             request = self._pool.download_client().build_request(
                 "GET",
                 url,
                 headers={"User-Agent": self._user_agent},
-                timeout=self._attempt_timeout(timeout, None, None),
+                timeout=self._attempt_timeout(timeout, deadline_at, None),
             )
             started = clock()
-            result = yield Send(request, download=True, sink=sink.file)
+            result = yield Send(request, download=True, sink=sink.file, max_bytes=max_bytes, deadline_at=deadline_at)
             elapsed = clock() - started
-            what = f"download {shown}"
+            if isinstance(result, ResponseTooLarge):
+                raise ProtocolError(
+                    status_code=result.response.status_code,
+                    error_message=f"{what} is larger than max_response_bytes ({result.limit} bytes); "
+                    "download it to a file with to=..., or raise max_response_bytes",
+                    rule="response_too_large",
+                )
             if isinstance(result, Exception):
                 phase, kind = classify_exception(result)
                 logger.debug(
@@ -789,8 +905,10 @@ class BaseClient(Generic[HttpT]):
                     raise APIConnectionError(
                         f"{what} failed: {type(result).__name__}", may_have_executed=False
                     ) from result
+                if kind is not None and deadline_at is not None and clock() >= deadline_at:
+                    raise expired() from result
                 decision = policy.decide_transport("GET", phase, retries_done=retries)
-                delay = self._retry_delay(decision, None, what, retries + 1, type(result).__name__)
+                delay = self._retry_delay(decision, deadline_at, what, retries + 1, type(result).__name__)
                 if delay is not None:
                     yield Sleep(delay)
                     retries += 1
@@ -812,7 +930,7 @@ class BaseClient(Generic[HttpT]):
                 )
             rule, retry_after = classify_response(status, result.headers, b"")
             decision = policy.decide_status("GET", rule, retries_done=retries, retry_after=retry_after)
-            delay = self._retry_delay(decision, None, what, retries + 1, f"HTTP {status}")
+            delay = self._retry_delay(decision, deadline_at, what, retries + 1, f"HTTP {status}")
             if delay is not None:
                 yield Sleep(delay)
                 retries += 1

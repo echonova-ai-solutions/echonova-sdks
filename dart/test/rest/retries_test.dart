@@ -64,6 +64,19 @@ void main() {
     expect(h.api.requests, hasLength(1));
   });
 
+  test('a busy agent is reported at once, with its Retry-After', () async {
+    final h = makeClient((_, __) => failure(
+        429, 'This agent is busy. Try again in a moment.',
+        headers: {'retry-after': '30'}));
+    await expectLater(
+      h.client.agents.sessions.start('agent-1'),
+      throwsA(isA<ConcurrencyLimitException>().having(
+          (e) => e.retryAfter, 'retryAfter', const Duration(seconds: 30))),
+    );
+    expect(h.api.requests, hasLength(1));
+    expect(h.time.sleeps, isEmpty);
+  });
+
   test('an agent session start that failed to connect is retried', () async {
     final h = makeClient((_, index) => index == 0
         ? refused()

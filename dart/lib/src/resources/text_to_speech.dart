@@ -404,9 +404,14 @@ final class TtsJobs {
 
   /// Gets the job for a fresh link, then downloads its WAV audio to [path]
   /// (a file, or a folder to keep the link's file name). Returns the file's
-  /// path. Not available on the web.
-  Future<String> downloadTo(String jobId, String path) async =>
-      _context.downloadTo(await _audioUrl(jobId), path);
+  /// path. In a folder, an existing file with the link's name is
+  /// replaced only with [overwrite]. Not available on the web.
+  Future<String> downloadTo(
+    String jobId,
+    String path, {
+    bool overwrite = false,
+  }) async =>
+      _context.downloadTo(await _audioUrl(jobId), path, overwrite: overwrite);
 
   Future<String> _audioUrl(String jobId) async {
     final job = await get(jobId);

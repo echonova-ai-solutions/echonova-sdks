@@ -7,15 +7,17 @@ on your server.
 
 from .app import create_app
 from .config import ConfigError, Settings
-from .hooks import InMemoryJobOwners, InMemoryQuota, JobOwners, Quota, demo_authenticate
+from .hooks import InMemoryJobOwners, InMemoryQuota, IsActive, JobOwners, Quota, always_active, demo_authenticate
 
 __all__ = [
     "ConfigError",
     "InMemoryJobOwners",
     "InMemoryQuota",
+    "IsActive",
     "JobOwners",
     "Quota",
     "Settings",
+    "always_active",
     "create_app",
     "demo_authenticate",
 ]

@@ -10,6 +10,8 @@ import 'dart:typed_data';
 import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai/src/client.dart' show clientWithRuntime;
 import 'package:echonova_ai/src/runtime.dart';
+import 'package:echonova_ai/src/transport/http_transport.dart'
+    show defaultDownloadTimeout, defaultMaxResponseBytes;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -114,6 +116,8 @@ final class Recorder {
   bool rateLimitPreflight = true,
   bool proxy = false,
   FutureOr<Map<String, String>> Function()? auth,
+  int maxResponseBytes = defaultMaxResponseBytes,
+  Duration? downloadTimeout = defaultDownloadTimeout,
 }) {
   final api = Recorder(handler);
   final downloads = Recorder(download ?? handler);
@@ -129,6 +133,8 @@ final class Recorder {
           timeout: timeout,
           defaultHeaders: defaultHeaders,
           rateLimitPreflight: rateLimitPreflight,
+          maxResponseBytes: maxResponseBytes,
+          downloadTimeout: downloadTimeout,
         )
       : EchoNova(
           apiKey: testKey,
@@ -140,6 +146,8 @@ final class Recorder {
           timeout: timeout,
           defaultHeaders: defaultHeaders,
           rateLimitPreflight: rateLimitPreflight,
+          maxResponseBytes: maxResponseBytes,
+          downloadTimeout: downloadTimeout,
         );
   return (
     client: clientWithRuntime(base, fake.runtime()),
@@ -333,8 +341,13 @@ Object? exampleFor(Map<String, Object?> schema) {
   }
   if (resolved['example'] case final Object example) return example;
   if (resolved['enum'] case final List<Object?> values) return values.first;
+  // A number documented with `example: null` (a count or limit where null
+  // means no cap) gets a whole number, which an int field reads.
+  final nullExample =
+      resolved.containsKey('example') && resolved['example'] == null;
   return switch (resolved['type']) {
     'string' => 'text',
+    'number' when nullExample => 1,
     'number' => 1.5,
     'integer' => 1,
     'boolean' => true,

@@ -43,16 +43,36 @@ Future<Uint8List> readHead(String path, int count) async {
 /// A download written to a temporary file next to its target, then renamed
 /// into place, so a failed download never leaves a partial file behind.
 final class FileDownloadSink implements DownloadSink {
-  FileDownloadSink._(this.target, this._temp, this._handle);
+  FileDownloadSink._(this.target, this._temp, this._handle, this._refuse);
+
+  /// A link names the file in a folder, so an existing file is replaced only
+  /// when the caller says so.
+  static void _refuseExisting(String target) {
+    if (FileSystemEntity.typeSync(target, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw UsageException(
+          '$target already exists; pass overwrite: true to replace it');
+    }
+  }
 
   /// Opens a sink for [path]. When [path] is a directory, the file is named
-  /// [fallbackName] inside it.
-  static Future<FileDownloadSink> open(String path, String fallbackName) async {
+  /// [fallbackName] inside it, and unless [overwrite], an existing file
+  /// with that name throws [UsageException]. A file [path] the caller names
+  /// is replaced.
+  static Future<FileDownloadSink> open(
+    String path,
+    String fallbackName, {
+    bool overwrite = false,
+  }) async {
     var target = path;
+    // Only a name chosen by the link is protected.
+    var refuse = false;
     if (FileSystemEntity.isDirectorySync(path)) {
       final separator = path.endsWith('/') || path.endsWith(r'\') ? '' : '/';
       target = '$path$separator$fallbackName';
+      refuse = !overwrite;
     }
+    if (refuse) _refuseExisting(target); // before anything is sent
     final directory = File(target).parent.path;
     final random = math.Random();
     for (var tries = 0;; tries++) {
@@ -66,7 +86,7 @@ final class FileDownloadSink implements DownloadSink {
         continue;
       }
       final handle = await temp.open(mode: FileMode.write);
-      return FileDownloadSink._(target, temp, handle);
+      return FileDownloadSink._(target, temp, handle, refuse);
     }
   }
 
@@ -75,6 +95,7 @@ final class FileDownloadSink implements DownloadSink {
 
   final File _temp;
   final RandomAccessFile _handle;
+  final bool _refuse;
 
   @override
   Future<void> reset() async {
@@ -90,6 +111,8 @@ final class FileDownloadSink implements DownloadSink {
   /// Finishes the download: the file appears at [target].
   Future<String> commit() async {
     await _handle.close();
+    // Again: the file may have appeared during the download.
+    if (_refuse) _refuseExisting(target);
     await _temp.rename(target);
     return target;
   }

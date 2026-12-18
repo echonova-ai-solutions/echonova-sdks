@@ -252,6 +252,23 @@ def test_redirect_is_a_protocol_error() -> None:
     assert len(recorder.requests) == 1
 
 
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        (lambda c: c.text_to_speech.jobs.get(JOB_ID, max_retries=0), False),
+        (lambda c: c.agents.sessions.end("agt_1", "ses_1"), None),
+        (lambda c: c.agents.update("agt_1", name="Sales"), None),
+    ],
+    ids=["GET", "POST", "PATCH"],
+)
+def test_redirect_may_have_executed_for_writes_only(call: Any, expected: bool | None) -> None:
+    recorder = sequence(httpx.Response(302, headers={"Location": "https://elsewhere.example.com"}))
+    with pytest.raises(ProtocolError) as info:
+        call(make_client(recorder))
+    assert info.value.may_have_executed is expected
+    assert len(recorder.requests) == 1
+
+
 # --- Delete -------------------------------------------------------------------------------------
 
 

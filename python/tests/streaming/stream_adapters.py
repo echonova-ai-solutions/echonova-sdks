@@ -12,18 +12,24 @@ from collections.abc import AsyncIterable, Awaitable, Callable, Iterable
 from typing import Any, TypeVar
 
 from echonova._streaming import (
+    AsyncSttLiveSession,
     AsyncSttSession,
     AsyncSynthesis,
     AsyncTtsSession,
     SessionSummary,
     StreamOptions,
+    SttLiveSession,
     SttSession,
     Synthesis,
     TtsSession,
     connect_stt,
+    connect_stt_live,
+    connect_stt_live_sync,
     connect_stt_sync,
     connect_tts,
     connect_tts_sync,
+    transcribe_live,
+    transcribe_live_sync,
     transcribe_stream,
     transcribe_stream_sync,
 )
@@ -183,8 +189,13 @@ def open_tts(mode: str, options: StreamOptions, bridge: Bridge | None, **kwargs:
 # --- Speech to Text --------------------------------------------------------------------------------
 
 
+ASYNC_STT = (AsyncSttSession, AsyncSttLiveSession)
+
+
 class SttAdapter:
-    def __init__(self, session: SttSession | AsyncSttSession, bridge: Bridge | None) -> None:
+    def __init__(
+        self, session: SttSession | AsyncSttSession | SttLiveSession | AsyncSttLiveSession, bridge: Bridge | None
+    ) -> None:
         self.session = session
         self.bridge = bridge
 
@@ -195,10 +206,13 @@ class SttAdapter:
         self._call(lambda: self.session.send_audio(data))
 
     def end_segment(self) -> Any:
-        return self._call(self.session.end_segment)
+        return self._call(self.session.end_segment)  # type: ignore[union-attr]
+
+    def finish_sentence(self) -> Any:
+        return self._call(self.session.finish_sentence)  # type: ignore[union-attr]
 
     def set_terminology(self, terminology: Any) -> Any:
-        return self._call(lambda: self.session.set_terminology(terminology))
+        return self._call(lambda: self.session.set_terminology(terminology))  # type: ignore[union-attr]
 
     def stop(self, timeout: float | None = 20.0) -> SessionSummary:
         return self._call(lambda: self.session.stop(timeout))  # type: ignore[no-any-return]
@@ -208,7 +222,7 @@ class SttAdapter:
 
     def feed_from(self, source: Any) -> SessionSummary:
         session = self.session
-        if isinstance(session, AsyncSttSession):
+        if isinstance(session, ASYNC_STT):
             assert self.bridge is not None
 
             async def feed() -> SessionSummary:
@@ -221,7 +235,7 @@ class SttAdapter:
         """Every event until the session ends, and the error it raised after them (if any)."""
         session = self.session
         out: list[Any] = []
-        if isinstance(session, AsyncSttSession):
+        if isinstance(session, ASYNC_STT):
             assert self.bridge is not None
 
             async def drain() -> BaseException | None:
@@ -255,15 +269,33 @@ def open_stt(mode: str, options: StreamOptions, bridge: Bridge | None, **kwargs:
     return SttAdapter(connect_stt_sync(options, **kwargs), None)
 
 
+def open_stt_live(mode: str, options: StreamOptions, bridge: Bridge | None, **kwargs: Any) -> SttAdapter:
+    if mode == "async":
+        assert bridge is not None
+
+        async def connect() -> AsyncSttLiveSession:
+            return await connect_stt_live(options, **kwargs)
+
+        return SttAdapter(bridge.run(connect), bridge)
+    return SttAdapter(connect_stt_live_sync(options, **kwargs), None)
+
+
 def run_transcribe(
-    mode: str, options: StreamOptions, source: Iterable[bytes] | AsyncIterable[bytes] | bytes, **kwargs: Any
+    mode: str,
+    options: StreamOptions,
+    source: Iterable[bytes] | AsyncIterable[bytes] | bytes,
+    *,
+    live: bool = False,
+    **kwargs: Any,
 ) -> tuple[list[Any], BaseException | None]:
+    """Every event ``transcribe_stream`` (or with ``live=True``, ``transcribe_live``) yields, and its error."""
     out: list[Any] = []
     if mode == "async":
+        helper = transcribe_live if live else transcribe_stream
 
         async def drain() -> BaseException | None:
             try:
-                async for event in transcribe_stream(options, source, **kwargs):  # type: ignore[arg-type]
+                async for event in helper(options, source, **kwargs):  # type: ignore[arg-type,operator]
                     out.append(event)
             except Exception as exc:
                 return exc
@@ -273,8 +305,9 @@ def run_transcribe(
             return await asyncio.wait_for(drain(), TIMEOUT)
 
         return out, asyncio.run(guarded())
+    sync_helper = transcribe_live_sync if live else transcribe_stream_sync
     try:
-        for event in transcribe_stream_sync(options, source, **kwargs):  # type: ignore[arg-type]
+        for event in sync_helper(options, source, **kwargs):  # type: ignore[arg-type,operator]
             out.append(event)
     except Exception as exc:
         return out, exc

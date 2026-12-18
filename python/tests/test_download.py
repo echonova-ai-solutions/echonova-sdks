@@ -6,12 +6,21 @@ import asyncio
 import logging
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 
 from _support import JOB_ID, SIGNED_URL, TEST_KEY, FakeTime, Recorder, make_async_client, make_client, ok
-from echonova import DownloadExpiredError, JobFailedError, NotFoundError, ServerError, UsageError
+from echonova import (
+    APITimeoutError,
+    DownloadExpiredError,
+    JobFailedError,
+    NotFoundError,
+    ProtocolError,
+    ServerError,
+    UsageError,
+)
 
 AUDIO = b"RIFF" + b"\x01" * 200_000
 
@@ -69,6 +78,8 @@ def test_download_to_a_directory_keeps_the_link_name(tmp_path: Path) -> None:
         ("%2F", "download"),
         ("x%00.wav", "download"),
         ("x%0A.wav", "download"),
+        (".npmrc", "download"),
+        ("a%2F.env", "download"),
         ("%D8%B5%D9%88%D8%AA.wav", "صوت.wav"),
     ],
 )
@@ -201,3 +212,235 @@ def test_storage_errors_after_retries_are_server_errors() -> None:
     with pytest.raises(ServerError):
         make_client(api, download=files).download(SIGNED_URL)
     assert len(files.requests) == 3
+
+
+# --- In a directory, an existing file is replaced only with overwrite=True -------------------------
+
+
+def test_download_into_a_directory_refuses_to_replace_a_file(tmp_path: Path) -> None:
+    existing = tmp_path / "out.wav"  # the link's file name
+    existing.write_bytes(b"keep me")
+    files = storage()
+    with pytest.raises(UsageError, match=r"out\.wav.*overwrite=True"):
+        make_client(api, download=files).download(SIGNED_URL, to=tmp_path)
+    assert existing.read_bytes() == b"keep me"
+    assert list(tmp_path.iterdir()) == [existing]  # no temporary file left
+    assert files.requests == []  # refused before anything was sent
+
+
+def test_download_to_a_file_path_you_name_replaces_it(tmp_path: Path) -> None:
+    existing = tmp_path / "speech.wav"
+    existing.write_bytes(b"old")
+    assert make_client(api, download=storage()).download(SIGNED_URL, to=existing) == existing
+    assert existing.read_bytes() == AUDIO
+    assert list(tmp_path.iterdir()) == [existing]
+
+
+def test_download_with_overwrite_replaces_the_file(tmp_path: Path) -> None:
+    existing = tmp_path / "out.wav"
+    existing.write_bytes(b"old")
+    result = make_client(api, download=storage()).download(SIGNED_URL, to=tmp_path, overwrite=True)
+    assert result == existing
+    assert existing.read_bytes() == AUDIO
+    assert list(tmp_path.iterdir()) == [existing]
+
+
+def test_a_file_that_appears_during_the_download_is_not_replaced(tmp_path: Path) -> None:
+    target = tmp_path / "out.wav"
+
+    def racing(request: httpx.Request) -> httpx.Response:
+        target.write_bytes(b"written meanwhile")
+        return httpx.Response(200, content=AUDIO)
+
+    with pytest.raises(UsageError, match=r"out\.wav"):
+        make_client(api, download=racing).download(SIGNED_URL, to=tmp_path)
+    assert target.read_bytes() == b"written meanwhile"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_jobs_download_passes_overwrite(tmp_path: Path) -> None:
+    target = tmp_path / "out.wav"  # the link's file name
+    target.write_bytes(b"old")
+    client = make_client(api, download=storage())
+    with pytest.raises(UsageError):
+        client.text_to_speech.jobs.download(JOB_ID, to=tmp_path)
+    assert client.text_to_speech.jobs.download(JOB_ID, to=tmp_path, overwrite=True) == target
+    assert client.sound_cleaning.jobs.download(JOB_ID, to=tmp_path, overwrite=True) == target
+    assert target.read_bytes() == AUDIO
+
+
+def test_async_download_refuses_to_replace_a_file(tmp_path: Path) -> None:
+    existing = tmp_path / "out.wav"
+    existing.write_bytes(b"keep me")
+    client = make_async_client(api, download=storage())
+    with pytest.raises(UsageError, match="overwrite=True"):
+        asyncio.run(client.download(SIGNED_URL, to=tmp_path))
+    assert existing.read_bytes() == b"keep me"
+
+    async def run() -> None:
+        assert await client.download(SIGNED_URL, to=tmp_path, overwrite=True) == existing
+        assert await client.text_to_speech.jobs.download(JOB_ID, to=tmp_path, overwrite=True) == existing
+
+    asyncio.run(run())
+    assert existing.read_bytes() == AUDIO
+
+
+# --- A size cap for downloads into memory -----------------------------------------------------------
+
+
+class _Chunks:
+    """A body of ``count`` chunks of 1 KiB, counting the chunks the client pulls."""
+
+    def __init__(self, count: int = 1024) -> None:
+        self.count = count
+        self.pulled = 0
+
+    def chunks(self) -> Iterator[bytes]:
+        for _ in range(self.count):
+            self.pulled += 1
+            yield b"x" * 1024
+
+    async def achunks(self) -> Any:
+        for chunk in self.chunks():
+            yield chunk
+
+
+def test_default_size_cap_is_64_mib() -> None:
+    assert make_client(api)._max_response_bytes == 64 * 1024 * 1024
+
+
+def test_a_download_into_memory_past_the_cap_stops_and_raises() -> None:
+    body = _Chunks()
+    files = Recorder(lambda r: httpx.Response(200, content=body.chunks()))
+    with pytest.raises(ProtocolError, match="max_response_bytes") as info:
+        make_client(api, download=files, max_response_bytes=10_000).download(SIGNED_URL)
+    assert info.value.rule == "response_too_large"
+    assert "sig=" not in str(info.value)
+    assert body.pulled <= 11  # stopped reading at the cap
+    assert len(files.requests) == 1  # not retried
+
+
+def test_a_declared_length_past_the_cap_is_refused_before_reading() -> None:
+    body = _Chunks()
+    files = storage(httpx.Response(200, content=body.chunks(), headers={"Content-Length": str(1024 * 1024)}))
+    with pytest.raises(ProtocolError, match="max_response_bytes"):
+        make_client(api, download=files, max_response_bytes=10_000).download(SIGNED_URL)
+    assert body.pulled == 0
+
+
+def test_a_download_to_a_file_is_not_capped(tmp_path: Path) -> None:
+    target = tmp_path / "big.wav"
+    client = make_client(api, download=storage(), max_response_bytes=1000)
+    assert client.download(SIGNED_URL, to=target) == target
+    assert target.read_bytes() == AUDIO
+
+
+def test_async_download_into_memory_past_the_cap() -> None:
+    body = _Chunks()
+    client = make_async_client(
+        api, download=lambda r: httpx.Response(200, content=body.achunks()), max_response_bytes=10_000
+    )
+    with pytest.raises(ProtocolError, match="max_response_bytes"):
+        asyncio.run(client.download(SIGNED_URL))
+    assert body.pulled <= 11
+
+
+# --- A total deadline for downloads -----------------------------------------------------------------
+
+
+class _Trickle(httpx.SyncByteStream, httpx.AsyncByteStream):
+    """A body whose every chunk takes ``seconds`` of the fake clock: always some data, never done."""
+
+    def __init__(self, time: FakeTime, seconds: float) -> None:
+        self.time = time
+        self.seconds = seconds
+
+    def __iter__(self) -> Iterator[bytes]:
+        while True:
+            self.time.monotonic += self.seconds
+            yield b"x"
+
+    async def __aiter__(self) -> Any:
+        for chunk in self:
+            yield chunk
+
+
+def test_default_download_timeout_is_10_minutes() -> None:
+    assert make_client(api)._download_timeout == 600.0
+
+
+def test_a_download_past_its_deadline_is_a_total_timeout_and_leaves_no_file(tmp_path: Path) -> None:
+    time = FakeTime()
+    files = Recorder(lambda r: httpx.Response(200, stream=_Trickle(time, 30.0)))
+    client = make_client(api, download=files, time=time)
+    with pytest.raises(APITimeoutError, match="download_timeout") as info:
+        client.download(SIGNED_URL, to=tmp_path / "slow.wav")
+    assert info.value.kind == "total"
+    assert "sig=" not in str(info.value)
+    assert 600.0 <= time.monotonic - 1000.0 <= 630.0
+    assert list(tmp_path.iterdir()) == []
+    assert len(files.requests) == 1  # no retry past the deadline
+
+
+def test_download_timeout_is_configurable_and_covers_retries(tmp_path: Path) -> None:
+    time = FakeTime()
+    replies = [httpx.Response(503), httpx.Response(503)]
+    files = Recorder(lambda r: replies.pop(0) if replies else httpx.Response(200, stream=_Trickle(time, 1.0)))
+    client = make_client(api, download=files, time=time, download_timeout=5.0)
+    with pytest.raises(APITimeoutError) as info:
+        client.download(SIGNED_URL, to=tmp_path / "slow.wav")
+    assert info.value.kind == "total"
+    assert time.monotonic - 1000.0 <= 6.0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_download_timeout_none_turns_the_deadline_off() -> None:
+    time = FakeTime()
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        time.monotonic += 3600.0
+        return httpx.Response(200, content=AUDIO)
+
+    client = make_client(api, download=slow, time=time, download_timeout=None)
+    assert client.download(SIGNED_URL) == AUDIO
+
+
+def test_async_download_past_its_deadline(tmp_path: Path) -> None:
+    time = FakeTime()
+    client = make_async_client(
+        api, download=lambda r: httpx.Response(200, stream=_Trickle(time, 30.0)), time=time, download_timeout=60.0
+    )
+    with pytest.raises(APITimeoutError) as info:
+        asyncio.run(client.download(SIGNED_URL, to=tmp_path / "slow.wav"))
+    assert info.value.kind == "total"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"max_response_bytes": 0},
+        {"max_response_bytes": -1},
+        {"max_response_bytes": 1.5},
+        {"max_response_bytes": True},
+        {"max_response_bytes": None},
+        {"download_timeout": 0},
+        {"download_timeout": -1.0},
+        {"download_timeout": float("inf")},
+        {"download_timeout": "600"},
+    ],
+)
+def test_size_cap_and_download_timeout_are_checked(options: dict[str, Any]) -> None:
+    name = next(iter(options))
+    with pytest.raises(UsageError, match=name):
+        make_client(api, **options)
+    with pytest.raises(UsageError, match=name):
+        make_async_client(api, **options)
+
+
+def test_with_options_keeps_and_changes_the_size_cap_and_download_timeout() -> None:
+    client = make_client(api, max_response_bytes=1000, download_timeout=30.0)
+    copy = client.with_options(max_retries=0)
+    assert (copy._max_response_bytes, copy._download_timeout) == (1000, 30.0)
+    changed = client.with_options(max_response_bytes=2000, download_timeout=None)
+    assert (changed._max_response_bytes, changed._download_timeout) == (2000, None)

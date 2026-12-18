@@ -23,8 +23,9 @@ export interface RequestOptions {
 
 /**
  * Per-call options for the calls that send an `Idempotency-Key`: `textToSpeech.generate`,
- * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and
- * `soundCleaning.clean`.
+ * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
+ * `soundCleaning.clean`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and
+ * `tools.createOpenApi`.
  */
 export interface IdempotentRequestOptions extends RequestOptions {
   /**

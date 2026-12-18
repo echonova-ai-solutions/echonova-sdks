@@ -28,6 +28,7 @@ export interface NodeFs {
   promises: {
     open(path: string, flags: string): Promise<FileHandleLike>;
     stat(path: string): Promise<StatsLike>;
+    lstat(path: string): Promise<StatsLike>;
     rename(from: string, to: string): Promise<void>;
     unlink(path: string): Promise<void>;
   };

@@ -92,6 +92,58 @@ base class AgentSession extends ApiResult {
       'channel: $channel, status: $status)';
 }
 
+/// A session, what it started with and why it ended:
+/// `client.agents.sessions.get` and `end`.
+final class AgentSessionDetail extends AgentSession {
+  AgentSessionDetail._(
+    super.raw, {
+    required super.requestId,
+    required super.id,
+    required super.agentId,
+    required super.channel,
+    required super.status,
+    required super.startedAt,
+    required super.endedAt,
+    required this.language,
+    required this.variables,
+    required this.endReason,
+  }) : super._();
+
+  /// Parses the API's JSON. Throws [FormatException] without `id` or
+  /// `status`.
+  factory AgentSessionDetail.fromJson(
+    Map<String, Object?> json, {
+    String? requestId,
+  }) =>
+      AgentSessionDetail._(
+        json,
+        requestId: requestId,
+        id: requireString(json, 'id', 'AgentSession'),
+        agentId: readString(json['agentId']),
+        channel: _channel(json['channel']),
+        status:
+            AgentSessionStatus(requireString(json, 'status', 'AgentSession')),
+        startedAt: readDateTime(json['startedAt']),
+        endedAt: readDateTime(json['endedAt']),
+        language: readString(json['language']),
+        variables: readObject(json['variables']) ?? const {},
+        endReason: readString(json['endReason']),
+      );
+
+  /// The language of the voice that speaks the call, when it is known.
+  final String? language;
+
+  /// The values the session started with. Empty unless the key also has the
+  /// `agents:read` scope. `secret__` values are never in them.
+  final Map<String, Object?> variables;
+
+  /// Why it ended, or `null` while it is open: `end_call`, `user_left`,
+  /// `idle_timeout`, `max_duration`, `pause_timeout`, `no_join`,
+  /// `out_of_credits`, `session_deleted` or `error`. Expect values added
+  /// later.
+  final String? endReason;
+}
+
 /// A session that just started, with the room [token] the joining client
 /// needs.
 ///
@@ -110,6 +162,8 @@ final class StartedAgentSession extends AgentSession {
     required this.token,
     required this.wsUrl,
     required this.greeting,
+    required this.callType,
+    required this.avatarUnavailable,
   }) : super._();
 
   /// Parses the API's JSON. Throws [FormatException] without `id`, `status`
@@ -132,6 +186,11 @@ final class StartedAgentSession extends AgentSession {
         token: requireString(json, 'token', 'StartedAgentSession'),
         wsUrl: readString(json['wsUrl']),
         greeting: readString(json['greeting']),
+        callType: switch (readString(json['callType'])) {
+          final value? => AgentCallType(value),
+          null => null,
+        },
+        avatarUnavailable: readString(json['avatarUnavailable']),
       );
 
   /// The room token. Secret: give it only to the client that joins.
@@ -142,6 +201,12 @@ final class StartedAgentSession extends AgentSession {
 
   /// A chat session's first agent message; `null` for voice.
   final String? greeting;
+
+  /// The call type that started, when the API says.
+  final AgentCallType? callType;
+
+  /// Why an avatar call started as voice instead.
+  final String? avatarUnavailable;
 
   @override
   String toString() => 'StartedAgentSession(id: $id, agentId: $agentId, '

@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 import 'package:echonova_ai_flutter/src/connect.dart';
 import 'package:flutter_test/flutter_test.dart';

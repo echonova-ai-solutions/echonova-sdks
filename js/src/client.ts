@@ -11,6 +11,7 @@
 import * as Errors from './errors.js';
 import { download as downloadLink, type DownloadOptions } from './core/download.js';
 import {
+  DEFAULT_MAX_RESPONSE_BYTES,
   HttpTransport,
   type AuthContext,
   type FetchLike,
@@ -25,11 +26,13 @@ import { RetryPolicy } from './core/retry.js';
 import { loadRules } from './core/rules.js';
 import { defaultRuntime, type Runtime } from './core/runtime.js';
 import { Agents } from './resources/agents.js';
+import { AgentVoices, Llm } from './resources/catalog.js';
 import type { ClientContext } from './resources/resource.js';
 import type { QueryProvider, StreamOptions } from './streaming/options.js';
 import { SoundCleaning } from './resources/sound-cleaning.js';
 import { SpeechToText } from './resources/speech-to-text.js';
 import { TextToSpeech } from './resources/text-to-speech.js';
+import { AuthConnections, Secrets, Tools } from './resources/tools.js';
 import { Widgets } from './resources/widgets.js';
 import { isBrowserLike, isReactNative, readEnv, runtimeInfo } from './runtime/detect.js';
 import { VERSION } from './version.js';
@@ -37,6 +40,8 @@ import { VERSION } from './version.js';
 export type { AuthContext, FetchLike, OnRequestHook, OnResponseHook, RequestDetails } from './core/http.js';
 
 export const DEFAULT_BASE_URL = 'https://api.echonova.ai';
+/** How long one download may take, retries included, in milliseconds: 10 minutes. */
+export const DEFAULT_DOWNLOAD_TIMEOUT = 600_000;
 
 /**
  * Returns headers that authenticate a request, for proxy mode: for example your
@@ -72,6 +77,18 @@ export interface ClientOptions {
   maxRetries?: number | undefined;
   /** Total milliseconds for one call, retries and rate-limit waits included. Default: none. */
   deadline?: number | undefined;
+  /**
+   * The largest successful API response body, and the largest download into
+   * memory, in bytes. Default 64 MiB. Past it the SDK stops reading, closes the
+   * connection and throws `ProtocolError`. Downloads to a file (`to`) are not capped.
+   */
+  maxResponseBytes?: number | undefined;
+  /**
+   * Total milliseconds for one `download()`, retries included. Default 600000
+   * (10 minutes); `null` for no limit. Past it the download throws `APITimeoutError`
+   * (`kind: 'total'`) and leaves no file.
+   */
+  downloadTimeout?: number | null | undefined;
   /**
    * Wait for the rate-limit window to reset when the last response said no
    * requests remain, instead of sending a request that would be throttled. Default true.
@@ -188,6 +205,7 @@ export class EchoNova {
   static readonly StreamConnectionLostError = Errors.StreamConnectionLostError;
   static readonly APIStatusError = Errors.APIStatusError;
   static readonly InvalidRequestError = Errors.InvalidRequestError;
+  static readonly ConflictError = Errors.ConflictError;
   static readonly AuthenticationError = Errors.AuthenticationError;
   static readonly PermissionDeniedError = Errors.PermissionDeniedError;
   static readonly FeatureNotEnabledError = Errors.FeatureNotEnabledError;
@@ -222,6 +240,10 @@ export class EchoNova {
   /** Client-wide timeout per attempt, in milliseconds, or null for per-operation defaults. */
   readonly timeout: number | null;
   readonly maxRetries: number;
+  /** The largest successful response body, or download into memory, in bytes. */
+  readonly maxResponseBytes: number;
+  /** Total milliseconds for one download, retries included, or null for no limit. */
+  readonly downloadTimeout: number | null;
 
   // --- Resources --------------------------------------------------------------------------
   /** Text to Speech: `generate`, `voices` and async `jobs`. */
@@ -232,8 +254,18 @@ export class EchoNova {
   readonly soundCleaning: SoundCleaning;
   /** Agents widget tickets. */
   readonly widgets: Widgets;
-  /** Live agent sessions. */
+  /** Agents: manage them (`list`, `create`, `update`, ...) and run live `sessions` with them. */
   readonly agents: Agents;
+  /** Workspace tools (webhook and OpenAPI) agents can use. Every call needs `tools:write`. */
+  readonly tools: Tools;
+  /** The workspace vault's secrets, by ID and name; values are never returned. Needs `tools:write`. */
+  readonly secrets: Secrets;
+  /** The workspace vault's auth connections, by ID and name; credentials are never returned. Needs `tools:write`. */
+  readonly authConnections: AuthConnections;
+  /** The voices an agent can speak with: EchoNova's and this workspace's clones. Needs `agents:read`. */
+  readonly agentVoices: AgentVoices;
+  /** The language models an agent can think with, and what each costs. Needs `agents:read`. */
+  readonly llm: Llm;
 
   readonly #apiKey: string | null;
   readonly #auth: AuthHook | undefined;
@@ -302,6 +334,14 @@ export class EchoNova {
     if (deadline !== null && !(Number.isFinite(deadline) && deadline > 0)) {
       throw new Errors.UsageError('deadline must be a positive number of milliseconds');
     }
+    const maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
+    if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes <= 0) {
+      throw new Errors.UsageError('maxResponseBytes must be a positive whole number of bytes');
+    }
+    const downloadTimeout = options.downloadTimeout === undefined ? DEFAULT_DOWNLOAD_TIMEOUT : options.downloadTimeout;
+    if (downloadTimeout !== null && !(Number.isFinite(downloadTimeout) && downloadTimeout > 0)) {
+      throw new Errors.UsageError('downloadTimeout must be a positive number of milliseconds, or null for no limit');
+    }
     const maxRetries = options.maxRetries ?? loadRules().defaults.maxRetries;
     if (!Number.isInteger(maxRetries) || maxRetries < 0) {
       throw new Errors.UsageError('maxRetries must be a whole number, 0 or more');
@@ -337,6 +377,8 @@ export class EchoNova {
     this.baseURL = baseURL;
     this.timeout = timeout;
     this.maxRetries = maxRetries;
+    this.maxResponseBytes = maxResponseBytes;
+    this.downloadTimeout = downloadTimeout;
 
     const transport = new HttpTransport({
       baseURL,
@@ -344,6 +386,7 @@ export class EchoNova {
       timeout,
       maxRetries,
       deadline,
+      maxResponseBytes,
       defaultHeaders: { ...options.defaultHeaders },
       authHeaders: (context) => this.#credentials(context),
       userAgent: this.#userAgent,
@@ -373,6 +416,11 @@ export class EchoNova {
     this.soundCleaning = new SoundCleaning(context);
     this.widgets = new Widgets(context);
     this.agents = new Agents(context);
+    this.tools = new Tools(context);
+    this.secrets = new Secrets(context);
+    this.authConnections = new AuthConnections(context);
+    this.agentVoices = new AgentVoices(context);
+    this.llm = new Llm(context);
   }
 
   /** The API key and the `auth` hook's headers, for one request. */
@@ -408,8 +456,11 @@ export class EchoNova {
    * Download a signed link (`audioUrl`, `outputUrl`) without sending your API
    * key, retrying transient failures. With `to` (Node.js, Bun, Deno), streams to
    * that file (or into that directory, keeping the link's file name) and resolves
-   * to the path; otherwise resolves to the bytes. An expired link throws
-   * `DownloadExpiredError`: get the job again for a fresh one.
+   * to the path. In a directory, an existing file with the link's name is
+   * replaced only with `overwrite: true` (else `UsageError`); a file path you
+   * name is always replaced. Without `to`, resolves to the bytes (at most
+   * `maxResponseBytes`). The whole download must finish within `downloadTimeout`.
+   * An expired link throws `DownloadExpiredError`: get the job again for a fresh one.
    */
   download(url: string | null | undefined, options: DownloadOptions & { to: string }): Promise<string>;
   download(url: string | null | undefined, options?: DownloadOptions): Promise<Uint8Array>;
@@ -422,6 +473,8 @@ export class EchoNova {
         runtime: this.#runtime,
         logger: this.#logger,
         closeSignal: this.#lifecycle.signal,
+        maxResponseBytes: this.maxResponseBytes,
+        downloadTimeout: this.downloadTimeout,
       },
       url,
       options,

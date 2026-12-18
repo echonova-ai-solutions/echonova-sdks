@@ -300,4 +300,28 @@ void main() {
       );
     });
   }
+
+  for (final event in [
+    'job.completed',
+    'job.failed',
+    'spending.warning',
+    'spending.exhausted',
+  ]) {
+    test('a $event whose body names another event is refused', () {
+      expect(
+        () => verifySigned(event, {
+          'type': 'agent.created',
+          'jobId': 'j',
+          'service': 'clean',
+          'apiKeyId': 'k',
+          'creditsUsed': 1,
+          'creditLimit': 2,
+        }),
+        throwsA(isA<WebhookVerificationException>()
+            .having((e) => e.reason, 'reason', WebhookFailure.payload)
+            .having((e) => e.message, 'message',
+                'webhook payload is not a $event event')),
+      );
+    });
+  }
 }

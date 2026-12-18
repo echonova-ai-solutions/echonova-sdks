@@ -185,18 +185,18 @@ class FakeRoom implements CallRoom {
     ],
   );
 
+  /// Calls a client tool the way the agent does, with the new names.
   Future<String> callTool(
     String name,
-    Map<String, Object?> params, {
+    Map<String, Object?> arguments, {
     String from = agent,
   }) => rpcMethods['echonova.client_tool']!(
     RpcRequest(
       callerIdentity: from,
       payload: jsonEncode({
-        'v': 1,
-        'tool_call_id': 'tc_1',
+        'call_id': 'call_1',
         'name': name,
-        'parameters': params,
+        'arguments': arguments,
       }),
     ),
   );

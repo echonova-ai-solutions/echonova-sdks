@@ -17,6 +17,7 @@ pytestmark = pytest.mark.anyio
 
 TTS = "/v1/text-to-speech/stream"
 STT = "/v1/speech-to-text/stream"
+LIVE = "/v1/speech-to-text/stream/live"
 AUTH = {"Authorization": f"Bearer {USER_TOKEN}"}
 
 
@@ -131,6 +132,35 @@ async def test_a_speech_to_text_sessions_job_is_recorded_before_the_app_sees_its
     assert not await harness.jobs.is_owner("speech-to-text", "tts-stream-1", "demo-user")
 
 
+async def test_the_live_stream_is_relayed_like_the_segment_stream(harness: Harness) -> None:
+    url = harness.ws_url(LIVE) + "?sample_rate=16000&language=ar&encoding=pcm_s16le&debug=1"
+    async with connect(url, additional_headers=AUTH, open_timeout=5) as ws:
+        assert json.loads(await ws.recv()) == {"type": "session.started"}
+        await ws.send(b"\x01\x02" * 160)
+        assert await ws.recv() == b"\x01\x02" * 160
+        # Its session is a job too: recorded as the user's before the app sees the id.
+        await ws.send(json.dumps({"type": "session.saved", "jobId": "stt-live-1", "status": "saved"}))
+        assert json.loads(await ws.recv())["jobId"] == "stt-live-1"
+        assert await harness.jobs.is_owner("speech-to-text", "stt-live-1", "demo-user")
+    seen = harness.fake.ws_handshakes[-1]
+    assert seen.path == LIVE
+    assert seen.query == "sample_rate=16000&language=ar&encoding=pcm_s16le"
+    assert [v for k, v in seen.raw_headers if k == "authorization"] == [f"Bearer {API_KEY}"]
+
+
+async def test_the_live_stream_refuses_other_sites_and_used_stream_tokens(harness: Harness) -> None:
+    error = await refused(harness, LIVE, {"Cookie": f"session={USER_TOKEN}", "Origin": "https://evil.example.org"})
+    assert error.response.status_code == 403
+    token = (await harness.client.post(harness.base + "/stream-token")).json()["token"]
+    async with connect(harness.ws_url(LIVE) + f"?access_token={token}", open_timeout=5) as ws:
+        assert json.loads(await ws.recv())["type"] == "session.started"
+    with pytest.raises(InvalidStatus) as info:
+        async with connect(harness.ws_url(LIVE) + f"?access_token={token}", open_timeout=5):
+            pass
+    assert info.value.response.status_code == 401
+    assert len(harness.fake.ws_handshakes) == 1
+
+
 async def test_user_auth_on_the_upgrade(harness: Harness) -> None:
     for headers in ({}, {"Authorization": "Bearer wrong-token"}, {"Authorization": f"Bearer {API_KEY}"}):
         error = await refused(harness, TTS, headers)
@@ -234,6 +264,98 @@ async def test_a_redirected_upstream_handshake_is_never_followed(harness: Harnes
     assert error.response.status_code == 502
     assert "unexpected redirect" in json.loads(error.response.body)["errorMessage"]
     assert len(harness.fake.ws_handshakes) == 1
+
+
+async def test_a_stream_token_opens_one_stream_only(harness: Harness) -> None:
+    token = (await harness.client.post(harness.base + "/stream-token")).json()["token"]
+    async with connect(harness.ws_url(TTS) + f"?access_token={token}", open_timeout=5):
+        pass
+    # Used once: a copy of the URL (from a log, a history, a shared screen) opens nothing.
+    with pytest.raises(InvalidStatus) as info:
+        async with connect(harness.ws_url(TTS) + f"?access_token={token}", open_timeout=5):
+            pass
+    assert info.value.response.status_code == 401
+    # Two tokens for the same user in the same second are still two different tokens.
+    first = mint_stream_token("demo-user", b"test-secret", 60)
+    second = mint_stream_token("demo-user", b"test-secret", 60)
+    assert first != second
+    for token in (first, second):
+        async with connect(harness.ws_url(TTS) + f"?access_token={token}", open_timeout=5):
+            pass
+    assert len(harness.fake.ws_handshakes) == 3
+
+
+async def test_a_stream_token_is_refused_once_its_user_is_signed_out(start_proxy: StartProxy) -> None:
+    active = True
+    checked: list[str] = []
+
+    async def is_active(user: str) -> bool:
+        checked.append(user)
+        return active
+
+    async with start_proxy(is_active=is_active) as h:
+        token = (await h.client.post(h.base + "/stream-token")).json()["token"]
+        active = False  # signed out after the token was issued
+        with pytest.raises(InvalidStatus) as info:
+            async with connect(h.ws_url(TTS) + f"?access_token={token}", open_timeout=5):
+                pass
+        assert info.value.response.status_code == 401
+        assert checked == ["demo-user"]
+        assert h.fake.ws_handshakes == []
+
+
+async def test_an_open_stream_is_closed_once_its_user_is_signed_out(
+    start_proxy: StartProxy, logs: pytest.LogCaptureFixture
+) -> None:
+    active = True
+
+    async def is_active(user: str) -> bool:
+        return active
+
+    # Open streams are re-checked as often as a new stream token would be needed.
+    async with start_proxy(is_active=is_active, stream_token_ttl=1) as h, open_ws(h, TTS) as ws:
+        await asyncio.sleep(1.3)  # one re-check has passed: the user is still active
+        await ws.send("hello")
+        assert await ws.recv() == "hello"
+        active = False
+        code, _ = await closed(ws)
+        assert code == 1008
+        await asyncio.wait_for(h.fake.ws_closed.wait(), timeout=5)  # the upstream side is closed too
+    assert "ws.revoked" in all_log_text(logs)
+
+
+async def test_an_open_live_stream_is_closed_once_its_user_is_signed_out(start_proxy: StartProxy) -> None:
+    active = True
+
+    async def is_active(user: str) -> bool:
+        return active
+
+    async with start_proxy(is_active=is_active, stream_token_ttl=1) as h, open_ws(h, LIVE) as ws:
+        assert json.loads(await ws.recv())["type"] == "session.started"
+        active = False
+        code, _ = await closed(ws)
+        assert code == 1008
+        await asyncio.wait_for(h.fake.ws_closed.wait(), timeout=5)
+
+
+async def test_an_open_stream_is_closed_after_three_failed_rechecks(
+    start_proxy: StartProxy, logs: pytest.LogCaptureFixture
+) -> None:
+    failing = False
+
+    async def is_active(user: str) -> bool:
+        if failing:
+            raise RuntimeError("user store down")
+        return True
+
+    async with start_proxy(is_active=is_active, stream_token_ttl=1) as h, open_ws(h, TTS) as ws:
+        failing = True
+        code, _ = await closed(ws)
+        assert code == 1011
+        await asyncio.wait_for(h.fake.ws_closed.wait(), timeout=5)  # the upstream side is closed too
+    failed = [r for r in logs.records if "ws.recheck_failed" in r.getMessage()]
+    assert len(failed) == 3
+    assert "ws.recheck_gave_up" in all_log_text(logs)
 
 
 async def test_upstream_unreachable_refuses_with_503(start_proxy: StartProxy) -> None:

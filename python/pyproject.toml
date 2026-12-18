@@ -57,7 +57,10 @@ packages = ["src/echonova"]
 testpaths = ["tests"]
 # Live tests are deselected by default; `pytest -m live` (the last -m wins) selects them.
 addopts = "-ra --strict-markers -m 'not live'"
-markers = ["live: calls the real EchoNova API; run with ECHONOVA_LIVE=1 pytest -m live (costs credits)"]
+markers = [
+    "live: calls the real EchoNova API; run with ECHONOVA_LIVE=1 pytest -m live (costs credits)",
+    "smoke: laptop-only agent management round trip that writes (and archives) an agent; never in the nightly run",
+]
 
 [tool.ruff]
 line-length = 120

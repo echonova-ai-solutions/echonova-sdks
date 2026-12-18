@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { WebhookVerificationError } from '../src/errors.js';
 import { verifyWebhook, type JobCompleted, type UnknownEvent, type WebhookEvent } from '../src/webhooks.js';
 import { loadSpec } from './helpers.js';
@@ -204,6 +204,38 @@ describe('verifyWebhook', () => {
     const event = await verifyWebhook(body, signed(body, 'job.completed'), SECRET, { now: 1762300800 });
     expect(event).toMatchObject({ type: 'unknown', event: 'job.completed', raw: [1, 2] });
   });
+
+  it('refuses more than 10 signatures before computing any HMAC', async () => {
+    const v = vector('11 signatures are refused even when one matches');
+    const importKey = vi.spyOn(globalThis.crypto.subtle, 'importKey');
+    const verify = vi.spyOn(globalThis.crypto.subtle, 'verify');
+    try {
+      const error = await rejection(verifyWebhook(v.body, v.headers, v.secrets, { now: v.now }));
+      expect(error.reason).toBe('signature');
+      expect(importKey).not.toHaveBeenCalled();
+      expect(verify).not.toHaveBeenCalled();
+    } finally {
+      importKey.mockRestore();
+      verify.mockRestore();
+    }
+  });
+
+  it.each(['job.completed', 'job.failed', 'spending.warning', 'spending.exhausted'])(
+    'refuses a %s whose body names another event',
+    async (event) => {
+      const body = JSON.stringify({
+        type: 'agent.created',
+        jobId: 'j1',
+        service: 'clean',
+        apiKeyId: 'k1',
+        creditsUsed: 1,
+        creditLimit: 2,
+      });
+      const error = await rejection(verifyWebhook(body, signed(body, event), SECRET, { now: 1762300800 }));
+      expect(error.reason).toBe('payload');
+      expect(error.message).toBe(`webhook payload is not a ${event} event`);
+    },
+  );
 
   it('rounds percentageUsed half to even and reads numeric strings', async () => {
     const body = '{"apiKeyId":"k1","creditsUsed":"8050.5","creditLimit":10000,"percentageUsed":80.5}';

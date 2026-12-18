@@ -7,7 +7,9 @@
 import { build } from 'esbuild';
 import { gzipSync } from 'node:zlib';
 
-const BUDGETS = { rest: 25 * 1024, streaming: 26 * 1024, 'streaming on Workers': 26 * 1024 };
+// rest was 25 KB; 27.5 KB for the agent-management API, then 28.5 KB for the download size cap and deadline (measured 27.7 KB).
+// Streaming was 26 KB; 27 KB for live Speech to Text (measured 25.8 KB, and 26.5 KB on Workers).
+const BUDGETS = { rest: 28.5 * 1024, streaming: 27 * 1024, 'streaming on Workers': 27 * 1024 };
 const dist = (file) => new URL(`../dist/${file}`, import.meta.url).pathname;
 const kb = (n) => `${(n / 1024).toFixed(1)} KB`;
 

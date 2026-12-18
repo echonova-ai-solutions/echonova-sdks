@@ -63,6 +63,21 @@ export function stripPrefix(rawPath, prefix) {
 }
 
 /**
+ * Is the path under the prefix, in any spelling a router may match it as? Express matches
+ * routes without regard to case, and other routers match the percent-decoded path, so the
+ * cross-site Origin check compares the path lower-cased and decoded (once), as well as as-is.
+ * @param {string} rawPath
+ * @param {string} prefix
+ */
+export function underPrefix(rawPath, prefix) {
+  if (stripPrefix(rawPath, prefix) !== null) return true;
+  /** @param {string} path */
+  const normal = (path) =>
+    path.replace(/%([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))).toLowerCase();
+  return stripPrefix(normal(rawPath), normal(prefix)) !== null;
+}
+
+/**
  * Split a raw request target into path and query string (without '?').
  * @param {string} url
  * @returns {[string, string]}

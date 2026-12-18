@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import '../client.dart';
 import '../core/idempotency.dart';
 import '../errors.dart';
+import '../models/agent_management.dart' show AgentSummary;
 import '../models/base.dart';
 import '../models/enums.dart';
 import '../models/text_to_speech.dart' show DeleteResult;
@@ -17,6 +18,20 @@ import '../polling.dart';
 import '../response.dart';
 import '../runtime.dart';
 import '../transport/http_transport.dart';
+
+/// The ID of [agent]: an agent ID, or an agent object ([AgentSummary] or
+/// `Agent`). Throws [UsageException] for anything else, or an empty ID.
+String agentIdOf(Object agent) {
+  final id = switch (agent) {
+    final String id => id,
+    final AgentSummary summary => summary.id,
+    _ => null,
+  };
+  if (id == null || id.trim().isEmpty) {
+    throw UsageException('expected an agent ID or an agent object');
+  }
+  return id.trim();
+}
 
 /// Parses a model from a JSON object.
 typedef FromJson<T> = T Function(
@@ -120,10 +135,9 @@ final class ClientContext {
         throw ArgumentError.value(
           key,
           'idempotencyKey',
-          '${operation.name} does not accept one; only '
-              'textToSpeech.generate, textToSpeech.jobs.create, '
-              'speechToText.transcribe, speechToText.jobs.create and '
-              'soundCleaning.clean do',
+          '${operation.name} does not accept one; only the operations '
+              'that create something do (such as textToSpeech.generate, '
+              'agents.create and tools.createWebhook)',
         );
       }
       checkIdempotencyKey(key);
@@ -250,8 +264,9 @@ final class ClientContext {
   Future<Uint8List> download(String url) => client.download(url);
 
   /// Downloads a signed link to a file.
-  Future<String> downloadTo(String url, String path) =>
-      client.downloadTo(url, path);
+  Future<String> downloadTo(String url, String path,
+          {bool overwrite = false}) =>
+      client.downloadTo(url, path, overwrite: overwrite);
 }
 
 /// How a synchronous call waits for its job after `202 Processing`: the job
@@ -298,6 +313,18 @@ T Function(ApiResponse) modelParser<T>(FromJson<T> fromJson, String name) =>
           jsonObject(response.data, name),
           requestId: response.requestId,
         );
+
+/// A parser for a JSON-array result: each item is a [name] object.
+List<T> Function(ApiResponse) listParser<T>(
+        FromJson<T> fromJson, String name) =>
+    (response) {
+      final data = response.data;
+      if (data is! List) throw FormatException('expected a list of $name');
+      return [
+        for (final item in data)
+          fromJson(jsonObject(item, name), requestId: response.requestId),
+      ];
+    };
 
 /// Parses a delete result, noting when a retry found the job gone.
 DeleteResult parseDelete(ApiResponse response) => DeleteResult.fromJson(

@@ -1,11 +1,15 @@
-/// Speech to Text stream sessions: [SttSession].
+/// Speech to Text stream sessions: [SttSession] (the segment stream) and
+/// [SttLiveSession] (the live stream).
 ///
 /// A session never reconnects on its own: a new connection is a new session
-/// with a new `sessionId`. `transcribeStream` builds reconnects on top.
+/// with a new `sessionId`. `transcribeStream` and `transcribeLive` build
+/// reconnects on top.
 library;
 
 import 'dart:async';
 import 'dart:typed_data';
+
+import 'package:meta/meta.dart';
 
 import '../audio.dart' show pcmDuration;
 import '../errors.dart';
@@ -48,50 +52,37 @@ Map<String, String> sttQuery(
   };
 }
 
-/// A Speech to Text stream. Open one with `connectStt`.
-///
-/// Send PCM16LE mono audio with [sendAudio] (or pipe a microphone stream in
-/// with [addStream] or [audioSink]), cut segments with [endSegment] when the
-/// speaker pauses, and listen to [events] for transcripts. Finish with
-/// [stop], which waits for the last transcripts.
-///
-/// If the session ends abnormally, [events] delivers every event already
-/// received and then the error: transcripts that were already sent (and
-/// charged) are never lost.
-final class SttSession {
-  SttSession._(
-    this._options, {
+/// What [SttSession] and [SttLiveSession] share: the socket, audio framing,
+/// events, `stop` and `close`. Internal: use one of them.
+abstract class SttStreamCore {
+  SttStreamCore._(
+    this._options,
+    String path, {
     required int sampleRate,
     required String? language,
-    Map<String, Object?>? terminology,
-    String encoding = 'pcm_s16le',
-    Duration? waitForSlot,
-    AttemptLimiter? limiter,
+    required String encoding,
+    required Duration? waitForSlot,
+    required AttemptLimiter? limiter,
+    bool live = false,
   })  : _clock = _options.clock,
-        _url = _options.url(
-          sttStreamPath,
-          sttQuery(sampleRate, language, encoding),
-        ),
-        _terminology = terminology,
+        _url = _options.url(path, sttQuery(sampleRate, language, encoding)),
         _waitForSlot = waitForSlot,
         _limiter = limiter ??
             AttemptLimiter(
               maxAttempts: _options.maxConnectAttempts,
               window: _options.connectWindow,
             ),
-        _protocol = SttProtocol(sampleRate);
+        _protocol = SttProtocol(sampleRate, live: live);
 
   final StreamOptions _options;
   final StreamClock _clock;
   final Uri _url;
-  final Map<String, Object?>? _terminology;
   final Duration? _waitForSlot;
   final AttemptLimiter _limiter;
   final SttProtocol _protocol;
   final Signal _changed = Signal();
   final Mutex _outLock = Mutex();
-  final Mutex _terminologyLock = Mutex();
-  final StreamController<SttEvent> _events = StreamController();
+  final StreamController<Object> _events = StreamController();
   Link? _link;
 
   /// The `X-Request-Id` of the handshake (not available in a browser).
@@ -134,17 +125,15 @@ final class SttSession {
   Duration get audioSent =>
       pcmDuration(_protocol.framer.bytesEmitted, _protocol.sampleRate);
 
-  /// The session's events, in order: [Transcript], [TerminologySet],
-  /// [StreamErrorEvent] (non-fatal), [SessionEnded], [SessionSaved] and
-  /// [UnknownEvent]. The stream ends when the session does; when it ends
-  /// abnormally, the buffered events come first and then the error.
-  ///
-  /// Single-subscription: listen once (or use [transcripts] instead).
-  Stream<SttEvent> get events => _events.stream;
+  /// The session's events, untyped. Internal: for `transcribeStream` and
+  /// `transcribeLive`; apps listen to `events`.
+  @internal
+  Stream<Object> get rawEvents => _events.stream;
 
-  /// Only the transcripts. Uses [events], so listen to one or the other.
+  /// Only the final transcripts. Uses `events`, so listen to one or the
+  /// other.
   Stream<Transcript> get transcripts =>
-      events.where((event) => event is Transcript).cast<Transcript>();
+      _events.stream.where((event) => event is Transcript).cast<Transcript>();
 
   // --- Sending ---------------------------------------------------------------
 
@@ -184,9 +173,8 @@ final class SttSession {
   /// audio, and its `close()` (called by `pipe` at the end) is [stop].
   StreamConsumer<List<int>> get audioSink => _AudioSink(this);
 
-  /// Transcribes the audio sent since the last segment now (call it when
-  /// the speaker pauses). Returns where the cut fell.
-  Future<SegmentMark> endSegment() => _outLock.run(() async {
+  /// Flushes the audio and sends `end_segment`. Returns where the cut fell.
+  Future<SegmentMark> _cut() => _outLock.run(() async {
         await _settle();
         final (frames, mark) = _protocol.cut();
         for (final frame in frames) {
@@ -194,26 +182,6 @@ final class SttSession {
         }
         await _sendText(endSegmentFrame);
         return mark;
-      });
-
-  /// Sets (or with `null`, clears) the terms for later segments. Waits for
-  /// the server to confirm. Throws [InvalidRequestException] when the server
-  /// rejects them.
-  Future<TerminologySet> setTerminology(Map<String, Object?>? terminology) =>
-      _terminologyLock.run(() async {
-        await _outLock.run(() async {
-          await _settle();
-          await _sendText(_protocol.beginTerminology(terminology));
-        });
-        await _waitUntil(
-          () => !_protocol.terminologyWaiting,
-          _options.sessionStartTimeout,
-          TimeoutKind.read,
-        );
-        final reply = _protocol.terminologyReply;
-        if (reply is EchoNovaException) throw reply;
-        if (reply is TerminologySet) return reply;
-        throw SessionEndedException('no reply to the terminology frame');
       });
 
   /// Finishes: transcribes the remaining audio, waits for the last
@@ -289,7 +257,8 @@ final class SttSession {
 
   // --- Internals -------------------------------------------------------------
 
-  Future<SttSession> _start({bool afterAbnormal = false}) async {
+  Future<T> _start<T extends SttStreamCore>(
+      {bool afterAbnormal = false}) async {
     final connection = await openStream(
       _options,
       _url,
@@ -318,14 +287,17 @@ final class SttSession {
               'the Speech to Text session closed before it started',
             );
       }
-      final terminology = _terminology;
-      if (terminology != null) await setTerminology(terminology);
+      await _afterStarted();
     } on Object {
       await link.close();
       rethrow;
     }
-    return this;
+    return this as T;
   }
+
+  /// Runs once `session.started` has arrived, before the session is handed
+  /// out.
+  Future<void> _afterStarted() async {}
 
   /// After `session.ended`, waits briefly for `session.saved` and the close
   /// (which decides any error).
@@ -407,16 +379,144 @@ final class SttSession {
     unawaited(_events.close());
     _changed.notify();
   }
+}
+
+/// A Speech to Text stream. Open one with `connectStt`.
+///
+/// Send PCM16LE mono audio with [sendAudio] (or pipe a microphone stream in
+/// with [addStream] or [audioSink]), cut segments with [endSegment] when the
+/// speaker pauses, and listen to [events] for transcripts. Finish with
+/// [stop], which waits for the last transcripts.
+///
+/// If the session ends abnormally, [events] delivers every event already
+/// received and then the error: transcripts that were already sent (and
+/// charged) are never lost.
+final class SttSession extends SttStreamCore {
+  SttSession._(
+    StreamOptions options, {
+    required int sampleRate,
+    required String? language,
+    Map<String, Object?>? terminology,
+    String encoding = 'pcm_s16le',
+    Duration? waitForSlot,
+    AttemptLimiter? limiter,
+  })  : _terminology = terminology,
+        super._(
+          options,
+          sttStreamPath,
+          sampleRate: sampleRate,
+          language: language,
+          encoding: encoding,
+          waitForSlot: waitForSlot,
+          limiter: limiter,
+        );
+
+  final Map<String, Object?>? _terminology;
+  final Mutex _terminologyLock = Mutex();
+
+  /// The session's events, in order: [Transcript], [TerminologySet],
+  /// [StreamErrorEvent] (non-fatal), [SessionEnded], [SessionSaved] and
+  /// [UnknownEvent]. The stream ends when the session does; when it ends
+  /// abnormally, the buffered events come first and then the error.
+  ///
+  /// Single-subscription: listen once (or use [transcripts] instead).
+  Stream<SttEvent> get events => _events.stream.cast<SttEvent>();
+
+  /// Transcribes the audio sent since the last segment now (call it when
+  /// the speaker pauses). Returns where the cut fell.
+  Future<SegmentMark> endSegment() => _cut();
+
+  /// Sets (or with `null`, clears) the terms for later segments. Waits for
+  /// the server to confirm. Throws [InvalidRequestException] when the server
+  /// rejects them.
+  Future<TerminologySet> setTerminology(Map<String, Object?>? terminology) =>
+      _terminologyLock.run(() async {
+        await _outLock.run(() async {
+          await _settle();
+          await _sendText(_protocol.beginTerminology(terminology));
+        });
+        await _waitUntil(
+          () => !_protocol.terminologyWaiting,
+          _options.sessionStartTimeout,
+          TimeoutKind.read,
+        );
+        final reply = _protocol.terminologyReply;
+        if (reply is EchoNovaException) throw reply;
+        if (reply is TerminologySet) return reply;
+        throw SessionEndedException('no reply to the terminology frame');
+      });
+
+  @override
+  Future<void> _afterStarted() async {
+    final terminology = _terminology;
+    if (terminology != null) await setTerminology(terminology);
+  }
 
   @override
   String toString() => 'SttSession(sessionId: $sessionId, state: '
       '${state.name})';
 }
 
+/// A live Speech to Text stream. Open one with `connectSttLive`.
+///
+/// Send PCM16LE mono audio with [sendAudio] (or pipe a microphone stream in
+/// with [addStream] or [audioSink]) and listen to [events]: a
+/// [PartialTranscript] about every half second while the user speaks, and a
+/// [Transcript] for each sentence once the speaker pauses. You don't need to
+/// cut sentences; [finishSentence] ends the current one at once. Finish with
+/// [stop], which waits for the last transcripts. Terminology is not
+/// available on this stream.
+///
+/// If the session ends abnormally, [events] delivers every event already
+/// received and then the error: transcripts that were already sent (and
+/// charged) are never lost.
+final class SttLiveSession extends SttStreamCore {
+  SttLiveSession._(
+    StreamOptions options, {
+    required int sampleRate,
+    required String? language,
+    String encoding = 'pcm_s16le',
+    Duration? waitForSlot,
+    AttemptLimiter? limiter,
+  }) : super._(
+          options,
+          sttLiveStreamPath,
+          sampleRate: sampleRate,
+          language: language,
+          encoding: encoding,
+          waitForSlot: waitForSlot,
+          limiter: limiter,
+          live: true,
+        );
+
+  /// The session's events, in order: [PartialTranscript], [Transcript],
+  /// [StreamErrorEvent] (non-fatal), [SessionEnded], [SessionSaved] and
+  /// [UnknownEvent]. The stream ends when the session does; when it ends
+  /// abnormally, the buffered events come first and then the error.
+  ///
+  /// Single-subscription: listen once (or use [partials] or [transcripts]
+  /// instead).
+  Stream<SttLiveEvent> get events => _events.stream.cast<SttLiveEvent>();
+
+  /// Only the partial transcripts. Uses [events], so listen to one or the
+  /// other.
+  Stream<PartialTranscript> get partials => _events.stream
+      .where((event) => event is PartialTranscript)
+      .cast<PartialTranscript>();
+
+  /// Ends the current sentence now instead of waiting for a pause (sends
+  /// `end_segment`). Its transcript follows on [events].
+  Future<void> finishSentence() => _cut();
+
+  @override
+  String toString() => 'SttLiveSession(sessionId: $sessionId, state: '
+      '${state.name})';
+}
+
 final class _AudioSink implements StreamConsumer<List<int>> {
   _AudioSink(this._session);
 
-  final SttSession _session;
+  final SttStreamCore _session;
 
   @override
   Future<void> addStream(Stream<List<int>> stream) =>
@@ -446,4 +546,24 @@ Future<SttSession> openSttSession(
       encoding: encoding,
       waitForSlot: waitForSlot,
       limiter: limiter,
-    )._start(afterAbnormal: afterAbnormal);
+    )._start<SttSession>(afterAbnormal: afterAbnormal);
+
+/// Opens a live Speech to Text session and waits for `session.started`.
+/// Internal: use `connectSttLive`.
+Future<SttLiveSession> openSttLiveSession(
+  StreamOptions options, {
+  required int sampleRate,
+  required String? language,
+  String encoding = 'pcm_s16le',
+  Duration? waitForSlot,
+  AttemptLimiter? limiter,
+  bool afterAbnormal = false,
+}) =>
+    SttLiveSession._(
+      options,
+      sampleRate: sampleRate,
+      language: language,
+      encoding: encoding,
+      waitForSlot: waitForSlot,
+      limiter: limiter,
+    )._start<SttLiveSession>(afterAbnormal: afterAbnormal);

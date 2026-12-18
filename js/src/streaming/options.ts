@@ -12,6 +12,7 @@ import type { WsTransport } from '../runtime/ws-transport.js';
 
 export const TTS_PATH = '/v1/text-to-speech/stream';
 export const STT_PATH = '/v1/speech-to-text/stream';
+export const STT_LIVE_PATH = '/v1/speech-to-text/stream/live';
 export const DEFAULT_WS_BASE_URL = 'wss://api.echonova.ai';
 
 export type StringMap = Readonly<Record<string, string>>;

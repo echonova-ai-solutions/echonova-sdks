@@ -71,8 +71,8 @@ JOB_CREATING_ROUTES: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
-# The stream whose session.started and session.saved messages carry the job id of the session.
-JOB_CREATING_STREAM = "/v1/speech-to-text/stream"
+# The streams whose session.started and session.saved messages carry the job id of the session.
+JOB_CREATING_STREAMS: frozenset[str] = frozenset({"/v1/speech-to-text/stream", "/v1/speech-to-text/stream/live"})
 
 # What the API answers for an unknown job. The proxy answers the same for another user's job, so a
 # caller can't tell whether the id exists.
@@ -86,6 +86,7 @@ JOB_NOT_FOUND = {
 STREAM_ROUTES: dict[str, tuple[str, ...]] = {
     "/v1/text-to-speech/stream": (),
     "/v1/speech-to-text/stream": ("sample_rate", "language", "encoding"),
+    "/v1/speech-to-text/stream/live": ("sample_rate", "language", "encoding"),
 }
 
 # A path parameter is one plain segment. Anything else (percent-encoding, dots, slashes)

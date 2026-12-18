@@ -1,9 +1,10 @@
 // Signed-link downloads: no credentials, streamed to disk or returned, expired links explained.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import * as errors from '../src/errors.js';
+import { EchoNova } from '../src/client.js';
 import { caught, fail, JOB_ID, makeClient, ok, SIGNED_URL, TEST_KEY, type Captured, type Handler } from './rest-support.js';
 
 const AUDIO = new Uint8Array(200_000).fill(1);
@@ -70,6 +71,8 @@ describe('client.download()', () => {
     ['..%2F', 'download'],
     ['a%00b', 'download'],
     ['line%0Abreak', 'download'],
+    ['.npmrc', 'download'],
+    ['..%2F.env', 'download'],
   ])('into a directory, never leaves it (%s)', async (segment, expected) => {
     const dir = freshDir();
     const url = `https://storage.example.com/tts/${segment}?sv=2024&sig=REDACTED-secret-signature`;
@@ -178,5 +181,180 @@ describe('jobs.download()', () => {
   it('a 404 from the API is not a storage error', async () => {
     const { client } = makeClient(() => fail(404, 'TTS Job not found'));
     expect(await caught(client.textToSpeech.jobs.download(JOB_ID))).toBeInstanceOf(errors.JobNotFoundError);
+  });
+});
+
+describe('an existing file in a directory', () => {
+  it('in a directory, is not replaced and nothing is sent', async () => {
+    const dir = freshDir();
+    writeFileSync(join(dir, 'out.wav'), 'keep me');
+    const { client, requests } = makeClient(routes());
+    const error = (await caught(client.download(SIGNED_URL, { to: dir }))) as errors.UsageError;
+    expect(error).toBeInstanceOf(errors.UsageError);
+    expect(error.message).toContain(join(dir, 'out.wav'));
+    expect(error.message).toContain('overwrite: true');
+    expect(readFileSync(join(dir, 'out.wav'), 'utf8')).toBe('keep me');
+    expect(readdirSync(dir)).toEqual(['out.wav']);
+    expect(requests).toHaveLength(0);
+  });
+
+  it('is not protected when you name the file path: it is replaced', async () => {
+    const dir = freshDir();
+    const target = join(dir, 'speech.wav');
+    writeFileSync(target, 'old');
+    const { client } = makeClient(routes());
+    expect(await client.download(SIGNED_URL, { to: target })).toBe(target);
+    expect(new Uint8Array(readFileSync(target))).toEqual(AUDIO);
+    expect(readdirSync(dir)).toEqual(['speech.wav']);
+  });
+
+  it('is replaced with overwrite: true', async () => {
+    const dir = freshDir();
+    writeFileSync(join(dir, 'out.wav'), 'old');
+    const { client } = makeClient(routes());
+    expect(await client.download(SIGNED_URL, { to: dir, overwrite: true })).toBe(join(dir, 'out.wav'));
+    expect(new Uint8Array(readFileSync(join(dir, 'out.wav')))).toEqual(AUDIO);
+    expect(readdirSync(dir)).toEqual(['out.wav']);
+  });
+
+  it('that appears during the download is not replaced, and no temporary file is left', async () => {
+    const dir = freshDir();
+    const target = join(dir, 'out.wav');
+    const { client } = makeClient(() => {
+      writeFileSync(target, 'written meanwhile');
+      return new Response(AUDIO, { status: 200 });
+    });
+    expect(await caught(client.download(SIGNED_URL, { to: dir }))).toBeInstanceOf(errors.UsageError);
+    expect(readFileSync(target, 'utf8')).toBe('written meanwhile');
+    expect(readdirSync(dir)).toEqual(['out.wav']);
+  });
+
+  it('jobs.download passes overwrite on', async () => {
+    const dir = freshDir();
+    const target = join(dir, 'out.wav'); // the link's file name
+    writeFileSync(target, 'old');
+    const { client } = makeClient(routes());
+    expect(await caught(client.textToSpeech.jobs.download(JOB_ID, { to: dir }))).toBeInstanceOf(errors.UsageError);
+    expect(await client.textToSpeech.jobs.download(JOB_ID, { to: dir, overwrite: true })).toBe(target);
+    expect(await client.soundCleaning.jobs.download(JOB_ID, { to: dir, overwrite: true })).toBe(target);
+  });
+});
+
+describe('limits', () => {
+  /** An endless body of 1 KiB chunks, counting what the download pulls. */
+  function endless() {
+    const seen = { pulled: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          seen.pulled += 1;
+          controller.enqueue(new Uint8Array(1024).fill(1));
+        },
+        cancel() {
+          seen.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { body, seen };
+  }
+
+  /** A body that sends one byte every `ms` milliseconds and never ends. */
+  const trickle = (ms: number) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((resolve) => setTimeout(resolve, ms));
+          controller.enqueue(new Uint8Array([1]));
+        },
+      }),
+      { status: 200 },
+    );
+
+  it('defaults: 64 MiB in memory, 10 minutes per download', () => {
+    const { client } = makeClient(routes());
+    expect(client.maxResponseBytes).toBe(64 * 1024 * 1024);
+    expect(client.downloadTimeout).toBe(600_000);
+  });
+
+  it('a download into memory past maxResponseBytes stops, is not retried, and says why', async () => {
+    const { body, seen } = endless();
+    const { client, requests } = makeClient(routes(new Response(body, { status: 200 })), { maxResponseBytes: 10_000 });
+    const error = (await caught(client.download(SIGNED_URL))) as errors.ProtocolError;
+    expect(error).toBeInstanceOf(errors.ProtocolError);
+    expect(error.rule).toBe('response_too_large');
+    expect(error.message).toContain('maxResponseBytes');
+    expect(error.message).not.toContain('sig=');
+    expect(seen.pulled).toBeLessThanOrEqual(11);
+    expect(seen.cancelled).toBe(true);
+    expect(requests).toHaveLength(1);
+  });
+
+  it('a declared Content-Length past maxResponseBytes is refused before reading', async () => {
+    const { body, seen } = endless();
+    const reply = new Response(body, { status: 200, headers: { 'Content-Length': String(1024 * 1024) } });
+    const { client } = makeClient(routes(reply), { maxResponseBytes: 10_000 });
+    expect(await caught(client.download(SIGNED_URL))).toBeInstanceOf(errors.ProtocolError);
+    expect(seen.pulled).toBe(0);
+  });
+
+  it('a download to a file is not capped', async () => {
+    const dir = freshDir();
+    const { client } = makeClient(routes(), { maxResponseBytes: 1000 });
+    const path = await client.download(SIGNED_URL, { to: join(dir, 'big.wav') });
+    expect(new Uint8Array(readFileSync(path))).toEqual(AUDIO);
+  });
+
+  it('a download past downloadTimeout is a total timeout and leaves no file', async () => {
+    const dir = freshDir();
+    const { client, requests } = makeClient(routes(trickle(5), trickle(5)), { downloadTimeout: 100 });
+    const error = (await caught(client.download(SIGNED_URL, { to: join(dir, 'slow.wav') }))) as errors.APITimeoutError;
+    expect(error).toBeInstanceOf(errors.APITimeoutError);
+    expect(error.kind).toBe('total');
+    expect(error.message).toContain('downloadTimeout');
+    expect(error.message).not.toContain('sig=');
+    expect(readdirSync(dir)).toEqual([]);
+    expect(requests).toHaveLength(1); // not retried past the deadline
+  });
+
+  it('does not wait for a retry that would pass downloadTimeout', async () => {
+    const busy = new Response('busy', { status: 503, headers: { 'Retry-After': '30' } });
+    const { client, requests, time } = makeClient(routes(busy), { downloadTimeout: 5_000 });
+    const error = await caught(client.download(SIGNED_URL));
+    expect(error).toBeInstanceOf(errors.ServiceUnavailableError);
+    expect(storageRequests(requests)).toHaveLength(1);
+    expect(time.sleeps).toEqual([]);
+    // With room for the wait, the same answer is retried.
+    const busyAgain = new Response('busy', { status: 503, headers: { 'Retry-After': '30' } });
+    const roomy = makeClient(routes(busyAgain), { downloadTimeout: 60_000 });
+    expect(await roomy.client.download(SIGNED_URL)).toEqual(AUDIO);
+    expect(storageRequests(roomy.requests)).toHaveLength(2);
+    expect(roomy.time.sleeps).toHaveLength(1);
+  });
+
+  it('downloadTimeout: null turns the deadline off', async () => {
+    const { client } = makeClient(routes(), { downloadTimeout: null });
+    expect(client.downloadTimeout).toBeNull();
+    expect(await client.download(SIGNED_URL)).toEqual(AUDIO);
+  });
+
+  it.each([
+    { maxResponseBytes: 0 },
+    { maxResponseBytes: -1 },
+    { maxResponseBytes: 1.5 },
+    { maxResponseBytes: Number.POSITIVE_INFINITY },
+    { downloadTimeout: 0 },
+    { downloadTimeout: -5 },
+    { downloadTimeout: Number.NaN },
+  ])('checks %j', (options) => {
+    expect(() => new EchoNova({ apiKey: TEST_KEY, ...options })).toThrow(errors.UsageError);
+  });
+
+  it('withOptions keeps and changes them', () => {
+    const { client } = makeClient(routes(), { maxResponseBytes: 1000, downloadTimeout: 5000 });
+    const copy = client.withOptions({ maxRetries: 0 });
+    expect([copy.maxResponseBytes, copy.downloadTimeout]).toEqual([1000, 5000]);
+    const changed = client.withOptions({ maxResponseBytes: 2000, downloadTimeout: null });
+    expect([changed.maxResponseBytes, changed.downloadTimeout]).toEqual([2000, null]);
   });
 });

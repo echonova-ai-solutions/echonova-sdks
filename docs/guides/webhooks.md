@@ -12,8 +12,8 @@ Each delivery is a `POST` with a JSON body, signed the [Standard Webhooks](https
 | --- | --- |
 | `webhook-id` | The delivery's ID. It stays the same when the delivery is retried. |
 | `webhook-timestamp` | When this attempt was signed, in Unix seconds. |
-| `webhook-signature` | `v1,` and a base64 HMAC-SHA256 of the ID, the timestamp and the body, keyed with the webhook's secret. During a secret rotation there is one entry per active secret, separated by spaces. |
-| `X-Webhook-Event` | The event name, such as `job.completed`. It isn't covered by the signature. |
+| `webhook-signature` | `v1,` and a base64 HMAC-SHA256 of the ID, the timestamp and the body, keyed with the webhook's secret. During a secret rotation there is one entry per active secret, separated by spaces. `verify` refuses a header with more than 10 `v1` entries, with the reason `signature`, before it computes any HMAC. |
+| `X-Webhook-Event` | The event name, such as `job.completed`. It isn't covered by the signature, but the body names the event too, under `type`, and the body is signed. |
 
 Anyone can send a request to your URL, so **check the signature before you act on a delivery**.
 
@@ -168,13 +168,15 @@ Two webhooks pointed at the same URL deliver the same event under two different 
 
 The signature covers the delivery ID, the timestamp and the body, but not the `X-Webhook-Event` header. Someone who obtains a signed delivery, for example from a log, could send it again within the timestamp tolerance under a different event name. If you record dedupe keys, a replay of a delivery you already handled is skipped, because it keeps its `webhook-id`; a delivery you never received is not.
 
-As SDK policy, `verify` checks that the body fits the event it is sent as, and refuses it with the reason `payload` otherwise:
+The body of every event the SDK parses names the event in a top-level `type`, which the signature covers. `verify` refuses a delivery, with the reason `payload`, when that `type` is not the event in `X-Webhook-Event`. So a signed `spending.warning` can't be passed off as a `spending.exhausted`, nor a `job.failed` as a `job.completed`, or the reverse. This holds for every event name, including ones the SDK doesn't model: a body whose `type` names another event is refused even under a misspelled or unknown `X-Webhook-Event`.
 
-- a `job.completed` must carry its result (`audioUrl` for Text to Speech, `transcription` for Speech to Text);
-- a `job.failed` must not carry a result;
+Job and spending deliveries made before EchoNova added `type` to their bodies don't have it. For those, `verify` checks only that the body fits the event it is sent as, and refuses it with the reason `payload` otherwise:
+
+- a `job.completed` must carry its result (`audioUrl` for Text to Speech, `transcription` for Speech to Text) and must not have an `error` key;
+- a `job.failed` must not carry a result or a `durationSeconds` key;
 - a `spending.warning` or `spending.exhausted` must carry `creditsUsed` and `creditLimit`, which job events never have.
 
-A `spending.warning` and a `spending.exhausted` have the same shape, so one can still be passed off as the other. Before you act on a spending event, for example by blocking a key, check the key's usage in the portal or your own records. Before you act on a `job.failed`, for example by refunding a customer, you can also get the job (`jobs.get`) and check that its status is `failed`.
+Without `type`, a `spending.warning` and a `spending.exhausted` have the same shape, so one can still be passed off as the other. Before you act on a spending event, for example by blocking a key, check the key's usage in the portal or your own records. Before you act on a `job.failed`, for example by refunding a customer, you can also get the job (`jobs.get`) and check that its status is `failed`.
 
 ## Acknowledge fast
 

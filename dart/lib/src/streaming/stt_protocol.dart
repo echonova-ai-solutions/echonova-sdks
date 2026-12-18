@@ -1,10 +1,12 @@
 /// Speech to Text stream protocol (sans-IO).
 ///
 /// [SttProtocol] tracks one session: frames to send, events received, and
-/// how the session ended. [SegmentPlan] is the bookkeeping
-/// `transcribeStream` needs on top: where to cut segments, which audio is not
-/// yet cut (and so can be replayed after a reconnect), and which cut
-/// segments are still waiting for a result.
+/// how the session ended, on the segment stream or the live stream.
+/// [SegmentPlan] is the bookkeeping `transcribeStream` needs on top: where to
+/// cut segments, which audio is not yet cut (and so can be replayed after a
+/// reconnect), and which cut segments are still waiting for a result.
+/// [LivePlan] is the same for `transcribeLive`, where the server ends each
+/// sentence itself.
 library;
 
 import 'dart:collection';
@@ -42,6 +44,10 @@ enum SttState {
 /// Segments shorter than this get no transcript.
 const Duration minResultDuration = Duration(milliseconds: 50);
 
+/// The most audio `transcribeLive` replays after a reconnect. A live
+/// sentence ends after 28 s of non-stop speech at most.
+const Duration liveReplayLimit = Duration(seconds: 30);
+
 double _number(Object? value, [double fallback = 0]) =>
     value is num ? value.toDouble() : fallback;
 
@@ -49,12 +55,16 @@ String? _string(Object? value) => value is String ? value : null;
 
 /// The Speech to Text protocol state for one session.
 final class SttProtocol {
-  /// Creates the state for a session sending audio at [sampleRate] Hz.
-  SttProtocol(this.sampleRate, {int frameMs = 100})
+  /// Creates the state for a session sending audio at [sampleRate] Hz, on
+  /// the live stream when [live] is set.
+  SttProtocol(this.sampleRate, {int frameMs = 100, this.live = false})
       : framer = PcmFramer(sampleRate, frameMs: frameMs);
 
   /// The sample rate of the audio sent.
   final int sampleRate;
+
+  /// On the live stream: [SttLiveEvent]s are queued, else [SttEvent]s.
+  final bool live;
 
   /// Cuts audio into frames.
   final PcmFramer framer;
@@ -62,8 +72,9 @@ final class SttProtocol {
   /// The session's state.
   SttState state = SttState.awaitStarted;
 
-  /// Events not yet handed to the caller.
-  final Queue<SttEvent> events = Queue();
+  /// Events not yet handed to the caller: [SttEvent]s, or on the live
+  /// stream [SttLiveEvent]s.
+  final Queue<Object> events = Queue();
 
   /// `session.started` arrived.
   bool started = false;
@@ -222,7 +233,20 @@ final class SttProtocol {
           raw: Map.of(event),
         ));
         transcripts += 1;
-      case 'terminology.set':
+      case 'transcript.partial' when live:
+        final confirmed = _string(event['confirmed']);
+        final tentative = _string(event['tentative']);
+        // Without any text it says nothing; the next partial replaces it.
+        if (confirmed == null && tentative == null) return;
+        events.add(PartialTranscript(
+          confirmed: confirmed ?? '',
+          tentative: tentative ?? '',
+          language: _string(event['language']),
+          audioSeconds: _number(event['audioSeconds']),
+          sessionId: sessionId,
+          raw: Map.of(event),
+        ));
+      case 'terminology.set' when !live:
         final reply =
             TerminologySet(active: event['active'] == true, raw: Map.of(event));
         events.add(reply);
@@ -353,7 +377,45 @@ final class SttProtocol {
   }
 }
 
-// --- transcribeStream bookkeeping ---------------------------------------------
+// --- transcribeStream / transcribeLive bookkeeping ---------------------------
+
+/// What `transcribeStream` ([SegmentPlan]) and `transcribeLive` ([LivePlan])
+/// track across sessions.
+abstract interface class StreamPlan {
+  /// Splits a chunk of the source into pieces to send.
+  List<Piece> split(List<int> chunk);
+
+  /// [data] was handed to the session.
+  void delivered(Uint8List data);
+
+  /// A transcript (or a per-segment error) arrived.
+  void result();
+
+  /// One segment (or sentence) failed with `upstream_error`; the session
+  /// goes on.
+  void failed();
+
+  /// A rollover stopped the session cleanly.
+  void handedOver();
+
+  /// A new session started.
+  void newSession();
+
+  /// Audio that is now lost.
+  List<SegmentMark> takeDropped();
+
+  /// The audio to send again on a new session.
+  Uint8List replay();
+
+  /// End of the source: returns how many odd trailing bytes were dropped.
+  int finish();
+
+  /// Whether audio was sent that no result has answered yet.
+  bool get hasUncut;
+
+  /// Whether nothing is left waiting for a result at the end of a session.
+  bool get tailAnswered;
+}
 
 /// A piece of the source to send, and whether to cut after it.
 final class Piece {
@@ -373,7 +435,7 @@ final class Piece {
 /// Audio is kept sample-aligned: an odd trailing byte waits for the next
 /// chunk. Offsets in the marks it returns count audio from the start of the
 /// stream, across sessions.
-final class SegmentPlan {
+final class SegmentPlan implements StreamPlan {
   /// Creates a plan for audio at [sampleRate] Hz, cut every
   /// [segmentLength].
   SegmentPlan(this.sampleRate, Duration segmentLength)
@@ -399,10 +461,14 @@ final class SegmentPlan {
   /// Audio sent (or being sent) since the last cut.
   final BytesBuilder uncut = BytesBuilder();
 
+  @override
+  bool get hasUncut => uncut.isNotEmpty;
+
   /// Cut segments waiting for a result.
   final Queue<SegmentMark> pending = Queue();
 
   /// A result arrived for audio this plan never cut (the final segment).
+  @override
   bool tailAnswered = false;
 
   Uint8List _carry = Uint8List(0);
@@ -411,6 +477,7 @@ final class SegmentPlan {
   int _cuts = 0;
 
   /// Splits [chunk] into pieces, marking where segments end.
+  @override
   List<Piece> split(List<int> chunk) {
     var data = Uint8List(_carry.length + chunk.length)
       ..setRange(0, _carry.length, _carry)
@@ -437,6 +504,7 @@ final class SegmentPlan {
   }
 
   /// [data] was handed to the session.
+  @override
   void delivered(Uint8List data) => uncut.add(data);
 
   /// Records a cut (after the uncut audio was sent). Returns the mark in
@@ -459,6 +527,7 @@ final class SegmentPlan {
 
   /// A transcript (or a per-segment error) arrived: it answers the oldest
   /// pending cut.
+  @override
   void result() {
     if (pending.isNotEmpty) {
       pending.removeFirst();
@@ -467,10 +536,19 @@ final class SegmentPlan {
     }
   }
 
+  @override
+  void failed() => result();
+
+  /// After a cut, nothing is left to hand over.
+  @override
+  void handedOver() {}
+
   /// A new session started.
+  @override
   void newSession() => tailAnswered = false;
 
   /// The cut segments that got no result, which are now lost.
+  @override
   List<SegmentMark> takeDropped() {
     final marks = pending.toList();
     pending.clear();
@@ -479,10 +557,145 @@ final class SegmentPlan {
 
   /// The audio to send again on a new session: everything since the last
   /// cut.
+  @override
   Uint8List replay() => uncut.toBytes();
 
   /// End of the source: returns how many odd trailing bytes were dropped
   /// (0 or 1).
+  @override
+  int finish() {
+    final dropped = _carry.length;
+    _carry = Uint8List(0);
+    return dropped;
+  }
+}
+
+/// What `transcribeLive` replays after a reconnect.
+///
+/// The server ends each sentence itself and charges it when its transcript
+/// is sent, so audio sent since the last transcript is not charged yet and
+/// can be replayed. It keeps at most [liveReplayLimit] of it; speech trimmed
+/// from a sentence still in progress is reported by [takeDropped]. It never
+/// cuts.
+final class LivePlan implements StreamPlan {
+  /// Creates a plan for audio at [sampleRate] Hz.
+  LivePlan(this.sampleRate)
+      : limit = sampleRate *
+            liveReplayLimit.inMicroseconds ~/
+            1000000 *
+            bytesPerSample;
+
+  /// The audio's sample rate.
+  final int sampleRate;
+
+  /// The most bytes kept for a replay.
+  final int limit;
+
+  /// A partial with words came after the last transcript.
+  bool speaking = false;
+
+  final Queue<Uint8List> _uncut = Queue();
+  int _uncutBytes = 0;
+  Uint8List _carry = Uint8List(0);
+  int _offset = 0; // stream offset (bytes) of the end of the kept audio
+  int _lost = 0; // speech bytes trimmed from the current sentence
+  int _drops = 0;
+
+  @override
+  List<Piece> split(List<int> chunk) {
+    var data = Uint8List(_carry.length + chunk.length)
+      ..setRange(0, _carry.length, _carry)
+      ..setRange(_carry.length, _carry.length + chunk.length, chunk);
+    if (data.length.isOdd) {
+      _carry = Uint8List.fromList(data.sublist(data.length - 1));
+      data = Uint8List.sublistView(data, 0, data.length - 1);
+    } else {
+      _carry = Uint8List(0);
+    }
+    return data.isEmpty ? const [] : [Piece(data, cut: false)];
+  }
+
+  @override
+  void delivered(Uint8List data) {
+    if (data.isEmpty) return;
+    _uncut.add(data);
+    _uncutBytes += data.length;
+    _offset += data.length;
+    var extra = _uncutBytes - limit;
+    if (extra <= 0) return;
+    if (speaking) _lost += extra;
+    while (extra > 0) {
+      final first = _uncut.removeFirst();
+      if (first.length > extra) {
+        _uncut.addFirst(Uint8List.sublistView(first, extra));
+        _uncutBytes -= extra;
+        break;
+      }
+      _uncutBytes -= first.length;
+      extra -= first.length;
+    }
+  }
+
+  /// A partial arrived: once it has words, a sentence is in progress.
+  void partial(PartialTranscript partial) {
+    if (partial.confirmed.isNotEmpty || partial.tentative.isNotEmpty) {
+      speaking = true;
+    }
+  }
+
+  /// A transcript (or a failed sentence) arrived: the audio before it is
+  /// done with.
+  @override
+  void result() {
+    _uncut.clear();
+    _uncutBytes = 0;
+    speaking = false;
+    _lost = 0;
+  }
+
+  /// The sentence failed: its audio is kept for a replay.
+  @override
+  void failed() {
+    speaking = false;
+    _lost = 0;
+  }
+
+  /// The server finished every sentence it had: the audio is done with.
+  @override
+  void handedOver() => result();
+
+  @override
+  bool get hasUncut => _uncutBytes > 0;
+
+  /// No sentence is left in progress.
+  @override
+  bool get tailAnswered => !speaking;
+
+  @override
+  void newSession() {}
+
+  @override
+  List<SegmentMark> takeDropped() {
+    if (_lost == 0) return const [];
+    final mark = SegmentMark(
+      index: _drops,
+      audioOffset: pcmDuration(_offset - _uncutBytes, sampleRate),
+      duration: pcmDuration(_lost, sampleRate),
+      expectResult: true,
+    );
+    _drops += 1;
+    _lost = 0;
+    return [mark];
+  }
+
+  @override
+  Uint8List replay() {
+    final out = BytesBuilder(copy: false);
+    _uncut.forEach(out.add);
+    return out.toBytes();
+  }
+
+  @override
   int finish() {
     final dropped = _carry.length;
     _carry = Uint8List(0);

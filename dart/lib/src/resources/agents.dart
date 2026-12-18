@@ -1,21 +1,32 @@
-/// Agents: widget tickets and agent sessions, called from your server.
+/// Agents: widget tickets, agent management and agent sessions, called
+/// from your server.
 library;
 
 import 'package:meta/meta.dart';
 
 import '../errors.dart';
+import '../models/agent_management.dart';
 import '../models/agents.dart';
 import '../models/enums.dart';
 import '../operations.dart';
+import '../pagination.dart';
 import '../params.dart';
 import '../response.dart';
-import '../transport/http_transport.dart' show ApiRequest;
+import '../transport/http_transport.dart' show ApiRequest, ApiResponse;
+import 'agent_conversations.dart';
+import 'agent_knowledge.dart';
+import 'agent_settings.dart';
+import 'agent_tools.dart';
+import 'agent_workflow.dart';
 import 'context.dart';
 
 final _parseTicket = modelParser(WidgetTicket.fromJson, 'WidgetTicket');
 final _parseStarted =
     modelParser(StartedAgentSession.fromJson, 'StartedAgentSession');
-final _parseSession = modelParser(AgentSession.fromJson, 'AgentSession');
+final _parseDetail = modelParser(AgentSessionDetail.fromJson, 'AgentSession');
+final _parseAgent = modelParser(Agent.fromJson, 'Agent');
+final _parseComparison =
+    modelParser(AgentComparison.fromJson, 'AgentComparison');
 
 /// Website widgets: `client.widgets`.
 final class Widgets {
@@ -85,13 +96,267 @@ final class Widgets {
 }
 
 /// Agents: `client.agents`.
+///
+/// Every method that takes an `agentId` also takes an agent object
+/// ([AgentSummary] or [Agent]). Reads need the `agents:read` scope, changes
+/// `agents:write`.
 final class Agents {
   /// Internal: the client creates it.
   @internal
-  Agents(ClientContext context) : sessions = AgentSessions._(context);
+  Agents(this._context)
+      : sessions = AgentSessions._(_context),
+        conversations = AgentConversations(_context),
+        testRuns = AgentTestRuns(_context),
+        knowledge = AgentKnowledge(_context),
+        tools = AgentTools(_context),
+        workflow = AgentWorkflow(_context),
+        clientTools = AgentClientTools(_context),
+        greetingPresets = AgentGreetingPresets(_context),
+        variables = AgentVariables(_context),
+        widget = AgentWidget(_context);
+
+  final ClientContext _context;
 
   /// Sessions with your agents.
   final AgentSessions sessions;
+
+  /// The agent's conversations on every channel: list, read, transcript and
+  /// recording.
+  final AgentConversations conversations;
+
+  /// The agent's test runs.
+  final AgentTestRuns testRuns;
+
+  /// The sources the agent answers from, and how it searches them.
+  final AgentKnowledge knowledge;
+
+  /// The built-in tools and the workspace tools attached to the agent.
+  final AgentTools tools;
+
+  /// The agent's workflow: its draft, published version and history.
+  final AgentWorkflow workflow;
+
+  /// The tools the app that joins a call runs.
+  final AgentClientTools clientTools;
+
+  /// The saved opening lines, per language.
+  final AgentGreetingPresets greetingPresets;
+
+  /// Where the agent's variables are used, and renaming them.
+  final AgentVariables variables;
+
+  /// The agent's website widget settings.
+  final AgentWidget widget;
+
+  /// Lists agents, last changed first: one page of at most [limit]. Without
+  /// [status] (`active` or `archived`) it lists every agent that isn't
+  /// archived; [q] matches part of the name. Needs `agents:read`.
+  Future<Page<AgentSummary>> list({
+    int? offset,
+    int? limit,
+    String? status,
+    String? q,
+    RequestOptions? options,
+  }) =>
+      _context.call(_list(offset, limit, status, q, options),
+          _page(offset, limit, status, q, options));
+
+  /// [list], returning the HTTP response too.
+  Future<RawResponse<Page<AgentSummary>>> listWithResponse({
+    int? offset,
+    int? limit,
+    String? status,
+    String? q,
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(_list(offset, limit, status, q, options),
+          _page(offset, limit, status, q, options));
+
+  /// Every agent, last changed first, fetching pages of [limit] as they are
+  /// needed. An agent is never returned twice.
+  Stream<AgentSummary> listAll({
+    int? limit,
+    String? status,
+    String? q,
+    RequestOptions? options,
+  }) =>
+      allItems(
+        () => list(limit: limit, status: status, q: q, options: options),
+        (agent) => agent.id,
+      );
+
+  ApiRequest _list(
+    int? offset,
+    int? limit,
+    String? status,
+    String? q,
+    RequestOptions? options,
+  ) =>
+      _context.request(
+        agentsList,
+        query: {
+          ...pageQuery(offset, limit),
+          if (status != null) 'status': status,
+          if (q != null) 'q': q,
+        },
+        options: options,
+      );
+
+  Page<AgentSummary> Function(ApiResponse) _page(
+    int? offset,
+    int? limit,
+    String? status,
+    String? q,
+    RequestOptions? options,
+  ) =>
+      pageParser(
+        AgentSummary.fromJson,
+        'AgentSummary',
+        offset: offset,
+        limit: limit,
+        fetch: (next) => list(
+            offset: next, limit: limit, status: status, q: q, options: options),
+      );
+
+  /// Gets an agent with all its settings. Needs `agents:read`.
+  Future<Agent> get(Object agentId, {RequestOptions? options}) =>
+      _context.call(_agent(agentsGet, agentId, options), _parseAgent);
+
+  /// [get], returning the HTTP response too.
+  Future<RawResponse<Agent>> getWithResponse(
+    Object agentId, {
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(_agent(agentsGet, agentId, options), _parseAgent);
+
+  /// Creates an agent. Needs `agents:write`.
+  ///
+  /// Every call sends an `Idempotency-Key` (yours, from
+  /// [RequestOptions.idempotencyKey], or a new one), so a lost response is
+  /// retried without making a second agent. While an earlier request with
+  /// the same key still runs, it is sent again every 5 s, for up to
+  /// [RequestOptions.waitTimeout] (20 minutes).
+  Future<Agent> create(CreateAgentParams params, {RequestOptions? options}) =>
+      _context.call(_create(params, options), _parseAgent);
+
+  /// [create], returning the HTTP response too.
+  Future<RawResponse<Agent>> createWithResponse(
+    CreateAgentParams params, {
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(_create(params, options), _parseAgent);
+
+  ApiRequest _create(CreateAgentParams params, RequestOptions? options) =>
+      _context.request(agentsCreate, json: params.toJson(), options: options);
+
+  /// Changes an agent: only the fields set in [params] are sent, the rest
+  /// keep their value. Needs `agents:write`; linking databases (`dbTools`)
+  /// also needs Manage tools for the key's creator. A lost response is not
+  /// retried, because the change may have been made.
+  Future<Agent> update(
+    Object agentId,
+    UpdateAgentParams params, {
+    RequestOptions? options,
+  }) =>
+      _context.call(
+        _agent(agentsUpdate, agentId, options, json: params.toJson()),
+        _parseAgent,
+      );
+
+  /// [update], returning the HTTP response too.
+  Future<RawResponse<Agent>> updateWithResponse(
+    Object agentId,
+    UpdateAgentParams params, {
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(
+        _agent(agentsUpdate, agentId, options, json: params.toJson()),
+        _parseAgent,
+      );
+
+  /// Compares 2 to 4 agents side by side, with their numbers for the last
+  /// 30 days. [ids] are agent IDs or agent objects, sent as one
+  /// comma-separated `ids`. Needs `agents:read`.
+  Future<AgentComparison> compare(
+    List<Object> ids, {
+    RequestOptions? options,
+  }) =>
+      _context.call(_compare(ids, options), _parseComparison);
+
+  /// [compare], returning the HTTP response too.
+  Future<RawResponse<AgentComparison>> compareWithResponse(
+    List<Object> ids, {
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(_compare(ids, options), _parseComparison);
+
+  ApiRequest _compare(List<Object> ids, RequestOptions? options) =>
+      _context.request(
+        agentsCompare,
+        query: {'ids': ids.map(agentIdOf).join(',')},
+        options: options,
+      );
+
+  /// Copies an agent; without [name] the copy is the original's name with
+  /// (copy) added. Needs `agents:write`. Every call sends an
+  /// `Idempotency-Key`, so a lost response is retried without making a
+  /// second copy; the key and the wait work as in [create].
+  Future<Agent> duplicate(
+    Object agentId, {
+    String? name,
+    RequestOptions? options,
+  }) =>
+      _context.call(_duplicate(agentId, name, options), _parseAgent);
+
+  /// [duplicate], returning the HTTP response too.
+  Future<RawResponse<Agent>> duplicateWithResponse(
+    Object agentId, {
+    String? name,
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(_duplicate(agentId, name, options), _parseAgent);
+
+  // The body is required: {} names the copy after the original.
+  ApiRequest _duplicate(
+          Object agentId, String? name, RequestOptions? options) =>
+      _agent(agentsDuplicate, agentId, options,
+          json: {if (name != null) 'name': name});
+
+  /// Archives an agent: it answers on no channel until restored, and
+  /// nothing is deleted. Needs `agents:write`.
+  Future<Agent> archive(Object agentId, {RequestOptions? options}) =>
+      _context.call(_agent(agentsArchive, agentId, options), _parseAgent);
+
+  /// [archive], returning the HTTP response too.
+  Future<RawResponse<Agent>> archiveWithResponse(
+    Object agentId, {
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(_agent(agentsArchive, agentId, options), _parseAgent);
+
+  /// Restores an archived agent. Needs `agents:write`.
+  Future<Agent> restore(Object agentId, {RequestOptions? options}) =>
+      _context.call(_agent(agentsRestore, agentId, options), _parseAgent);
+
+  /// [restore], returning the HTTP response too.
+  Future<RawResponse<Agent>> restoreWithResponse(
+    Object agentId, {
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(_agent(agentsRestore, agentId, options), _parseAgent);
+
+  ApiRequest _agent(
+    Operation operation,
+    Object agentId,
+    RequestOptions? options, {
+    Object? json,
+  }) =>
+      _context.request(
+        operation,
+        path: {'agentId': agentIdOf(agentId)},
+        json: json,
+        options: options,
+      );
 }
 
 /// Agent sessions: `client.agents.sessions`.
@@ -103,8 +368,8 @@ final class AgentSessions {
 
   final ClientContext _context;
 
-  /// Starts a session with agent [agentId]: a voice room
-  /// ([AgentChannel.voice], the API's default) or a text chat
+  /// Starts a session with agent [agentId] (an ID, or an agent object): a
+  /// voice room ([AgentChannel.voice], the API's default) or a text chat
   /// ([AgentChannel.chat]).
   ///
   /// The result carries the room token, which the API sends only this once:
@@ -112,7 +377,7 @@ final class AgentSessions {
   /// because a second attempt would open a second session; the exception
   /// then says `mayHaveExecuted`.
   Future<StartedAgentSession> start(
-    String agentId, {
+    Object agentId, {
     AgentChannel? channel,
     RequestOptions? options,
   }) =>
@@ -120,77 +385,77 @@ final class AgentSessions {
 
   /// [start], returning the HTTP response too.
   Future<RawResponse<StartedAgentSession>> startWithResponse(
-    String agentId, {
+    Object agentId, {
     AgentChannel? channel,
     RequestOptions? options,
   }) =>
       _context.callRaw(_start(agentId, channel, options), _parseStarted);
 
   ApiRequest _start(
-    String agentId,
+    Object agentId,
     AgentChannel? channel,
     RequestOptions? options,
   ) =>
       _context.request(
         agentSessionsStart,
-        path: {'agentId': agentId},
+        path: {'agentId': agentIdOf(agentId)},
         json: compact({'channel': channel?.value}),
         options: options,
       );
 
   /// Gets a session.
-  Future<AgentSession> get(
-    String agentId,
+  Future<AgentSessionDetail> get(
+    Object agentId,
     String sessionId, {
     RequestOptions? options,
   }) =>
       _context.call(
         _session(agentSessionsGet, agentId, sessionId, options),
-        _parseSession,
+        _parseDetail,
       );
 
   /// [get], returning the HTTP response too.
-  Future<RawResponse<AgentSession>> getWithResponse(
-    String agentId,
+  Future<RawResponse<AgentSessionDetail>> getWithResponse(
+    Object agentId,
     String sessionId, {
     RequestOptions? options,
   }) =>
       _context.callRaw(
         _session(agentSessionsGet, agentId, sessionId, options),
-        _parseSession,
+        _parseDetail,
       );
 
   /// Ends a session.
-  Future<AgentSession> end(
-    String agentId,
+  Future<AgentSessionDetail> end(
+    Object agentId,
     String sessionId, {
     RequestOptions? options,
   }) =>
       _context.call(
         _session(agentSessionsEnd, agentId, sessionId, options),
-        _parseSession,
+        _parseDetail,
       );
 
   /// [end], returning the HTTP response too.
-  Future<RawResponse<AgentSession>> endWithResponse(
-    String agentId,
+  Future<RawResponse<AgentSessionDetail>> endWithResponse(
+    Object agentId,
     String sessionId, {
     RequestOptions? options,
   }) =>
       _context.callRaw(
         _session(agentSessionsEnd, agentId, sessionId, options),
-        _parseSession,
+        _parseDetail,
       );
 
   ApiRequest _session(
     Operation operation,
-    String agentId,
+    Object agentId,
     String sessionId,
     RequestOptions? options,
   ) =>
       _context.request(
         operation,
-        path: {'agentId': agentId, 'sessionId': sessionId},
+        path: {'agentId': agentIdOf(agentId), 'sessionId': sessionId},
         options: options,
       );
 }

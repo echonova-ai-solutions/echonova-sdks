@@ -13,7 +13,7 @@ from typing import Any, Generic, Protocol, TypeVar
 
 from ..audio import Audio
 from ._options import StreamOptions
-from ._stt_session import AsyncSttSession, SttSession, Terminology
+from ._stt_session import AsyncSttLiveSession, AsyncSttSession, SttLiveSession, SttSession, Terminology
 from ._tts_session import AsyncTtsSession, TtsSession, synthesis_options
 
 
@@ -220,5 +220,35 @@ def connect_stt_sync(
         terminology=terminology,
         encoding=encoding,
         wait_for_slot=wait_for_slot,
+    )
+    return session._start()
+
+
+def connect_stt_live(
+    options: StreamOptions,
+    *,
+    sample_rate: int,
+    language: str | None = None,
+    encoding: str = "pcm_s16le",
+    wait_for_slot: float | None = None,
+) -> AsyncConnecting[AsyncSttLiveSession]:
+    """Open a live Speech to Text stream. Ready once the server has started the session."""
+    session = AsyncSttLiveSession(
+        options, sample_rate=sample_rate, language=language, encoding=encoding, wait_for_slot=wait_for_slot
+    )
+    return AsyncConnecting(session._start)
+
+
+def connect_stt_live_sync(
+    options: StreamOptions,
+    *,
+    sample_rate: int,
+    language: str | None = None,
+    encoding: str = "pcm_s16le",
+    wait_for_slot: float | None = None,
+) -> SttLiveSession:
+    """Open a live Speech to Text stream (blocking)."""
+    session = SttLiveSession(
+        options, sample_rate=sample_rate, language=language, encoding=encoding, wait_for_slot=wait_for_slot
     )
     return session._start()

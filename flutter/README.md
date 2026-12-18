@@ -12,17 +12,11 @@ Voice calls with [EchoNova](https://echonova.ai) agents in Flutter apps on Andro
 
 ## Install
 
-Until the package is on pub.dev, depend on a tag of this repository:
-
-```yaml
-dependencies:
-  echonova_ai: ^0.0.3
-  echonova_ai_flutter:
-    git:
-      url: https://github.com/echonova-ai-solutions/echonova-sdks.git
-      path: flutter
-      ref: flutter-v0.0.1
+```sh
+flutter pub add echonova_ai_flutter
 ```
+
+The core package, [`echonova_ai`](https://pub.dev/packages/echonova_ai), comes with it: import only `echonova_ai_flutter`, which also exports everything in `echonova_ai`.
 
 Requires Flutter 3.38 or later (Dart 3.10), iOS 13 or later and Android 5.0 (API 21) or later.
 
@@ -55,10 +49,11 @@ In `android/app/src/main/AndroidManifest.xml`:
 
 ## Quick start
 
+Moving from your own LiveKit code? See [Moving from your own LiveKit code](../docs/guides/flutter-from-livekit.md).
+
 In an app, the API key stays on your server. Create the client with `EchoNova.proxy`, pointing at your backend. Your backend forwards the agent session routes with the key; the repository's [proxy examples](https://github.com/echonova-ai-solutions/echonova-sdks/tree/main/proxy-examples) do this.
 
 ```dart
-import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 
 final client = EchoNova.proxy(
@@ -118,7 +113,7 @@ The token is secret: send it only to the app that joins. `hangUp` then only leav
 
 | Event | When |
 | --- | --- |
-| `UserTranscript` | The user's speech, as the agent transcribed it. Partial updates repeat the whole text with the same `segmentId` until `isFinal`. |
+| `UserTranscript` | The user's speech, as the agent transcribed it. Partial updates repeat the whole text with the same `segmentId` until `isFinal`. Only the agent's transcripts are used: one from any other participant in the room is ignored, even if it names the user's microphone. |
 | `AgentTranscript` | What the agent says, the same way. |
 | `AgentStateChanged` | The agent is `initializing`, `idle`, `listening`, `thinking` or `speaking`. |
 | `AgentReady` | The agent joined and its session started, before the greeting. |
@@ -135,9 +130,9 @@ New event types may be added in minor releases, so keep a `default` branch. Even
 
 ## Client tools
 
-`ClientTool(name, handler)` answers a tool the agent waits for. The handler gets the model's arguments and returns any JSON value, which the model gets as the tool's output. Throw `ClientToolException('message')` to fail the call with a message the model can act on; any other error is reported as its `toString()`. A tool the app has no handler for fails at once. Requests and results are limited to 15 KB each.
+`ClientTool(name, handler)` answers a tool the agent waits for. The handler gets the tool's arguments and returns its answer: a string goes to the agent as it is, any other JSON value as JSON text, with no wrapper, so the portal can save parts of it by path (such as `cart.id`). Arguments can include values the portal adds from the tool's settings, not only what the model chose. Throw `ClientToolException('message')` to fail the call with a message the model can act on (it sees the first 500 characters, so keep tokens, internal addresses and stack traces out of it). Any other error reaches the model only as `Tool "name" failed (ErrorType)`; the full error goes to the app's log. A tool name the app doesn't declare fails at once, and answers are limited to 12 KiB (12,288 bytes).
 
-`ClientTool.event(name)` marks a tool the agent doesn't wait for; its calls arrive as `ToolCalled` events.
+`ClientTool.event(name)` marks a tool the agent doesn't wait for, such as one that shows something on screen. Its calls arrive as `ToolCalled` events, whether the agent sends them through the client-tool call or as an event. Declare every such tool the app listens for: once the app has any client tool, a name it doesn't declare is refused, and its `ToolCalled` event doesn't arrive.
 
 Only the agent can call client tools. For now, the tools themselves (names, descriptions, parameters) are set up on the agent.
 

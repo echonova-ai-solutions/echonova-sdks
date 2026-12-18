@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from live_support import (
+    AGENT_ENV,
     DISABLED_KEY_ENV,
     MADE_UP_KEY,
     MISSING_JOB_ID,
@@ -167,3 +168,41 @@ def test_widget_ticket(client: EchoNova) -> None:
     assert expires_at is not None
     assert expires_at > datetime.now(UTC)
     note("widgets.create_ticket", request_id=request_id)
+
+
+# --- C. Agent management, read only ---------------------------------------------------------------
+
+
+def test_agents_list(client: EchoNova) -> None:
+    page = client.agents.list(limit=1)
+    total, count, request_id = page.total, len(page.items), page.request_id
+    assert total is not None
+    assert total >= 0
+    assert count <= 1
+    note("agents.list", request_id=request_id, total=total)
+
+
+def test_agent_voices_list(client: EchoNova) -> None:
+    page = client.agent_voices.list(limit=1)
+    count, request_id = len(page.items), page.request_id
+    assert count <= 1
+    note("agent_voices.list", request_id=request_id)
+
+
+def test_llm_models(client: EchoNova) -> None:
+    models = client.llm.models()
+    assert len(models) >= 1
+    assert all(model.model for model in models)
+
+
+def test_agent_reads(client: EchoNova) -> None:
+    agent_id = require_env(AGENT_ENV, "the agent reads need an agent in the test workspace")
+    agent = client.agents.get(agent_id)
+    assert agent.id == agent_id
+    conversations = client.agents.conversations.list(agent_id, limit=1)
+    assert len(conversations.items) <= 1
+    knowledge = client.agents.knowledge.list(agent_id)
+    assert isinstance(knowledge, list)
+    workflow = client.agents.workflow.get(agent_id)
+    assert workflow.revision is not None
+    note("agents reads", request_id=conversations.request_id, knowledge=len(knowledge), revision=workflow.revision)

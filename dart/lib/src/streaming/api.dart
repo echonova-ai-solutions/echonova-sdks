@@ -1,6 +1,6 @@
 /// Entry points for the streaming layer. The client wires these into its
 /// resources (`textToSpeech.connect` / `speak`, `speechToText.connect` /
-/// `transcribeStream`).
+/// `transcribeStream` / `connectLive` / `transcribeLive`).
 library;
 
 import '../audio.dart';
@@ -9,8 +9,9 @@ import 'options.dart';
 import 'stt_session.dart';
 import 'tts_protocol.dart';
 import 'tts_session.dart';
+import 'types.dart' show PartialTranscript;
 
-export 'transcribe.dart' show transcribeStream;
+export 'transcribe.dart' show transcribeLive, transcribeStream;
 
 /// Opens a Text to Speech stream for [voiceId]. The options given here apply
 /// to every synthesis on it unless a synthesis overrides them.
@@ -106,6 +107,30 @@ Future<SttSession> connectStt(
       sampleRate: sampleRate,
       language: language,
       terminology: terminology,
+      encoding: encoding,
+      waitForSlot: waitForSlot,
+    );
+
+/// Opens a live Speech to Text stream for audio at [sampleRate] Hz
+/// (required: a wrong rate gives wrong transcripts without any error) in
+/// [language] (`auto`, `ar` or `en`; without it, none is sent and the server
+/// uses `auto`). While the user speaks it sends [PartialTranscript] events;
+/// each sentence is final once the speaker pauses.
+///
+/// Completes once the server has started the session. Throws the
+/// handshake's exception when it is rejected, and [UpstreamException] when
+/// the speech service is unreachable.
+Future<SttLiveSession> connectSttLive(
+  StreamOptions options, {
+  required int sampleRate,
+  String? language,
+  String encoding = 'pcm_s16le',
+  Duration? waitForSlot,
+}) =>
+    openSttLiveSession(
+      options,
+      sampleRate: sampleRate,
+      language: language,
       encoding: encoding,
       waitForSlot: waitForSlot,
     );

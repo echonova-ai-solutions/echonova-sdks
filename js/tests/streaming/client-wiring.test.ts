@@ -66,4 +66,21 @@ describe('client streaming wiring', () => {
     }
     expect(kinds).toContain('transcript');
   });
+
+  it('speechToText.connectLive and transcribeLive use the live path', async () => {
+    const client = clientFor();
+    const stt = await client.speechToText.connectLive({ sampleRate: 16_000, language: 'ar' });
+    expect(stt.sessionId).toBeTruthy();
+    await stt.finishSentence();
+    await stt.stop();
+
+    const kinds: string[] = [];
+    for await (const event of client.speechToText.transcribeLive([pcm(1)], { sampleRate: 16_000, language: 'en' })) {
+      kinds.push(event.type);
+    }
+    expect(kinds).toContain('transcript.partial');
+    expect(kinds).toContain('transcript');
+    expect(server.attempts.map((a) => a.path)).toEqual(['/v1/speech-to-text/stream/live', '/v1/speech-to-text/stream/live']);
+    expect(server.attempts[0]!.headers['Authorization']).toBe(`Bearer ${TEST_KEY}`);
+  });
 });

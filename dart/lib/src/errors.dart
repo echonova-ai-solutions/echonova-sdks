@@ -129,11 +129,13 @@ base class UnsupportedEnvironmentException extends EchoNovaException {
 
 /// No response was received from EchoNova.
 ///
-/// [mayHaveExecuted] matters for POST requests. `true` means the request was
-/// fully sent, so it may have run and been charged: list recent jobs before
-/// sending it again. `false` means it definitely did not run. `null` means
-/// unknown. A call that sent an [idempotencyKey] can be sent again with that
-/// key instead: it returns the first result, without a second charge.
+/// [mayHaveExecuted] matters for POST, PUT and PATCH requests (it is always
+/// `false` for GET and DELETE). `true` means the request was fully sent, so it
+/// may have run and been charged: list recent jobs, or read a changed resource
+/// back, before sending it again. `false` means it definitely did not run.
+/// `null` means unknown. A call that sent an [idempotencyKey] can be sent
+/// again with that key instead: it returns the first result, without a second
+/// charge.
 base class APIConnectionException extends EchoNovaException {
   /// Creates a connection exception.
   APIConnectionException(
@@ -145,7 +147,8 @@ base class APIConnectionException extends EchoNovaException {
     super.cause,
   });
 
-  /// Whether the request may have run (POST only; always `false` otherwise).
+  /// Whether the request may have run (POST, PUT and PATCH; always `false`
+  /// for GET and DELETE).
   final bool? mayHaveExecuted;
 
   /// When the last attempt was sent, to find jobs it may have created.
@@ -157,7 +160,9 @@ base class APIConnectionException extends EchoNovaException {
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create` and `soundCleaning.clean`), or `null`.
+  /// `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`,
+  /// `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi`),
+  /// or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;
@@ -273,7 +278,8 @@ base class APIStatusException extends EchoNovaException {
   /// How long the server asked to wait before trying again.
   final Duration? retryAfter;
 
-  /// Whether the request may have run (POST only; always `false` otherwise).
+  /// Whether the request may have run (POST, PUT and PATCH; always `false`
+  /// for GET and DELETE).
   /// `null` means unknown.
   final bool? mayHaveExecuted;
 
@@ -299,7 +305,9 @@ base class APIStatusException extends EchoNovaException {
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create` and `soundCleaning.clean`), or `null`.
+  /// `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`,
+  /// `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi`),
+  /// or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;
@@ -358,6 +366,37 @@ base class InvalidRequestException extends APIStatusException {
 
   @override
   String get _name => 'InvalidRequestException';
+}
+
+/// 409: the workflow was changed elsewhere since it was read. Read it again,
+/// apply your change to the new revision and save again. It is never retried.
+/// A `catch` of [InvalidRequestException] still catches it.
+base class ConflictException extends InvalidRequestException {
+  /// Creates the exception. See [APIStatusException.new].
+  ConflictException({
+    super.message,
+    super.statusCode,
+    super.errorMessage,
+    super.errorCode,
+    super.requestId,
+    super.docsUrl,
+    super.headers,
+    super.rawBody,
+    super.transport,
+    super.retryAfter,
+    super.mayHaveExecuted,
+    super.rule,
+    super.closeCode,
+    super.sessionId,
+    super.sentAt,
+    super.fromProxy,
+    super.retryDisabledReason,
+    super.idempotencyKey,
+    super.cause,
+  });
+
+  @override
+  String get _name => 'ConflictException';
 }
 
 /// 401: the API key is missing, wrong, disabled or deleted.
@@ -686,7 +725,8 @@ base class RateLimitException extends APIStatusException {
   String get _name => 'RateLimitException';
 }
 
-/// 429 `Too many concurrent streams`: the workspace has no free stream slot.
+/// The limit on what runs at once is reached: no free stream slot, or a busy
+/// agent (try again after [retryAfter]).
 base class ConcurrencyLimitException extends APIStatusException {
   /// Creates the exception. See [APIStatusException.new].
   ConcurrencyLimitException({

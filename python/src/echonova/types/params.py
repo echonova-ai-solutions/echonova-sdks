@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import NotRequired
+from typing import Literal, NotRequired
 
 from typing_extensions import TypedDict
 
 from .._config import Timeout
 
-__all__ = ["CleanOptions", "Keyword", "RequestOptions", "Terminology", "WidgetUser"]
+__all__ = ["CleanOptions", "ClientToolParameter", "Keyword", "RequestOptions", "Terminology", "WidgetUser"]
 
 
 class Keyword(TypedDict):
@@ -51,6 +51,17 @@ class WidgetUser(TypedDict, total=False):
 
     id: str
     name: str
+
+
+class ClientToolParameter(TypedDict):
+    """One argument of a client tool. ``value`` fixes it: the model then never chooses it."""
+
+    name: str
+    type: Literal["string", "number", "boolean", "enum"]
+    description: NotRequired[str]
+    required: NotRequired[bool]
+    enum_values: NotRequired[Sequence[str]]
+    value: NotRequired[str]
 
 
 class RequestOptions(TypedDict, total=False):

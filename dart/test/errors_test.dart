@@ -16,6 +16,7 @@ final predicates = <String, bool Function(Object)>{
   'StreamConnectionLostError': (e) => e is StreamConnectionLostException,
   'APIStatusError': (e) => e is APIStatusException,
   'InvalidRequestError': (e) => e is InvalidRequestException,
+  'ConflictError': (e) => e is ConflictException,
   'AuthenticationError': (e) => e is AuthenticationException,
   'PermissionDeniedError': (e) => e is PermissionDeniedException,
   'FeatureNotEnabledError': (e) => e is FeatureNotEnabledException,

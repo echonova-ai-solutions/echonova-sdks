@@ -195,6 +195,8 @@ Audio links (`audio_url` on Text to Speech jobs and on Speech to Text jobs saved
 - `jobs.download()` (Text to Speech and Sound Cleaning) gets the job, then downloads its audio with the fresh link. It raises `JobFailedError` for a failed job, and `UsageError` when there is no audio yet: wait for the job first.
 - `client.download(url)` downloads any of these links. It never sends your API key or proxy credentials, because the link points at a storage host. An expired link raises `DownloadExpiredError`.
 - Python returns the bytes, or writes the file with `to=` (a path, or an existing folder to keep the link's file name). TypeScript resolves to a `Uint8Array`, or writes a file with `{ to }` in Node.js, Bun and Deno. Dart has `download()` for bytes and `downloadTo()` for a file (not on the web).
+- A download into a folder, where the link names the file, never replaces a file that already has that name. It raises `UsageError` (`UsageException` in Dart) with the file's path, before anything is downloaded. To replace it, pass `overwrite=True` (Python), `{ overwrite: true }` (TypeScript) or `overwrite: true` (Dart). A file path you name yourself is always replaced; `overwrite` only matters for folders. The file appears only when the download is complete; a failed download leaves no file behind.
+- A download into memory may be at most `max_response_bytes` / `maxResponseBytes` (64 MiB by default); a larger one raises `ProtocolError`. Download large files to a file instead. Every download must finish within `download_timeout` / `downloadTimeout` (10 minutes by default), or it raises `APITimeoutError` with kind `total`. See [Configuration](configuration.md#response-size-and-download-time).
 
 **Python**
 
@@ -209,6 +211,7 @@ cleaned = client.sound_cleaning.jobs.download("...")  # a Sound Cleaning job ID:
 session = client.speech_to_text.jobs.get("...")  # a job saved from a Speech to Text stream
 if session.audio_url:
     client.download(session.audio_url, to="recordings/")  # an existing folder: keeps the link's file name
+    client.download(session.audio_url, to="recordings/", overwrite=True)  # replaces the file from last time
 ```
 
 **TypeScript**
@@ -223,6 +226,7 @@ const cleaned = await client.soundCleaning.jobs.download('...'); // a Sound Clea
 
 const session = await client.speechToText.jobs.get('...'); // a job saved from a Speech to Text stream
 if (session.audioUrl) await client.download(session.audioUrl, { to: 'recordings/' }); // an existing folder: keeps the link's file name
+if (session.audioUrl) await client.download(session.audioUrl, { to: 'recordings/', overwrite: true }); // replaces the file from last time
 ```
 
 **Dart**
@@ -238,6 +242,7 @@ final cleaned = await client.soundCleaning.jobs.download('...'); // a Sound Clea
 final session = await client.speechToText.jobs.get('...'); // a job saved from a Speech to Text stream
 final url = session.audioUrl;
 if (url != null) await client.downloadTo(url, 'recordings/'); // an existing folder: keeps the link's file name
+if (url != null) await client.downloadTo(url, 'recordings/', overwrite: true); // replaces the file from last time
 client.close();
 ```
 

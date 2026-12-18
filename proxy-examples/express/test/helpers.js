@@ -143,7 +143,7 @@ export class FakeUpstream {
 
   /** @param {WebSocket} ws @param {Recorded} recorded */
   session(ws, recorded) {
-    if (recorded.path.endsWith('/speech-to-text/stream')) ws.send(JSON.stringify({ type: 'session.started' }));
+    if (/\/speech-to-text\/stream(\/live)?$/.test(recorded.path)) ws.send(JSON.stringify({ type: 'session.started' }));
     ws.on('close', (code, reason) => {
       this.wsCloses.push([code, reason.toString()]);
       this.wsClosed.resolve();
@@ -187,7 +187,7 @@ export async function closedPort() {
 /**
  * Start a fake upstream and a proxy in front of it.
  * @param {Record<string, unknown>} [overrides] settings
- * @param {{ authenticate?: import('../src/hooks.js').Authenticate, quota?: import('../src/hooks.js').Quota, jobs?: import('../src/hooks.js').JobOwners }} [hooks]
+ * @param {{ authenticate?: import('../src/hooks.js').Authenticate, quota?: import('../src/hooks.js').Quota, jobs?: import('../src/hooks.js').JobOwners, isActive?: import('../src/hooks.js').IsActive }} [hooks]
  */
 export async function startProxy(overrides = {}, hooks = {}) {
   const fake = await new FakeUpstream().start();
