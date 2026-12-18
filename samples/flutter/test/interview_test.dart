@@ -1,7 +1,6 @@
 // The interview screen on a fake call: start, transcript, question, client
 // tools, microphone, hang-up and errors.
 
-import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 import 'package:echonova_sample/src/interview/interview_call.dart';
 import 'package:echonova_sample/src/interview/interview_controller.dart';

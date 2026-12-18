@@ -2,7 +2,6 @@
 /// in a fake call.
 library;
 
-import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 import 'package:flutter/foundation.dart';
 
