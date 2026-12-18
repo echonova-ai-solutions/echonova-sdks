@@ -21,12 +21,18 @@ import math
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
+from ._core._envelope import MalformedEnvelopeError
 from .errors import WebhookVerificationError
+from .types._base import to_datetime
+from .types.agent_models import Message
 
 __all__ = [
     "DEFAULT_TOLERANCE_SECONDS",
+    "AgentSessionEnded",
+    "AgentTranscriptReady",
     "HeadersLike",
     "JobCompleted",
     "JobFailed",
@@ -34,6 +40,7 @@ __all__ = [
     "SpendingWarning",
     "UnknownEvent",
     "WebhookEvent",
+    "WebhookTest",
     "verify",
 ]
 
@@ -135,6 +142,65 @@ class SpendingExhausted:
 
 
 @dataclass(frozen=True, slots=True)
+class AgentSessionEnded:
+    """A session with an agent ended, whoever ended it. Sent once per session."""
+
+    session_id: str  # also the conversation ID
+    agent_id: str
+    channel: str | None  # such as "web_voice"; None when it isn't known
+    started_at: datetime | None
+    ended_at: datetime | None
+    duration_seconds: float | None
+    close_reason: str  # as end_reason in agents.sessions.get(); expect values added later
+    recording_available: bool
+    timestamp: int
+    raw: dict[str, Any]
+    webhook_id: str
+    event: str = "session.ended"
+
+    @property
+    def dedupe_key(self) -> str:
+        return self.webhook_id
+
+
+@dataclass(frozen=True, slots=True)
+class AgentTranscriptReady:
+    """The transcript of an ended session is complete. Not sent when nobody spoke."""
+
+    session_id: str
+    agent_id: str
+    channel: str | None
+    transcript_url: str  # an API address, returned in pages: send your API key with it
+    recording_available: bool
+    timestamp: int
+    raw: dict[str, Any]
+    webhook_id: str
+    # The messages ``agents.conversations.transcript`` returns. None when the body has none: it is sent only when
+    # the transcript's JSON is at most 256 KiB, so read ``transcript_url`` then.
+    transcript: tuple[Message, ...] | None = None
+    event: str = "session.transcript_ready"
+
+    @property
+    def dedupe_key(self) -> str:
+        return self.webhook_id
+
+
+@dataclass(frozen=True, slots=True)
+class WebhookTest:
+    """Someone pressed "Send test event" in the portal. Answer it with a 2xx and do nothing else."""
+
+    message: str | None
+    timestamp: int
+    raw: dict[str, Any]
+    webhook_id: str
+    event: str = "webhook.test"
+
+    @property
+    def dedupe_key(self) -> str:
+        return self.webhook_id
+
+
+@dataclass(frozen=True, slots=True)
 class UnknownEvent:
     """An event this SDK version doesn't know yet. The signature was valid."""
 
@@ -148,7 +214,16 @@ class UnknownEvent:
         return self.webhook_id
 
 
-WebhookEvent = JobCompleted | JobFailed | SpendingWarning | SpendingExhausted | UnknownEvent
+WebhookEvent = (
+    JobCompleted
+    | JobFailed
+    | SpendingWarning
+    | SpendingExhausted
+    | AgentSessionEnded
+    | AgentTranscriptReady
+    | WebhookTest
+    | UnknownEvent
+)
 
 
 def verify(
@@ -316,10 +391,64 @@ def _parse_event(name: str, data: Any, timestamp: int, webhook_id: str) -> Webho
             raw=data,
             webhook_id=webhook_id,
         )
+    if name == "session.ended":
+        fields = _event_data(data, name)
+        return AgentSessionEnded(
+            session_id=_required_str(fields, "session_id"),
+            agent_id=_required_str(fields, "agent_id"),
+            channel=_str(fields.get("channel")),
+            started_at=to_datetime(fields.get("started_at")),
+            ended_at=to_datetime(fields.get("ended_at")),
+            duration_seconds=_number(fields.get("duration_seconds")),
+            close_reason=_required_str(fields, "close_reason"),
+            recording_available=fields.get("recording_available") is True,
+            timestamp=timestamp,
+            raw=data,
+            webhook_id=webhook_id,
+        )
+    if name == "session.transcript_ready":
+        fields = _event_data(data, name)
+        return AgentTranscriptReady(
+            session_id=_required_str(fields, "session_id"),
+            agent_id=_required_str(fields, "agent_id"),
+            channel=_str(fields.get("channel")),
+            transcript_url=_required_str(fields, "transcript_url"),
+            recording_available=fields.get("recording_available") is True,
+            timestamp=timestamp,
+            raw=data,
+            webhook_id=webhook_id,
+            transcript=_transcript(fields.get("transcript")),
+        )
+    if name == "webhook.test":
+        message = _str(_event_data(data, name).get("message"))
+        return WebhookTest(message=message, timestamp=timestamp, raw=data, webhook_id=webhook_id)
     return UnknownEvent(event=name, timestamp=timestamp, raw=data, webhook_id=webhook_id)
 
 
 _TYPED_WHEN_PRESENT = frozenset({"job.completed", "job.failed", "spending.warning", "spending.exhausted"})
+
+
+def _transcript(value: Any) -> tuple[Message, ...] | None:
+    """A list is the transcript; anything else is absent. An item that is not a message is skipped."""
+    if not isinstance(value, list):
+        return None
+    messages = []
+    for item in value:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue  # an item without a string id is skipped
+        try:
+            messages.append(Message._from_json(item))
+        except (MalformedEnvelopeError, ValueError, TypeError):
+            continue
+    return tuple(messages)
+
+
+def _event_data(data: dict[str, Any], name: str) -> dict[str, Any]:
+    """The fields of an event that names itself in its body. The name there is signed; the header's isn't."""
+    fields = data.get("data")
+    if data.get("type") != name or not isinstance(fields, dict):
+        raise WebhookVerificationError(f"webhook payload is not a {name} event", reason="payload")
+    return fields
 
 
 def _required_str(data: dict[str, Any], key: str) -> str:

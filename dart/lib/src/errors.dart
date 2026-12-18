@@ -160,9 +160,9 @@ base class APIConnectionException extends EchoNovaException {
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`,
-  /// `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi`),
-  /// or `null`.
+  /// `speechToText.jobs.create`, `soundCleaning.clean`,
+  /// `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+  /// `tools.createWebhook` and `tools.createOpenApi`), or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;
@@ -305,9 +305,9 @@ base class APIStatusException extends EchoNovaException {
 
   /// The `Idempotency-Key` the call sent (`textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`,
-  /// `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi`),
-  /// or `null`.
+  /// `speechToText.jobs.create`, `soundCleaning.clean`,
+  /// `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+  /// `tools.createWebhook` and `tools.createOpenApi`), or `null`.
   /// Sending the call again with it, within 24 hours, returns the first
   /// result without a second charge.
   final String? idempotencyKey;

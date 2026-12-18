@@ -114,7 +114,7 @@ def test_same_raw_response_surface() -> None:
 
     assert names(sync_raw) == names(async_raw)
     assert "text_to_speech.jobs.list" in names(sync_raw)
-    assert {f"agents.sessions.{name}" for name in ("start", "get", "end")} <= names(sync_raw)
+    assert {f"agents.sessions.{name}" for name in ("start", "list", "get", "end")} <= names(sync_raw)
     assert {f"agents.conversations.{n}" for n in ("list", "get", "transcript", "recording")} <= names(sync_raw)
     assert {f"agents.test_runs.{n}" for n in ("list", "get")} <= names(sync_raw)
     management = ("list", "get", "create", "update", "compare", "duplicate", "archive", "restore")

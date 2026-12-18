@@ -9,7 +9,20 @@ from typing_extensions import TypedDict
 
 from .._config import Timeout
 
-__all__ = ["CleanOptions", "ClientToolParameter", "Keyword", "RequestOptions", "Terminology", "WidgetUser"]
+__all__ = [
+    "CleanOptions",
+    "ClientTool",
+    "ClientToolParameter",
+    "FirstMessage",
+    "Keyword",
+    "RequestOptions",
+    "Terminology",
+    "VariableValue",
+    "WidgetUser",
+]
+
+VariableValue = str | int | float | bool
+"""A value for one of the agent's ``{{ variables }}``."""
 
 
 class Keyword(TypedDict):
@@ -53,8 +66,24 @@ class WidgetUser(TypedDict, total=False):
     name: str
 
 
+class FirstMessage(TypedDict):
+    """How the agent opens a session.
+
+    ``{"type": "text", "text": "..."}`` says your line, with ``{{ variables }}`` filled in.
+    ``{"type": "preset", "key": "..."}`` uses one of the agent's saved openings.
+    ``{"type": "none"}`` waits for the caller to speak first.
+    """
+
+    type: Literal["text", "preset", "none"]
+    text: NotRequired[str]
+    key: NotRequired[str]
+
+
 class ClientToolParameter(TypedDict):
-    """One argument of a client tool. ``value`` fixes it: the model then never chooses it."""
+    """One argument of a ``ClientTool``. ``value`` fixes it: the model then never chooses it.
+
+    The agent doesn't send a fixed value to the app.
+    """
 
     name: str
     type: Literal["string", "number", "boolean", "enum"]
@@ -62,6 +91,20 @@ class ClientToolParameter(TypedDict):
     required: NotRequired[bool]
     enum_values: NotRequired[Sequence[str]]
     value: NotRequired[str]
+
+
+class ClientTool(TypedDict):
+    """A tool the app that joins the session runs when the agent calls it.
+
+    With ``expects_response`` False the agent goes on at once. ``timeout_seconds`` is how
+    long it waits for an answer otherwise (1 to 60, 10 by default).
+    """
+
+    name: str
+    description: str
+    parameters: NotRequired[Sequence[ClientToolParameter]]
+    expects_response: NotRequired[bool]
+    timeout_seconds: NotRequired[int]
 
 
 class RequestOptions(TypedDict, total=False):

@@ -15,6 +15,7 @@ interface Vector {
   expect_type?: string;
   expect_webhook_id?: string;
   reason?: string;
+  expect_transcript_ids?: string[] | null;
 }
 
 const VECTORS = loadSpec<{ vectors: Vector[] }>('fixtures/webhooks/vectors.json').vectors;
@@ -29,6 +30,9 @@ const TYPE_NAMES: Record<WebhookEvent['type'], string> = {
   'job.failed': 'JobFailed',
   'spending.warning': 'SpendingWarning',
   'spending.exhausted': 'SpendingExhausted',
+  'session.ended': 'AgentSessionEnded',
+  'session.transcript_ready': 'AgentTranscriptReady',
+  'webhook.test': 'WebhookTest',
   unknown: 'UnknownEvent',
 };
 
@@ -65,6 +69,10 @@ describe('shared webhook vectors', () => {
       expect(TYPE_NAMES[event.type]).toBe(v.expect_type);
       expect(event.webhookId).toBe(v.expect_webhook_id);
       expect(event.dedupeKey).toBe(v.expect_webhook_id);
+      if ('expect_transcript_ids' in v) {
+        if (event.type !== 'session.transcript_ready') throw new Error('wrong type');
+        expect(event.transcript?.map((m) => m.id) ?? null).toEqual(v.expect_transcript_ids);
+      }
     } else {
       const error = await rejection(verifyWebhook(body, v.headers, v.secrets, options));
       expect(error.reason).toBe(v.reason);

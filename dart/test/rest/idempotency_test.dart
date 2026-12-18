@@ -780,7 +780,7 @@ void main() {
     test('the in-progress 409 is not retried without a key', () async {
       final h = makeClient((_, __) => failure(409, inProgress));
       await expectLater(
-        h.client.agents.sessions.start('agent-1'),
+        h.client.agents.sessions.end('agent-1', 's-1'),
         throwsA(isA<RequestInProgressException>()
             .having((e) => e.idempotencyKey, 'idempotencyKey', isNull)),
       );
@@ -797,7 +797,7 @@ void main() {
             options: const RequestOptions(idempotencyKey: 'k')),
         () => h.client.textToSpeech.jobs
             .get(jobId, options: const RequestOptions(idempotencyKey: 'k')),
-        () => h.client.agents.sessions.start('agent-1',
+        () => h.client.agents.sessions.end('agent-1', 's-1',
             options: const RequestOptions(idempotencyKey: 'k')),
       ]) {
         await expectLater(call, throwsArgumentError);
@@ -809,7 +809,7 @@ void main() {
         () async {
       final h = makeClient((_, __) => failure(500, 'Something went wrong'));
       await expectLater(
-        h.client.agents.sessions.start('agent-1',
+        h.client.agents.sessions.end('agent-1', 's-1',
             options: const RequestOptions(headers: {'Idempotency-Key': 'x'})),
         throwsA(isA<ServerException>()
             .having((e) => e.idempotencyKey, 'idempotencyKey', isNull)),

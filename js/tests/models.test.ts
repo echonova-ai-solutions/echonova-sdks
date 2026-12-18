@@ -201,6 +201,11 @@ const MODELS: Record<string, ModelCase> = {
       'id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt', 'language', 'variables', 'endReason',
     ]),
   },
+  ActiveAgentSession: {
+    schema: 'V1ActiveSessionResponseDto',
+    fields: fields<M.ActiveAgentSession>()(['id', 'status', 'startedAt', 'channel']),
+    required: required<M.ActiveAgentSession>()(['id', 'status', 'startedAt', 'channel']),
+  },
   StartedAgentSession: {
     schema: 'V1StartedSessionResponseDto',
     fields: fields<M.StartedAgentSession>()([

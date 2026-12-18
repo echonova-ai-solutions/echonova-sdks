@@ -8,6 +8,7 @@ Voice calls with [EchoNova](https://echonova.ai) agents in Flutter apps on Andro
 - The microphone turns on when the agent's greeting has finished, so the greeting is never heard as the user.
 - Typed events: transcripts, agent state, tool calls, silence warnings, interruptions and why the call ended.
 - Client tools: the agent calls your Dart handlers and gets their result.
+- Pause and resume: the agent waits while the user is away.
 - Every call ends with exactly one `CallEnded` event.
 
 ## Install
@@ -107,6 +108,31 @@ final call = await AgentCall.join(wsUrl: wsUrl, token: token);
 
 The token is secret: send it only to the app that joins. `hangUp` then only leaves the call; the agent ends the session when it sees the user leave.
 
+## Show progress while the call starts
+
+A call takes a few seconds to start. Pass `onProgress` to show where it is:
+
+```dart
+final call = await client.agents.sessions.connect(
+  agentId,
+  onProgress: (step) => setState(() => status = switch (step) {
+    CallProgress.connecting => 'Connecting…',
+    CallProgress.joiningCall => 'Joining the call…',
+    CallProgress.agentJoined => 'The agent joined…',
+    CallProgress.agentReady => 'Ready',
+  }),
+);
+```
+
+| Step | When |
+| --- | --- |
+| `connecting` | Right away: the microphone opens and the session starts. |
+| `joiningCall` | The session exists; the app joins its call. |
+| `agentJoined` | The agent entered the call. |
+| `agentReady` | The agent is ready and about to speak. |
+
+Each step comes once, in order. The agent usually joins after `connect` returns, so the last steps can come later; none come after the call ends. `AgentCall.join` takes `onProgress` too and starts at `joiningCall`. An error your callback throws is logged and does not stop the call.
+
 ## Events
 
 `call.events` is a broadcast stream. Events from before your first listener are kept and delivered to it.
@@ -116,6 +142,7 @@ The token is secret: send it only to the app that joins. `hangUp` then only leav
 | `UserTranscript` | The user's speech, as the agent transcribed it. Partial updates repeat the whole text with the same `segmentId` until `isFinal`. Only the agent's transcripts are used: one from any other participant in the room is ignored, even if it names the user's microphone. |
 | `AgentTranscript` | What the agent says, the same way. |
 | `AgentStateChanged` | The agent is `initializing`, `idle`, `listening`, `thinking` or `speaking`. |
+| `AgentJoined` | The agent entered the call. Once, before `AgentReady`. |
 | `AgentReady` | The agent joined and its session started, before the greeting. |
 | `OpeningDone` | The greeting finished playing. |
 | `SilenceWarning` | The agent spoke its idle check-in; the call ends after `secondsLeft` more seconds of silence. |
@@ -134,7 +161,30 @@ New event types may be added in minor releases, so keep a `default` branch. Even
 
 `ClientTool.event(name)` marks a tool the agent doesn't wait for, such as one that shows something on screen. Its calls arrive as `ToolCalled` events, whether the agent sends them through the client-tool call or as an event. Declare every such tool the app listens for: once the app has any client tool, a name it doesn't declare is refused, and its `ToolCalled` event doesn't arrive.
 
-Only the agent can call client tools. For now, the tools themselves (names, descriptions, parameters) are set up on the agent.
+Only the agent can call client tools. A tool without a `description` must already be saved on the agent. With one, the app defines the tool for this call, and `connect` sends it:
+
+```dart
+ClientTool(
+  'save_answer',
+  (p) async => {'saved': true},
+  description: "Saves the user's answer",
+  parameters: const [ClientToolParameter('text', required: true)],
+  timeout: const Duration(seconds: 5), // how long the agent waits; 10 s by default
+)
+```
+
+## How the session starts
+
+`AgentSessionConfig` also sets the call's `language`, `variables` for the agent's `{{ variables }}`, the `firstMessage`, the `idleTimeout` and the longest pause (`maxPause`). `connect` sends them; what you leave out keeps the agent's own setting. With `AgentCall.join`, set them on your server instead. Never put a `secret__` variable in an app, and set the variables that say who the user is on your server: the reference proxies refuse variables from the app unless you list them.
+
+## Pause and resume
+
+```dart
+await call.pause(); // the agent stops talking and listening, and the microphone turns off
+await call.resume(); // the microphone is what it was, and the agent welcomes the user back
+```
+
+`call.isPaused` says which it is, and the `Paused` event has the longest pause allowed. A longer one ends the call with `pauseTimeout`. Paused time counts as call time. Both calls throw `PauseException` when the agent refuses; `disabled` is true when the session doesn't allow pausing.
 
 ## Microphone and audio
 

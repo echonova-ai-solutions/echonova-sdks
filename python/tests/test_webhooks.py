@@ -21,6 +21,10 @@ def test_shared_vectors(vector: dict[str, Any]) -> None:
         event = webhooks.verify(body, vector["headers"], vector["secrets"], **kwargs)
         assert type(event).__name__ == vector["expect_type"]
         assert event.webhook_id == event.dedupe_key == vector["expect_webhook_id"]
+        if "expect_transcript_ids" in vector:
+            assert isinstance(event, webhooks.AgentTranscriptReady)
+            ids = None if event.transcript is None else [m.id for m in event.transcript]
+            assert ids == vector["expect_transcript_ids"]
     else:
         with pytest.raises(WebhookVerificationError) as caught:
             webhooks.verify(body, vector["headers"], vector["secrets"], **kwargs)

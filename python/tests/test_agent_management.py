@@ -230,9 +230,11 @@ def test_sessions_accept_an_agent_object() -> None:
     client = make_client(recorder)
     agent = types.Agent._from_json({"id": AGENT_ID})
     client.agents.sessions.start(agent)
+    client.agents.sessions.list(agent)
     client.agents.sessions.get(agent, "ses_1")
     client.agents.sessions.end(agent, "ses_1")
     assert [r.url.path for r in recorder.requests] == [
+        f"/v1/agents/{AGENT_ID}/sessions",
         f"/v1/agents/{AGENT_ID}/sessions",
         f"/v1/agents/{AGENT_ID}/sessions/ses_1",
         f"/v1/agents/{AGENT_ID}/sessions/ses_1/end",
@@ -266,6 +268,7 @@ AGENT_METHODS: list[tuple[str, Any]] = [
     ("agents.restore", lambda c, a: c.agents.restore(a)),
     ("agents.compare", lambda c, a: c.agents.compare([a, "agt_2"])),
     ("agents.sessions.start", lambda c, a: c.agents.sessions.start(a)),
+    ("agents.sessions.list", lambda c, a: c.agents.sessions.list(a)),
     ("agents.sessions.get", lambda c, a: c.agents.sessions.get(a, "ses_1")),
     ("agents.sessions.end", lambda c, a: c.agents.sessions.end(a, "ses_1")),
     ("agents.conversations.list", lambda c, a: c.agents.conversations.list(a)),

@@ -39,6 +39,18 @@ const maxRpcPayloadBytes = 12288;
 /// agent adds the first format's names whenever they still fit under it.
 const maxRpcRequestBytes = 15360;
 
+/// The agent's error names for [pauseMethod] and [resumeMethod].
+abstract final class PauseErrors {
+  /// The session doesn't allow pausing.
+  static const disabled = 'PAUSE_DISABLED';
+
+  /// The call is already paused.
+  static const alreadyPaused = 'ALREADY_PAUSED';
+
+  /// The call isn't paused.
+  static const notPaused = 'NOT_PAUSED';
+}
+
 /// The error codes the SDK answers a client-tool call with. The agent reads
 /// 1404, 1500 and 1501; 1402 is LiveKit's code for a request that is too
 /// large.

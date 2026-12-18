@@ -84,7 +84,7 @@ final class GreetingPreset extends ApiResult {
         texts = readObject(raw['texts']),
         isDefault = readBool(raw['isDefault']);
 
-  /// Its key.
+  /// The key a session start names it by.
   final String? key;
 
   /// The opening line per language.

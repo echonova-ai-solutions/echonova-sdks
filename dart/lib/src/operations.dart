@@ -170,14 +170,18 @@ const widgetsCreateTicket = Operation(
   secretResponse: true,
 );
 
-/// `agents.sessions.start`. A POST, so it is never sent again once it may
-/// have reached the server: a retried start opens a second session.
+/// `agents.sessions.start`.
 const agentSessionsStart = Operation(
   'agents.sessions.start',
   'POST',
   '/v1/agents/{agentId}/sessions',
   secretResponse: true,
+  acceptsIdempotencyKey: true,
 );
+
+/// `agents.sessions.list`.
+const agentSessionsList =
+    Operation('agents.sessions.list', 'GET', '/v1/agents/{agentId}/sessions');
 
 /// `agents.sessions.get`.
 const agentSessionsGet = Operation(
@@ -409,6 +413,7 @@ const List<Operation> allOperations = [
   cleanJobsDelete,
   widgetsCreateTicket,
   agentSessionsStart,
+  agentSessionsList,
   agentSessionsGet,
   agentSessionsEnd,
   agentsList,

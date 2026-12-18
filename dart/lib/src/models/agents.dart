@@ -144,6 +144,49 @@ final class AgentSessionDetail extends AgentSession {
   final String? endReason;
 }
 
+/// An open session: `client.agents.sessions.list`.
+final class ActiveAgentSession extends ApiResult {
+  ActiveAgentSession._(
+    super.raw, {
+    required super.requestId,
+    required this.id,
+    required this.status,
+    required this.channel,
+    required this.startedAt,
+  });
+
+  /// Parses the API's JSON. Throws [FormatException] without `id` or
+  /// `status`.
+  factory ActiveAgentSession.fromJson(
+    Map<String, Object?> json, {
+    String? requestId,
+  }) =>
+      ActiveAgentSession._(
+        json,
+        requestId: requestId,
+        id: requireString(json, 'id', 'ActiveAgentSession'),
+        status: AgentSessionStatus(
+            requireString(json, 'status', 'ActiveAgentSession')),
+        channel: _channel(json['channel']),
+        startedAt: readDateTime(json['startedAt']),
+      );
+
+  /// The session ID.
+  final String id;
+
+  /// [AgentSessionStatus.active].
+  final AgentSessionStatus status;
+
+  /// [AgentChannel.voice] or [AgentChannel.chat].
+  final AgentChannel? channel;
+
+  /// When it started, in UTC.
+  final DateTime? startedAt;
+
+  @override
+  String toString() => 'ActiveAgentSession(id: $id, channel: $channel)';
+}
+
 /// A session that just started, with the room [token] the joining client
 /// needs.
 ///
@@ -202,7 +245,7 @@ final class StartedAgentSession extends AgentSession {
   /// A chat session's first agent message; `null` for voice.
   final String? greeting;
 
-  /// The call type that started, when the API says.
+  /// The call type that started, when you asked for one.
   final AgentCallType? callType;
 
   /// Why an avatar call started as voice instead.

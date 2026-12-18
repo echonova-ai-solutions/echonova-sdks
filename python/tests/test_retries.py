@@ -1,6 +1,6 @@
 """Retries end to end: what is retried, after how long, and what the error says when it isn't.
 
-A plain POST here is starting an agent session (``agents.sessions.start``), which takes no
+A plain POST here is ending an agent session (``agents.sessions.end``), which takes no
 Idempotency-Key, so ADR 0004 applies. The calls that send a key are in test_idempotency.py.
 """
 
@@ -44,7 +44,7 @@ def sequence(*steps: Any) -> Recorder:
 
 def generate(client: Any) -> Any:
     """A POST without an Idempotency-Key."""
-    return client.agents.sessions.start("agt_1")
+    return client.agents.sessions.end("agt_1", "ses_1")
 
 
 def test_post_read_timeout_is_not_retried_and_may_have_executed() -> None:
@@ -321,7 +321,7 @@ def test_async_post_read_timeout_is_not_retried() -> None:
     recorder = sequence(httpx.ReadTimeout)
 
     async def run() -> None:
-        await make_async_client(recorder).agents.sessions.start("agt_1")
+        await make_async_client(recorder).agents.sessions.end("agt_1", "ses_1")
 
     with pytest.raises(APITimeoutError) as info:
         asyncio.run(run())

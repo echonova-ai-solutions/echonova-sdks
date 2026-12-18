@@ -27,6 +27,7 @@ from ._base import (
 )
 
 __all__ = [
+    "ActiveAgentSession",
     "AgentSession",
     "AgentSessionDetail",
     "CleanJob",
@@ -395,6 +396,16 @@ class AgentSessionDetail(AgentSession):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ActiveAgentSession(Model):
+    """An open session, from ``agents.sessions.list()``."""
+
+    id: str = api_field("id", to_str, required=True)
+    status: str = api_field("status", to_str, required=True)
+    channel: str | None = api_field("channel", to_str)
+    started_at: datetime | None = api_field("startedAt", to_datetime)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class StartedAgentSession(AgentSession):
     """The result of ``agents.sessions.start()``: the session, plus how a client joins it.
 
@@ -402,8 +413,8 @@ class StartedAgentSession(AgentSession):
     only to the client that joins the room at ``ws_url``, and don't log or store
     it. It is left out of ``repr()``, but ``to_dict()`` and ``.raw`` include it.
     ``greeting`` is a chat session's first agent message (None for voice).
-    ``call_type`` is the call type that started, when the API says, and ``avatar_unavailable``
-    says why an avatar call started as voice instead.
+    When you asked for a ``call_type``, ``call_type`` is the one that started, and
+    ``avatar_unavailable`` says why an avatar call started as voice instead.
     """
 
     token: str = api_field("token", to_str, required=True, secret=True)

@@ -32,7 +32,7 @@ Each endpoint is one method. Python names are shown; TypeScript and Dart use the
 | `POST /v1/sound-cleaning` | `sound_cleaning.clean` |
 | `GET /v1/sound-cleaning/jobs`, `GET`, `DELETE …/jobs/{jobId}` | `sound_cleaning.jobs.list`, `.get`, `.delete` |
 | `POST /v1/widgets/{publicId}/tickets` | `widgets.create_ticket` |
-| `POST /v1/agents/{agentId}/sessions`, `GET …/{sessionId}`, `POST …/{sessionId}/end` | `agents.sessions.start`, `.get`, `.end` |
+| `POST /v1/agents/{agentId}/sessions`, `GET …`, `GET …/{sessionId}`, `POST …/{sessionId}/end` | `agents.sessions.start`, `.list`, `.get`, `.end` |
 | `wss://…/v1/text-to-speech/stream` | `text_to_speech.connect()` (and `speak()`) |
 | `wss://…/v1/speech-to-text/stream` | `speech_to_text.connect()` (and `transcribe_stream()`) |
 

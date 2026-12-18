@@ -108,10 +108,11 @@ export class APIConnectionError extends EchoNovaError {
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
    * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
-   * `soundCleaning.clean`, `agents.create`, `agents.duplicate`, `tools.createWebhook`
-   * and `tools.createOpenApi`; `undefined` elsewhere.
+   * `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+   * `tools.createWebhook` and `tools.createOpenApi`; `undefined` elsewhere.
    * Send the request again with it (`idempotencyKey` in the request options), within
-   * 24 hours, to get the first result without a second charge.
+   * 24 hours (10 minutes for a session start), to get the first result without a
+   * second charge.
    */
   declare readonly idempotencyKey?: string | undefined;
 
@@ -221,10 +222,11 @@ export class APIStatusError extends EchoNovaError {
   /**
    * The `Idempotency-Key` the call sent, on errors from `textToSpeech.generate`,
    * `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`,
-   * `soundCleaning.clean`, `agents.create`, `agents.duplicate`, `tools.createWebhook`
-   * and `tools.createOpenApi`; `undefined` elsewhere.
+   * `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+   * `tools.createWebhook` and `tools.createOpenApi`; `undefined` elsewhere.
    * Send the request again with it (`idempotencyKey` in the request options), within
-   * 24 hours, to get the first result without a second charge.
+   * 24 hours (10 minutes for a session start), to get the first result without a
+   * second charge.
    */
   declare readonly idempotencyKey?: string | undefined;
 

@@ -42,6 +42,7 @@ SDK_METHODS: dict[str, tuple[str, str]] = {
     "V1CleanController_deleteJob": ("sound_cleaning.jobs.delete", "soundCleaning.jobs.delete"),
     "V1WidgetsController_mint": ("widgets.create_ticket", "widgets.createTicket"),
     "V1AgentSessionsController_startSession": ("agents.sessions.start", "agents.sessions.start"),
+    "V1AgentSessionsController_listSessions": ("agents.sessions.list", "agents.sessions.list"),
     "V1AgentSessionsController_getSession": ("agents.sessions.get", "agents.sessions.get"),
     "V1AgentSessionsController_endSession": ("agents.sessions.end", "agents.sessions.end"),
     "V1AgentsController_listAgents": ("agents.list", "agents.list"),
@@ -104,17 +105,6 @@ EXCLUDED: dict[str, str] = {
     "V1DialectClassificationController_getJob": NOT_YET,
     "V1DialectClassificationController_deleteJob": NOT_YET,
     "V1DialectClassificationController_getAudio": NOT_YET,
-    "V1AgentSessionsController_listSessions": "Comes in a later release, with the safe session start.",
-}
-
-# Parameters the API takes that the SDKs hold back for a later release, per operation, with the reason.
-DEFERRED_PARAMS: dict[str, tuple[set[str], str]] = {
-    "V1AgentSessionsController_startSession": (
-        {"Idempotency-Key", "language", "variables", "first_message", "idle_timeout_seconds", "max_pause_seconds",
-         "client_tools", "call_type", "draft_workflow"},
-        "Comes in a later release, with the safe session start.",
-    ),
-    "V1WidgetsController_mint": ({"variables", "first_message"}, "Comes in a later release, with the session start options."),
 }
 
 # Stream channels and messages deliberately not exposed yet, with the reason.
@@ -219,11 +209,6 @@ def main() -> int:
                 for prop in schema.get("properties", {}):
                     params.append({"api": prop, "in": where, "required": prop in schema.get("required", []),
                                    **names(prop, PARAM_RENAMES.get((op_id, where, prop)))})
-            deferred = []
-            if op_id in DEFERRED_PARAMS:
-                held, reason = DEFERRED_PARAMS[op_id]
-                deferred = sorted(p["api"] for p in params if p["api"] in held)
-                params = [p for p in params if p["api"] not in held]
             python_method, ts_method = SDK_METHODS[op_id]
             operations[op_id] = {
                 "method": method.upper(),
@@ -233,8 +218,6 @@ def main() -> int:
                 # ADR 0014: the SDK sends a key on every call and may retry with it.
                 "idempotency_key": any(p["api"] == "Idempotency-Key" and p["in"] == "header" for p in params),
             }
-            if deferred:
-                operations[op_id]["deferred"] = {"params": deferred, "reason": DEFERRED_PARAMS[op_id][1]}
 
     for op_id in SDK_METHODS:
         if op_id not in operations:
