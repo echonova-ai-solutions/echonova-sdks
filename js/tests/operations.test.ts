@@ -67,6 +67,15 @@ const VALUES: Record<string, unknown> = {
   testRunId: 'run/1',
   before: '2026-11-02T10:00:00.000Z',
   'Idempotency-Key': 'key-0f8b5c',
+  variables: { name: 'Sara', visits: 3, vip: false },
+  first_message: { type: 'preset', key: 'resume' },
+  idle_timeout_seconds: 120,
+  max_pause_seconds: 0,
+  client_tools: [
+    { name: 'open_cart', description: 'Opens the cart', parameters: [{ name: 'cart_id', type: 'string', required: true }], timeout_seconds: 5 },
+  ],
+  call_type: 'avatar',
+  draft_workflow: false,
   status: 'active',
   q: 'sales',
   ids: ['agent-1', 'agent-2'], // sent as one comma-separated value
@@ -239,6 +248,7 @@ describe('the operation table', () => {
     expect(fromTable).toEqual([
       'agents.create',
       'agents.duplicate',
+      'agents.sessions.start',
       'soundCleaning.clean',
       'speechToText.jobs.create',
       'speechToText.transcribe',

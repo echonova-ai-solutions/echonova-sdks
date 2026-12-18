@@ -51,11 +51,13 @@ void main() {
 
   Future<AgentCall> connect({
     AgentSessionConfig config = const AgentSessionConfig(),
+    void Function(CallProgress)? onProgress,
   }) => connectWithRoom(
     client().agents.sessions,
     'agt_1',
     room: room,
     config: config,
+    onProgress: onProgress,
   );
 
   test(
@@ -71,6 +73,68 @@ void main() {
       expect(call.sessionId, 'ses_1');
     },
   );
+
+  test('sends how the session starts and the tools the app defines', () async {
+    await connect(
+      config: AgentSessionConfig(
+        language: 'ar',
+        variables: const {'name': 'Sara'},
+        firstMessage: const FirstMessage.preset('resume'),
+        idleTimeout: const Duration(minutes: 2),
+        maxPause: Duration.zero,
+        clientTools: [
+          ClientTool(
+            'save_answer',
+            (_) => null,
+            description: 'Saves the answer',
+            parameters: const [
+              ClientToolParameter('text', required: true),
+              ClientToolParameter(
+                'mood',
+                type: ClientToolParameterType.oneOf,
+                enumValues: ['good', 'bad'],
+              ),
+              ClientToolParameter.fixed('source', 'app'),
+            ],
+            timeout: const Duration(seconds: 5),
+          ),
+          const ClientTool.event('show', description: 'Shows the question'),
+          ClientTool('saved_on_the_agent', (_) => null),
+        ],
+      ),
+    );
+    expect(jsonDecode(requests.single.body), {
+      'channel': 'voice',
+      'language': 'ar',
+      'variables': {'name': 'Sara'},
+      'first_message': {'type': 'preset', 'key': 'resume'},
+      'idle_timeout_seconds': 120,
+      'max_pause_seconds': 0,
+      'client_tools': [
+        {
+          'name': 'save_answer',
+          'description': 'Saves the answer',
+          'parameters': [
+            {'name': 'text', 'type': 'string', 'required': true},
+            {
+              'name': 'mood',
+              'type': 'enum',
+              'enum_values': ['good', 'bad'],
+            },
+            {'name': 'source', 'type': 'string', 'value': 'app'},
+          ],
+          'expects_response': true,
+          'timeout_seconds': 5,
+        },
+        {
+          'name': 'show',
+          'description': 'Shows the question',
+          'expects_response': false,
+        },
+      ],
+    });
+    expect(requests.single.headers['idempotency-key'], isNotNull);
+  });
 
   test('hangUp ends the session', () async {
     final call = await connect();
@@ -98,7 +162,7 @@ void main() {
     await expectLater(
       connect(
         config: AgentSessionConfig(
-          clientTools: [ClientTool('Bad', (_) => null)],
+          clientTools: [ClientTool('not a name', (_) => null)],
         ),
       ),
       throwsArgumentError,
@@ -110,6 +174,31 @@ void main() {
     startBody.remove('wsUrl');
     await expectLater(connect(), throwsStateError);
     expect(requests.last.url.path, '/v1/agents/agt_1/sessions/ses_1/end');
+  });
+
+  test('reports connecting before the session starts, then joining', () async {
+    final steps = <CallProgress>[];
+    var requestsAtConnecting = -1;
+    await connect(
+      onProgress: (step) {
+        if (step == CallProgress.connecting) {
+          requestsAtConnecting = requests.length;
+        }
+        steps.add(step);
+      },
+    );
+    expect(requestsAtConnecting, 0);
+    expect(steps, [CallProgress.connecting, CallProgress.joiningCall]);
+    room.agentJoins();
+    await Future<void>.delayed(Duration.zero);
+    expect(steps.last, CallProgress.agentJoined);
+  });
+
+  test('a session that fails to start reports only connecting', () async {
+    final steps = <CallProgress>[];
+    room.prepareError = Exception('permission denied');
+    await expectLater(connect(onProgress: steps.add), throwsException);
+    expect(steps, [CallProgress.connecting]);
   });
 
   test('the extension is on client.agents.sessions', () {

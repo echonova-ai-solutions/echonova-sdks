@@ -1,4 +1,4 @@
-"""Agent sessions: a start is never sent twice, and the room token stays out of logs, reprs and errors."""
+"""Agent sessions: a start is repeated with one key, and the room token stays out of logs, reprs and errors."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ from echonova import (
     InvalidRequestError,
     NotFoundError,
     ProtocolError,
-    ServerError,
     types,
 )
 
@@ -62,34 +61,39 @@ def test_start_returns_the_room_details() -> None:
     assert started.request_id == "req-1"
 
 
-# --- Retries: a retried start opens a second session ---------------------------------------------
+# --- Retries: a start carries a key, so a repeat gets the same session ----------------------------
 
 
 @pytest.mark.parametrize("exc", [httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError])
-def test_start_is_never_resent_after_the_request_went_out(exc: type[Exception]) -> None:
-    time = FakeTime()
+def test_start_is_resent_with_its_key_after_the_request_went_out(exc: type[Exception]) -> None:
     recorder = sequence(exc)
+    assert start(make_client(recorder)).token == TOKEN
+    assert len(recorder.requests) == 2
+    assert len({request.headers["idempotency-key"] for request in recorder.requests}) == 1
+
+
+def test_a_start_that_keeps_failing_reports_its_key() -> None:
+    time = FakeTime()
+    recorder = sequence(*[httpx.ReadTimeout] * 3)
     with pytest.raises(APIConnectionError) as info:
-        start(make_client(recorder, time=time, max_retries=5))
-    assert len(recorder.requests) == 1
+        start(make_client(recorder, time=time))
+    assert len(recorder.requests) == 3
     assert info.value.may_have_executed is True
     assert info.value.sent_at == time.start
-    assert "may have run" in str(info.value)
+    assert info.value.idempotency_key == recorder.requests[0].headers["idempotency-key"]
 
 
-def test_start_is_never_resent_after_a_server_error() -> None:
+def test_start_is_resent_after_a_server_error() -> None:
     recorder = sequence(fail(500, "Something went wrong"), fail(504, "Database timed out"))
-    with pytest.raises(ServerError) as info:
-        start(make_client(recorder))
-    assert len(recorder.requests) == 1
-    assert info.value.may_have_executed is None  # unknown: it may have started a session
+    assert start(make_client(recorder)).token == TOKEN
+    assert len(recorder.requests) == 3
 
 
-def test_start_is_never_resent_after_a_malformed_success() -> None:
-    recorder = sequence(ok({**STARTED, "status": None}))
+def test_a_malformed_success_is_resent_once_and_its_token_stays_out_of_the_error() -> None:
+    recorder = sequence(*[ok({**STARTED, "status": None})] * 2)
     with pytest.raises(ProtocolError) as info:
         start(make_client(recorder))
-    assert len(recorder.requests) == 1
+    assert len(recorder.requests) == 2
     assert info.value.may_have_executed is True
     assert info.value.raw_body is None  # the body holds the room token: it is not copied onto the error
 
@@ -111,8 +115,9 @@ def test_start_is_retried_when_live_sessions_are_unavailable() -> None:
 @pytest.mark.parametrize(
     ("message", "status", "error"),
     [
-        ("This agent has reached its call limit. Try again later.", 409, ConcurrencyLimitError),
-        ("This agent has reached its chat limit. Try again later.", 409, ConcurrencyLimitError),
+        ("This agent has reached its call limit for today. Try again tomorrow.", 409, ConcurrencyLimitError),
+        ("variables.customer_name: required", 400, InvalidRequestError),
+        ("This Idempotency-Key was already used for a different request.", 409, InvalidRequestError),
         ("Cannot start a session on an archived agent", 409, InvalidRequestError),
         ("Out of credits. Top up your plan to start a voice session.", 402, InsufficientBalanceError),
         ("Agent not found", 404, NotFoundError),
@@ -136,6 +141,15 @@ def test_a_busy_agent_is_reported_at_once_with_its_retry_after() -> None:
     assert time.sleeps == []
 
 
+def test_list_returns_the_open_sessions() -> None:
+    item = {"id": SESSION_ID, "status": "active", "startedAt": "2026-11-07T10:00:00.000Z", "channel": "voice"}
+    sessions = make_client(sequence(ok([item]))).agents.sessions.list(AGENT_ID)
+    assert [(s.id, s.channel, s.status) for s in sessions] == [(SESSION_ID, "voice", "active")]
+    assert make_client(sequence(ok([]))).agents.sessions.list(AGENT_ID) == []
+    with pytest.raises(ProtocolError):
+        make_client(sequence(*[ok({"items": []})] * 2)).agents.sessions.list(AGENT_ID)
+
+
 def test_get_says_what_the_session_started_with_and_why_it_ended() -> None:
     detail = {**SESSION, "status": "ended", "language": "ar", "variables": {"name": "Sara"}, "endReason": "no_join"}
     session = make_client(sequence(ok(detail))).agents.sessions.get(AGENT_ID, SESSION_ID)
@@ -157,11 +171,10 @@ def test_end_is_a_post_and_is_not_resent_after_a_lost_response() -> None:
     assert info.value.may_have_executed is True  # ending again is safe: an ended session answers 200
 
 
-def test_async_start_is_never_resent_after_the_request_went_out() -> None:
+def test_async_start_is_resent_with_its_key() -> None:
     recorder = sequence(httpx.ReadTimeout)
-    with pytest.raises(APITimeoutError):
-        asyncio.run(start(make_async_client(recorder, max_retries=5)))
-    assert len(recorder.requests) == 1
+    assert asyncio.run(start(make_async_client(recorder))).token == TOKEN
+    assert len({request.headers["idempotency-key"] for request in recorder.requests}) == 1
 
 
 # --- Timeouts and buckets -------------------------------------------------------------------------

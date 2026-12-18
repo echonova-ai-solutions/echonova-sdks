@@ -344,6 +344,7 @@ A workflow has a draft and a published version. Calls run the published version,
 
 - `agents.workflow.get()` returns the draft as a plain dict (`document`, an object in TypeScript, a map in Dart) and its `revision`. An agent with no workflow has `document` `None` and `revision` 0. If the stored draft isn't valid JSON, `document` is empty and the text stays in `raw`.
 - `save_draft(agent_id, document, revision=...)` replaces the draft. Pass the `revision` you read. The SDK sends the document as JSON text, as written; a value JSON can't hold raises `UsageError` and nothing is sent.
+- To try the draft before you publish it, start a session with `agents.sessions.start(agent_id, draft_workflow=True)` (`draftWorkflow`): that session runs the draft.
 - `publish(agent_id, revision=...)` checks the draft and makes it the version new calls run; calls already running keep theirs. A finding with level `error` gives `published` false and changes nothing: the `findings` say what to fix.
 - `discard()` sets the draft back to the published version; with nothing published, the workflow is removed. `remove()` removes the draft, the published version and their history.
 - **The conflict error.** If someone saved the workflow after you read it, `save_draft()` and `publish()` raise `ConflictError` (Dart `ConflictException`): "The workflow was changed elsewhere, reload and try again". Nothing is saved. It is never retried, and an `except InvalidRequestError` still catches it. Read the workflow again, apply your change to the new revision and save again.
@@ -432,7 +433,7 @@ client.close();
 - `update(agent_id, name, ...)` changes the fields you pass; `new_name` (`newName`) renames it. `remove(agent_id, name)` removes it; calls already running keep theirs.
 - Each of these returns the agent's whole list of client tools, as `list()` does.
 
-**Greeting presets** are saved opening lines, one text per language, each with its own key.
+**Greeting presets** are saved opening lines, one text per language. A session start can name one by its key.
 
 - `agents.greeting_presets.put(agent_id, key, texts=...)` creates or replaces one. `{{ variables }}` in the texts are filled at the start of the call. `is_default` uses it when a start names no opening; a new default clears the old one.
 - `remove(agent_id, key)` removes it. A later start that names it fails with `preset_not_found`.

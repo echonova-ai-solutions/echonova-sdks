@@ -88,13 +88,14 @@ Apps that can set headers (server-side, mobile, desktop) just send their `Author
 ## What the proxy does
 
 **Forwards only the EchoNova speech API and agent calls (an allow-list, never an open proxy).**
-- 13 REST routes of Text to Speech, Speech to Text and Sound Cleaning, and the 3 agent session routes (start, get, end), each with its own method. A test checks the list against [`spec/openapi.json`](../spec/openapi.json).
+- 13 REST routes of Text to Speech, Speech to Text and Sound Cleaning, and the 4 agent session routes (start, list, get, end), each with its own method. A test checks the list against [`spec/openapi.json`](../spec/openapi.json).
 - The three job lists (`GET /v1/text-to-speech/jobs`, `/v1/speech-to-text/jobs`, `/v1/sound-cleaning/jobs`) are left out on purpose: every user's calls reach EchoNova with the same key, so a list would show each user everyone's jobs. `jobs.list()` and `find_candidates()` / `findCandidates()` therefore get `404` through the proxy. `generate`, `transcribe` and `clean` still retry safely, with their `Idempotency-Key`. To show a user their jobs, list them from your own records (see the `jobs` store below).
 - The 3 streams: `/v1/text-to-speech/stream`, `/v1/speech-to-text/stream` and the live `/v1/speech-to-text/stream/live`. Only the documented Speech to Text query parameters (`sample_rate`, `language`, `encoding`) are passed on. The live stream gets the same checks as the others: the origin check, single-use stream tokens and the `isActive` / `is_active` re-check.
 - Agent sessions, for voice calls in apps (`client.agents.sessions.connect` in the Flutter package):
   - forwarded only for the agents you list in `ECHONOVA_AGENT_IDS`, none by default;
   - a session is only its starter's to read or end, like a job; anyone else gets the API's `404 Session not found`;
-  - the start body keeps only the fields apps may set (today `channel`), so an app can't pass other settings upstream.
+  - the list of an agent's open sessions (`GET /v1/agents/{agentId}/sessions`, `client.agents.sessions.list`), which lets an app find a session it lost, holds **only the caller's own sessions**. EchoNova answers every open session of the agent, whoever started it, so the proxy reads the answer whole and keeps only the sessions its `jobs` store records as the caller's. A session started elsewhere (the dashboard, another backend) is never listed. If the proxy can't read the answer as a list of sessions, the app gets `502` and nothing of it;
+  - the start body may hold only the fields in `SESSION_START_FIELDS` (language, variables, first message, time limits, client tools). Any other field gets `400`, and so does any variable not listed in `APP_VARIABLES` (none by default) or starting with `secret__`. Set the variables that say who the user is on your backend, from its own sign-in. An app user can send any value in an allowed field, so remove the ones your backend should decide.
 
   Starting a session spends workspace credits and returns a room token, which goes only to the app that started it. Keep the request quota in mind: each start is one call.
 - Widget tickets (`POST /v1/widgets/{publicId}/tickets`) are left out on purpose. Your backend mints them directly for a visitor.
@@ -121,7 +122,7 @@ Apps that can set headers (server-side, mobile, desktop) just send their `Author
 
 **Streams everything.**
 - Request bodies go upstream as they arrive, so a 150 MiB upload never sits in memory. The tests send 150 MiB and check both chunked transfer and memory use. Uploads larger than `PROXY_MAX_UPLOAD_BYTES` (160 MiB by default) are refused with `413`.
-- Responses stream back with EchoNova's status code. The exceptions are small JSON bodies read whole (up to 8 MiB): the answer to a job-creating call, so that its job is recorded before the app can ask for it. If EchoNova's answer is cut off midway, the proxy drops the app's connection, so a partial download can never look complete.
+- Responses stream back with EchoNova's status code. The exceptions are small JSON bodies read whole (up to 8 MiB): the answer to a job-creating call, so that its job is recorded before the app can ask for it, and an agent's session list, so that only the caller's sessions are relayed. If EchoNova's answer is cut off midway, the proxy drops the app's connection, so a partial download can never look complete.
 - Upstream timeouts: 10 s to connect, 600 s to read. **Synchronous calls (`…/sync`, Sound Cleaning) can take several minutes on long audio.** Make sure your load balancer and your app's HTTP client allow that, or use the async job routes for long files.
 
 **Relays WebSockets faithfully.**
@@ -152,7 +153,7 @@ Errors the proxy produces itself use the EchoNova error shape, `{"data": null, "
 | 429 | `Too many requests` + `Retry-After` | the user's per-minute quota |
 | 429 | `Too many concurrent streams` | the user's (or the proxy's) stream cap |
 | 500 | `Internal server error` | a hook threw; details stay in the server log |
-| 502 | `Bad gateway: …` | EchoNova's connection failed after the request was sent, or it answered with a redirect |
+| 502 | `Bad gateway: …` | EchoNova's connection failed after the request was sent, it answered with a redirect, or its session list wasn't a list of sessions |
 | 503 | `The EchoNova API is temporarily unavailable. Try again.` | the proxy couldn't connect, so nothing was sent and a retry is safe |
 | 504 | `Gateway timeout: …` | no answer within the read timeout |
 
@@ -178,7 +179,7 @@ If you upgrade a proxy built from an earlier version of these examples:
 | `PROXY_MAX_STREAMS_PER_USER` | `2` | Demo quota: concurrent streams per user. |
 | `PROXY_MAX_STREAMS_TOTAL` | `10` | Demo quota: concurrent streams for the whole proxy, TTS and STT together. |
 | `PROXY_MAX_UPLOAD_BYTES` | `167772160` (160 MiB) | Largest request body accepted. |
-| `ECHONOVA_AGENT_IDS` | none | Comma-separated agent IDs whose sessions apps may start, read and end. Without it, the agent session routes answer `404`. |
+| `ECHONOVA_AGENT_IDS` | none | Comma-separated agent IDs whose sessions apps may start, list, read and end. Without it, the agent session routes answer `404`. |
 | `HOST`, `PORT` | `127.0.0.1`, `8080` | Where the proxy listens. Use `HOST=0.0.0.0` in a container. |
 
 ## Security checklist

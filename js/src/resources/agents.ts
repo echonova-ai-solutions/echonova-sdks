@@ -10,8 +10,8 @@ import { OPS } from '../core/operations.js';
 import type { PagePromise } from '../core/pagination.js';
 import type { Agent, AgentComparison, AgentSummary } from '../types/agent-models.js';
 import type { CreateAgentParams, DuplicateAgentParams, ListAgentsParams, UpdateAgentParams } from '../types/agent-params.js';
-import type { AgentSessionDetail, StartedAgentSession } from '../types/models.js';
-import type { IdempotentRequestOptions, RequestOptions, StartSessionParams } from '../types/params.js';
+import type { ActiveAgentSession, AgentSessionDetail, StartedAgentSession } from '../types/models.js';
+import type { IdempotentRequestOptions, ListSessionsParams, RequestOptions, StartSessionParams } from '../types/params.js';
 import { AgentConversations, AgentTestRuns } from './agent-conversations.js';
 import { AgentKnowledge } from './agent-knowledge.js';
 import { AgentClientTools, AgentGreetingPresets, AgentVariablesResource, AgentWidget } from './agent-settings.js';
@@ -20,6 +20,7 @@ import { AgentWorkflow } from './agent-workflow.js';
 import { agentIdOf, APIResource, compact, listOf, model, type AgentRef, type ClientContext } from './resource.js';
 
 const parseDetail = model<AgentSessionDetail>('AgentSession', ['id', 'status']);
+const parseActive = model<ActiveAgentSession>('ActiveAgentSession', ['id', 'status']);
 const parseStarted = model<StartedAgentSession>('StartedAgentSession', ['id', 'status', 'token']);
 const parseAgent = model<Agent>('Agent', ['id']);
 const parseSummary = model<AgentSummary>('AgentSummary', ['id']);
@@ -73,14 +74,46 @@ export class AgentSessions extends APIResource {
    *
    * The token is sent only in this response: hand it to the client that joins
    * and keep it out of logs. Uses workspace credits; the agent's own chat and
-   * call limits apply. Because a second start would open a second session, the
-   * SDK never resends a start whose response was lost: the error then has
-   * `mayHaveExecuted: true`, and `get()` or the agent's history shows whether it opened.
+   * call limits apply.
+   *
+   * Every call sends an `Idempotency-Key`, so it is retried safely after a lost
+   * response or a server error: the API answers a repeat with the same session
+   * and token. Pass your own `idempotencyKey` to repeat a start yourself, within
+   * 10 minutes; after that it starts a new session. A busy agent throws
+   * `ConcurrencyLimitError` and isn't retried: try again after its `retryAfter`.
    */
-  start(agentId: AgentRef, params: StartSessionParams = {}, options?: RequestOptions): APIPromise<StartedAgentSession> {
-    return this._request(
+  start(agentId: AgentRef, params: StartSessionParams = {}, options?: IdempotentRequestOptions): APIPromise<StartedAgentSession> {
+    const json = compact({
+      channel: params.channel,
+      language: params.language,
+      variables: params.variables,
+      first_message: params.firstMessage,
+      idle_timeout_seconds: params.idleTimeoutSeconds,
+      max_pause_seconds: params.maxPauseSeconds,
+      client_tools: params.clientTools,
+      call_type: params.callType,
+      draft_workflow: params.draftWorkflow,
+    });
+    return this._idempotent(
       OPS.agentSessionsStart,
-      { path: { agentId }, json: compact({ channel: params.channel }), parse: (data, meta) => hideToken(parseStarted(data, meta)) },
+      { path: { agentId }, json, parse: (data, meta) => hideToken(parseStarted(data, meta)) },
+      options,
+    );
+  }
+
+  /**
+   * The agent's open sessions, newest first: end the ones you no longer use. Only
+   * sessions started through the API or the portal; phone calls and website widgets
+   * aren't listed.
+   */
+  list(agentId: AgentRef, params: ListSessionsParams = {}, options?: RequestOptions): APIPromise<ActiveAgentSession[]> {
+    return this._request(
+      OPS.agentSessionsList,
+      {
+        path: { agentId },
+        query: { status: params.status ?? 'active' },
+        parse: listOf('ActiveAgentSession', parseActive),
+      },
       options,
     );
   }

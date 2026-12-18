@@ -301,6 +301,10 @@ def test_widget_ticket_is_kept_out_of_repr() -> None:
     assert operations.WIDGETS_CREATE_TICKET.secret_response
 
 
+def test_active_sessions_are_documented() -> None:
+    assert_covers(types.ActiveAgentSession, data_schema("/v1/agents/{agentId}/sessions", "GET")["items"])
+
+
 def test_started_session_token_is_kept_out_of_repr() -> None:
     data = {
         "id": "6651a1b2c3d4e5f6a7b8c9d0",

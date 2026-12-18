@@ -723,16 +723,25 @@
           "python": "ttl_seconds",
           "ts": "ttlSeconds",
           "dart": "ttlSeconds"
+        },
+        {
+          "api": "variables",
+          "in": "json",
+          "required": false,
+          "python": "variables",
+          "ts": "variables",
+          "dart": "variables"
+        },
+        {
+          "api": "first_message",
+          "in": "json",
+          "required": false,
+          "python": "first_message",
+          "ts": "firstMessage",
+          "dart": "firstMessage"
         }
       ],
-      "idempotency_key": false,
-      "deferred": {
-        "params": [
-          "first_message",
-          "variables"
-        ],
-        "reason": "Comes in a later release, with the session start options."
-      }
+      "idempotency_key": false
     },
     "V1AgentsController_listAgents": {
       "method": "GET",
@@ -2199,34 +2208,115 @@
           "dart": "agentId"
         },
         {
+          "api": "Idempotency-Key",
+          "in": "header",
+          "required": false,
+          "python": "idempotency_key",
+          "ts": "idempotencyKey",
+          "dart": "RequestOptions.idempotencyKey"
+        },
+        {
           "api": "channel",
           "in": "json",
           "required": false,
           "python": "channel",
           "ts": "channel",
           "dart": "channel"
+        },
+        {
+          "api": "language",
+          "in": "json",
+          "required": false,
+          "python": "language",
+          "ts": "language",
+          "dart": "language"
+        },
+        {
+          "api": "variables",
+          "in": "json",
+          "required": false,
+          "python": "variables",
+          "ts": "variables",
+          "dart": "variables"
+        },
+        {
+          "api": "first_message",
+          "in": "json",
+          "required": false,
+          "python": "first_message",
+          "ts": "firstMessage",
+          "dart": "firstMessage"
+        },
+        {
+          "api": "idle_timeout_seconds",
+          "in": "json",
+          "required": false,
+          "python": "idle_timeout_seconds",
+          "ts": "idleTimeoutSeconds",
+          "dart": "idleTimeoutSeconds"
+        },
+        {
+          "api": "max_pause_seconds",
+          "in": "json",
+          "required": false,
+          "python": "max_pause_seconds",
+          "ts": "maxPauseSeconds",
+          "dart": "maxPauseSeconds"
+        },
+        {
+          "api": "client_tools",
+          "in": "json",
+          "required": false,
+          "python": "client_tools",
+          "ts": "clientTools",
+          "dart": "clientTools"
+        },
+        {
+          "api": "call_type",
+          "in": "json",
+          "required": false,
+          "python": "call_type",
+          "ts": "callType",
+          "dart": "callType"
+        },
+        {
+          "api": "draft_workflow",
+          "in": "json",
+          "required": false,
+          "python": "draft_workflow",
+          "ts": "draftWorkflow",
+          "dart": "draftWorkflow"
         }
       ],
-      "idempotency_key": false,
-      "deferred": {
-        "params": [
-          "Idempotency-Key",
-          "call_type",
-          "client_tools",
-          "draft_workflow",
-          "first_message",
-          "idle_timeout_seconds",
-          "language",
-          "max_pause_seconds",
-          "variables"
-        ],
-        "reason": "Comes in a later release, with the safe session start."
-      }
+      "idempotency_key": true
     },
     "V1AgentSessionsController_listSessions": {
       "method": "GET",
       "path": "/v1/agents/{agentId}/sessions",
-      "excluded": "Comes in a later release, with the safe session start."
+      "sdk": {
+        "python": "agents.sessions.list",
+        "ts": "agents.sessions.list",
+        "dart": "agents.sessions.list"
+      },
+      "params": [
+        {
+          "api": "agentId",
+          "in": "path",
+          "required": true,
+          "python": "agent_id",
+          "ts": "agentId",
+          "dart": "agentId"
+        },
+        {
+          "api": "status",
+          "in": "query",
+          "required": true,
+          "python": "status",
+          "ts": "status",
+          "dart": "status"
+        }
+      ],
+      "idempotency_key": false
     },
     "V1AgentSessionsController_getSession": {
       "method": "GET",

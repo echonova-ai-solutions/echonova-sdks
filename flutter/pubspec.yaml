@@ -19,7 +19,7 @@ environment:
   flutter: ">=3.38.0"
 
 dependencies:
-  echonova_ai: ^0.1.0
+  echonova_ai: ^0.2.0
   flutter:
     sdk: flutter
   livekit_client: ^2.15.0

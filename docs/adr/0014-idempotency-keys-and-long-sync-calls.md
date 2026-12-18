@@ -6,7 +6,9 @@ Date: 2026-11-17
 
 Accepted. Amends [ADR 0004](0004-retries-and-idempotency.md) for the operations that accept an `Idempotency-Key`.
 
-*Amended 2026-12-16:* the published spec now documents an `Idempotency-Key` on asynchronous job creation too (`POST /v1/text-to-speech`, `POST /v1/speech-to-text`). Both `jobs.create` calls send a key, use the `POST_IDEMPOTENT` column and wait out a `409` in progress like the calls above; they never answer `202`. Agent sessions still take no key.
+*Amended 2026-12-16:* the published spec now documents an `Idempotency-Key` on asynchronous job creation too (`POST /v1/text-to-speech`, `POST /v1/speech-to-text`). Both `jobs.create` calls send a key, use the `POST_IDEMPOTENT` column and wait out a `409` in progress like the calls above; they never answer `202`.
+
+*Amended 2026-12-17:* starting an agent session (`POST /v1/agents/{agentId}/sessions`) accepts a key too. `agents.sessions.start` sends one, uses the `POST_IDEMPOTENT` column and waits out a `409` in progress; it never answers `202`. The API keeps a session start's key for 10 minutes, not 24 hours, because the stored answer holds the room token. A busy agent answers `429` with `Retry-After: 30`: as SDK policy that is a `ConcurrencyLimitError` and is not retried, because a person is waiting for the call to start.
 
 ## Context
 
@@ -28,7 +30,7 @@ For each operation whose spec accepts `Idempotency-Key` (`spec/mapping.json` mar
 
 Errors raised by these calls expose the key (`idempotency_key` / `idempotencyKey`), so a caller can send the request again later with the same key and get the first result, without a second charge.
 
-Asynchronous job creation (`POST /v1/text-to-speech`, `POST /v1/speech-to-text`) and agent sessions don't accept a key. ADR 0004 still applies to them unchanged. (Job creation accepts one since 2026-12-16: see the amendment under Status.)
+Asynchronous job creation (`POST /v1/text-to-speech`, `POST /v1/speech-to-text`) and agent sessions don't accept a key. ADR 0004 still applies to them unchanged. (Both accept one now: see the amendments under Status.)
 
 ### A retry column for idempotent POSTs
 

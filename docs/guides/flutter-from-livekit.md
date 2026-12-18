@@ -79,7 +79,7 @@ The SDK accepts these messages only from the agent. A text stream from anyone el
 
 ## 4. Client tools
 
-Before, the app registered the `echonova.client_tool` RPC method, read `call_id` and `arguments` from the payload, and sent an answer back. Now each tool is a `ClientTool` with its name, as it is defined on the agent in the dashboard:
+Before, the app registered the `echonova.client_tool` RPC method, read `call_id` and `arguments` from the payload, and sent an answer back. Now each tool is a `ClientTool` with its name, as it is defined on the agent in the dashboard. A `ClientTool` with a `description` (and its `parameters` and `timeout`) is defined by the app instead: `connect` sends it when the call starts.
 
 <!-- snippet: skip (needs Flutter) -->
 ```dart
@@ -152,6 +152,75 @@ For a call that `connect` started, `hangUp` leaves the room and ends the session
 
 See [Errors](errors.md) for the whole list.
 
+## 8. Settings when the call starts
+
+`AgentSessionConfig` sets what the call starts with. What you leave out keeps the agent's own setting:
+
+<!-- snippet: skip (needs Flutter) -->
+```dart
+final call = await client.agents.sessions.connect(
+  agentId,
+  config: AgentSessionConfig(
+    language: 'ar',
+    variables: {'candidate_name': 'Sara'}, // for the agent's {{ candidate_name }}
+    firstMessage: const FirstMessage.preset('new_conversation'), // or .text('...') or .none()
+    idleTimeout: const Duration(minutes: 2),
+    maxPause: const Duration(minutes: 10),
+  ),
+);
+```
+
+- A preset the agent doesn't have is refused with a `400` (`InvalidRequestException`).
+- Set the variables that say who the user is on your backend, not in the app. The proxy examples refuse variables from the app unless you list them in `APP_VARIABLES`, and always refuse names that start with `secret__`.
+- With `AgentCall.join`, your backend sets these when it starts the session.
+
+## 9. Show progress while the call starts
+
+Pass `onProgress` to show where the call is: `connecting`, `joiningCall`, `agentJoined`, then `agentReady`. Each step comes once, in order, also after `connect` returns:
+
+<!-- snippet: skip (needs Flutter) -->
+```dart
+final call = await client.agents.sessions.connect(
+  agentId,
+  onProgress: (step) => setState(() => status = step),
+);
+```
+
+The `AgentJoined` event on `call.events` marks the same moment as `agentJoined`.
+
+## 10. Safe start, and finding a lost session
+
+- `connect` sends an idempotency key with the start. When a response is lost and the SDK sends the start again, the API answers with the same session, so a retry never opens a second call.
+- If the app lost a session (it crashed, or the user switched phones), `client.agents.sessions.list(agentId)` returns the agent's open sessions. Through the proxy examples, it returns only the signed-in user's own. End the ones you no longer use with `client.agents.sessions.end(agentId, sessionId)`.
+
+## 11. Pause and resume
+
+<!-- snippet: skip (needs Flutter) -->
+```dart
+await call.pause(); // the agent stops talking and listening, and the microphone turns off
+await call.resume(); // the microphone is what it was, and the agent welcomes the user back
+```
+
+- `call.isPaused` says which it is. The `Paused` event has `maxPauseSeconds`, the longest pause allowed.
+- A longer pause ends the call with `CallEnded` reason `pauseTimeout`. Paused time counts as call time.
+- Both calls throw `PauseException` when the agent refuses; `disabled` is true when the session doesn't allow pausing.
+
+**After a longer break.** The call has ended, so start a new one where the user left off. Your app already knows which questions are answered (your `save_answer` tool stores them). Start the new call with the next question in a variable, and an opening made for coming back:
+
+<!-- snippet: skip (needs Flutter) -->
+```dart
+final call = await client.agents.sessions.connect(
+  agentId,
+  config: AgentSessionConfig(
+    variables: {'next_question_id': answers.nextUnansweredId()},
+    firstMessage: const FirstMessage.preset('resume_conversation'),
+    clientTools: interviewTools,
+  ),
+);
+```
+
+The agent's instructions decide what it does with `{{ next_question_id }}`, so no question is asked twice.
+
 ## Checklist
 
 - [ ] `livekit_client` and `flutter_webrtc` are gone from the app, unless it uses them elsewhere.
@@ -159,3 +228,4 @@ See [Errors](errors.md) for the whole list.
 - [ ] No `Room`, `registerRpcMethod` or text stream handler of yours is left for agent calls.
 - [ ] Every client tool the agent calls is a `ClientTool` or a `ClientTool.event`.
 - [ ] The call screen handles `CallEnded` and closes on it.
+- [ ] Variables that say who the user is are set on your backend.

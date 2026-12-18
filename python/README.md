@@ -262,16 +262,24 @@ def send_to_your_client(ws_url: str | None, token: str) -> None: ...  # your app
 client = EchoNova()
 agent_id = "..."  # your agent's ID
 
-session = client.agents.sessions.start(agent_id, channel="voice")  # or "chat"
+session = client.agents.sessions.start(
+    agent_id,
+    channel="voice",  # or "chat"
+    language="ar",
+    variables={"name": "Sara"},  # for the agent's {{ name }}
+    first_message={"type": "text", "text": "Welcome back {{ name }}"},
+)
 send_to_your_client(session.ws_url, session.token)  # only the client that joins the room
 
 status = client.agents.sessions.get(agent_id, session.id).status  # active, ended, failed, out_of_credits
 client.agents.sessions.end(agent_id, session.id)  # ending one that already ended is fine
+for open_session in client.agents.sessions.list(agent_id):
+    print(open_session.id, open_session.started_at)  # end the ones you no longer use
 ```
 
 The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `repr()`; `to_dict()` and `.raw` include it. A chat session's first agent message is in `session.greeting`.
 
-`start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response raises an error with `may_have_executed=True`. A busy agent raises `ConcurrencyLimitError` at once; `retry_after` says when to try again.
+Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent raises `ConcurrencyLimitError` at once; `retry_after` says when to try again. `start()` also takes time limits, `client_tools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
 ## Manage agents
 
@@ -315,7 +323,6 @@ client = echonova.EchoNova()
 text = "أهلاً بك في إيكونوڤا"
 voice_id = "..."  # a voice ID from client.text_to_speech.voices.list()
 key = str(uuid.uuid4())  # optional: your own key, kept with the request, to retry it after a restart
-agent_id = "..."  # your agent's ID
 
 try:
     client.text_to_speech.generate(text, voice_id=voice_id, idempotency_key=key)
@@ -329,19 +336,13 @@ except (echonova.APIConnectionError, echonova.RequestInProgressError) as e:
     ...  # retried already; send it again later with idempotency_key=e.idempotency_key
 except echonova.APIStatusError as e:
     print(e.status_code, e.error_message, e.request_id)
-
-try:
-    session = client.agents.sessions.start(agent_id)  # takes no key
-except echonova.APIConnectionError as e:
-    if e.may_have_executed is not False:  # True or None (unknown): a session may have started
-        ...  # don't start another blindly: a second session would run alongside the first
 ```
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff.
 
-`text_to_speech.generate`, `speech_to_text.transcribe`, `sound_cleaning.clean`, both `jobs.create`, `agents.create`, `agents.duplicate`, `tools.create_webhook` and `tools.create_openapi` send an `Idempotency-Key`: a new one for each call (or yours, from `idempotency_key=`), the same on every retry of that call. Within 24 hours, the API answers a repeated key with the first result and charges once, so the SDK also retries these calls after a lost response or a `500`, `502`, `503` or `504`. Their errors carry `idempotency_key`: sending the call again with it, from any process, returns the first result without a second charge. `RequestInProgressError` (`409`) means the first request with the key was still running when `wait_timeout` ran out ([Long synchronous calls](#long-synchronous-calls)): send it again later with the same key. A key already used for a different request raises `InvalidRequestError` (`409`), and is never retried.
+`text_to_speech.generate`, `speech_to_text.transcribe`, `sound_cleaning.clean`, both `jobs.create`, `agents.sessions.start`, `agents.create`, `agents.duplicate`, `tools.create_webhook` and `tools.create_openapi` send an `Idempotency-Key`: a new one for each call (or yours, from `idempotency_key=`), the same on every retry of that call. Within 24 hours, the API answers a repeated key with the first result and charges once, so the SDK also retries these calls after a lost response or a `500`, `502`, `503` or `504`. Their errors carry `idempotency_key`: sending the call again with it, from any process, returns the first result without a second charge. `RequestInProgressError` (`409`) means the first request with the key was still running when `wait_timeout` ran out ([Long synchronous calls](#long-synchronous-calls)): send it again later with the same key. A key already used for a different request raises `InvalidRequestError` (`409`), and is never retried.
 
-`agents.sessions.start` takes no key, so the SDK **never resends a start that may already have run**: a second attempt would open a second session. Its errors carry `may_have_executed=True` and `sent_at`.
+For `agents.sessions.start` the key counts for 10 minutes: after that it starts a new session.
 
 Agent-management changes that send no key, such as `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls (`agents.workflow.save_draft`, `agents.knowledge.set_rag`, ...), are never sent again after a lost response; their errors carry `may_have_executed` and `sent_at`. `DELETE` calls such as `agents.client_tools.remove` are retried, so a retry can raise `NotFoundError` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries).
 

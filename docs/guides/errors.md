@@ -157,8 +157,8 @@ try {
 
 Most EchoNova `POST` requests are paid: they synthesize, transcribe or clean audio. What the SDK may retry depends on whether the API can recognise a repeat:
 
-- **These calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text), `clean` (Sound Cleaning), creating a job (`jobs.create`), creating or copying an agent (`agents.create`, `agents.duplicate`) and creating a workspace tool (`tools.create_webhook`, `tools.create_openapi`; `createWebhook` and `createOpenApi` in TypeScript and Dart) send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
-- **Other `POST` requests don't**, such as starting or ending an agent session, or minting a widget ticket. The SDK retries them only when the first attempt can't have run.
+- **These calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text), `clean` (Sound Cleaning), creating a job (`jobs.create`), starting an agent session, creating or copying an agent (`agents.create`, `agents.duplicate`) and creating a workspace tool (`tools.create_webhook`, `tools.create_openapi`; `createWebhook` and `createOpenApi` in TypeScript and Dart) send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
+- **Other `POST` requests don't**, such as ending an agent session or minting a widget ticket. The SDK retries them only when the first attempt can't have run.
 - **Agent-management changes without a key are not sent again after a lost response either**: `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls such as `agents.workflow.save_draft`. Their errors carry `may_have_executed` (`mayHaveExecuted`). `DELETE` calls such as `agents.client_tools.remove` are retried, so a retry can raise `NotFoundError` although the first try succeeded. See [Managing agents](agent-management.md#retries).
 - **`PUT` and `PATCH` requests are treated like a `POST` without a key**, such as changing an agent or saving its workflow draft: the "Other `POST`" column of the table applies to them.
 
@@ -347,7 +347,7 @@ client.close();
 
 - **Speech to Text** (`transcribe`, `jobs.create`): `speech_to_text.jobs.find_candidates(sent_at)` matches on time only. Compare the candidates' duration and language with what you sent.
 - **Sound Cleaning** (`clean`): list `sound_cleaning.jobs.list()` and look at the newest jobs' file name and creation time.
-- **Agent sessions** (`agents.sessions.start`): never sent twice, because a second start would open a second session. See [Agents and widgets](agents-and-widgets.md).
+- **Agent sessions** (`agents.sessions.start`): `agents.sessions.list()` shows the open ones. See [Agents and widgets](agents-and-widgets.md).
 - **Streams:** a synthesis that was sent but not started is never resent, because it may already have been charged. Its error says whether it was (`charge_state`, or `chargeStateOf()`). See [Streaming](streaming.md).
 
 ## Rate limits and `Retry-After`

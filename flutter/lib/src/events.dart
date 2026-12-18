@@ -78,6 +78,38 @@ enum CallEndReason {
   }
 }
 
+/// Thrown by `AgentCall.pause` and `AgentCall.resume` when the agent didn't do
+/// it. The call goes on as it was.
+class PauseException implements Exception {
+  /// Internal: the SDK creates it.
+  const PauseException(this.message, {this.disabled = false});
+
+  /// What went wrong.
+  final String message;
+
+  /// Whether the session doesn't allow pausing (its longest pause is 0).
+  final bool disabled;
+
+  @override
+  String toString() => 'PauseException: $message';
+}
+
+/// How far a call has got while it starts, in order. `connect` reports
+/// every step; `AgentCall.join` starts at [joiningCall].
+enum CallProgress {
+  /// `connect` was called: opening the microphone and starting the session.
+  connecting,
+
+  /// The session exists; joining its call.
+  joiningCall,
+
+  /// The agent entered the call.
+  agentJoined,
+
+  /// The agent is ready and about to speak (the same moment as [AgentReady]).
+  agentReady,
+}
+
 /// An event of a call. Switch over the subclasses; new subclasses may be
 /// added in minor releases, so keep a default branch.
 @immutable
@@ -152,6 +184,15 @@ final class AgentStateChanged extends CallEvent {
 
   @override
   String toString() => 'AgentStateChanged($state)';
+}
+
+/// The agent entered the call. It comes once, before [AgentReady].
+final class AgentJoined extends CallEvent {
+  /// Internal: the SDK creates it.
+  const AgentJoined(super.at);
+
+  @override
+  String toString() => 'AgentJoined()';
 }
 
 /// The agent joined and its session started, before the greeting.

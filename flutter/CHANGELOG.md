@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.2 (unreleased)
+
+Needs `echonova_ai` 0.2.0.
+
+- A `ClientTool` with a `description` is defined by the app for the call: `connect` sends it, with its `parameters` and `timeout`.
+- `AgentSessionConfig` sets the language, variables, first message, idle timeout and longest pause of a call that `connect` starts.
+- Start-up progress: `connect(onProgress:)` and `AgentCall.join(onProgress:)` report `CallProgress.connecting`, `joiningCall`, `agentJoined` and `agentReady`, once each and in order. An error the callback throws is only logged. The `AgentJoined` event comes once when the agent enters the call, before `AgentReady`.
+- `pause()` and `resume()`, with the microphone off in between.
+
 ## 0.0.1 (unreleased)
 
 First release, for voice calls with agents on Android and iOS.

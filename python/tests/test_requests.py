@@ -27,6 +27,13 @@ JOB = {
     "token": "room-token",
 }
 AGENT_ID = "6650a1b2c3d4e5f6a7b8c9d0"
+CLIENT_TOOL: types.ClientTool = {
+    "name": "open_cart",
+    "description": "Opens the cart screen in the app",
+    "parameters": [{"name": "cart_id", "type": "string", "required": True}],
+    "expects_response": True,
+    "timeout_seconds": 10,
+}
 
 
 def respond(request: httpx.Request) -> httpx.Response:
@@ -38,7 +45,7 @@ def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="1\n00:00:00,000 --> 00:00:01,000\nhello\n", headers={"X-Request-Id": "r"})
     if request.method == "GET" and path.endswith(("/jobs", "/voices", "/v1/agents")):
         return httpx.Response(200, json=envelope_body({"items": [], "total": 0}))
-    if request.method == "GET" and path.endswith(("/transcript", "/test-runs", "/knowledge")):
+    if request.method == "GET" and path.endswith(("/sessions", "/transcript", "/test-runs", "/knowledge")):
         return httpx.Response(200, json=envelope_body([]))
     if request.method == "GET" and path in ("/v1/tools", "/v1/secrets", "/v1/auth-connections", "/v1/agent-voices"):
         return httpx.Response(200, json=envelope_body({"items": [], "total": 0}))
@@ -294,6 +301,19 @@ CASES = [
         result=types.WidgetTicket,
     ),
     Case(
+        "widgets.create_ticket with session values",
+        lambda c: c.widgets.create_ticket(
+            "wdg_abc", variables={"name": "Sara", "secret__crm": "t"}, first_message={"type": "preset", "key": "resume"}
+        ),
+        "POST",
+        "/v1/widgets/wdg_abc/tickets",
+        json={
+            "variables": {"name": "Sara", "secret__crm": "t"},
+            "first_message": {"type": "preset", "key": "resume"},
+        },
+        result=types.WidgetTicket,
+    ),
+    Case(
         "widgets.create_ticket empty",
         lambda c: c.widgets.create_ticket("wdg_abc"),
         "POST",
@@ -316,18 +336,56 @@ CASES = [
         json={},  # the body is required; an omitted channel is voice
     ),
     Case(
+        "agents.sessions.start every field",
+        lambda c: c.agents.sessions.start(
+            AGENT_ID,
+            channel="voice",
+            language="ar",
+            variables={"name": "Sara", "visits": 3, "vip": False},
+            first_message={"type": "text", "text": "Welcome back {{ name }}"},
+            idle_timeout_seconds=120,
+            max_pause_seconds=0,
+            client_tools=[CLIENT_TOOL],
+            call_type="avatar",
+            draft_workflow=False,
+            idempotency_key="start-1",
+        ),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/sessions",
+        json={
+            "channel": "voice",
+            "language": "ar",
+            "variables": {"name": "Sara", "visits": 3, "vip": False},
+            "first_message": {"type": "text", "text": "Welcome back {{ name }}"},
+            "idle_timeout_seconds": 120,
+            "max_pause_seconds": 0,
+            "client_tools": [CLIENT_TOOL],
+            "call_type": "avatar",
+            "draft_workflow": False,
+        },
+        result=types.StartedAgentSession,
+    ),
+    Case(
+        "agents.sessions.list",
+        lambda c: c.agents.sessions.list(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/sessions",
+        query={"status": "active"},
+        result=list,
+    ),
+    Case(
         "agents.sessions.get",
         lambda c: c.agents.sessions.get(AGENT_ID, JOB_ID),
         "GET",
         f"/v1/agents/{AGENT_ID}/sessions/{JOB_ID}",
-        result=types.AgentSession,
+        result=types.AgentSessionDetail,
     ),
     Case(
         "agents.sessions.end",
         lambda c: c.agents.sessions.end(AGENT_ID, JOB_ID),
         "POST",
         f"/v1/agents/{AGENT_ID}/sessions/{JOB_ID}/end",
-        result=types.AgentSession,
+        result=types.AgentSessionDetail,
     ),
     Case(
         "agents.list",

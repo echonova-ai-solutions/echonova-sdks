@@ -17,6 +17,8 @@
 import { header, type HeadersLike } from './core/envelope.js';
 import { parseFloatStrict, roundHalfEven, strip } from './core/text.js';
 import { WebhookVerificationError } from './errors.js';
+import type { Message } from './types/agent-models.js';
+import type { AgentSessionEndReason } from './types/models.js';
 
 export const DEFAULT_TOLERANCE_SECONDS = 300;
 export const EVENT_HEADER = 'X-Webhook-Event';
@@ -95,6 +97,62 @@ export interface SpendingExhausted {
   readonly dedupeKey: string;
 }
 
+/** A session with an agent ended, whoever ended it. Sent once per session. */
+export interface AgentSessionEnded {
+  readonly type: 'session.ended';
+  readonly event: 'session.ended';
+  /** Also the conversation ID. */
+  readonly sessionId: string;
+  readonly agentId: string;
+  /** Such as `web_voice`; null when it isn't known. */
+  readonly channel: string | null;
+  /** ISO 8601 date-time. */
+  readonly startedAt: string | null;
+  /** ISO 8601 date-time. */
+  readonly endedAt: string | null;
+  readonly durationSeconds: number | null;
+  /** As `endReason` in `agents.sessions.get()`. Expect values added later. */
+  readonly closeReason: AgentSessionEndReason;
+  readonly recordingAvailable: boolean;
+  /** The `webhook-timestamp` value (Unix seconds). */
+  readonly timestamp: number;
+  readonly raw: Raw;
+  readonly webhookId: string;
+  readonly dedupeKey: string;
+}
+
+/** The transcript of an ended session is complete. Not sent when nobody spoke. */
+export interface AgentTranscriptReady {
+  readonly type: 'session.transcript_ready';
+  readonly event: 'session.transcript_ready';
+  readonly sessionId: string;
+  readonly agentId: string;
+  readonly channel: string | null;
+  /** An API address, returned in pages: send your API key with it. */
+  readonly transcriptUrl: string;
+  /**
+   * The messages `agents.conversations.transcript` returns. `null` when the body has none: it is
+   * sent only when the transcript's JSON is at most 256 KiB, so read `transcriptUrl` then.
+   */
+  readonly transcript: Message[] | null;
+  readonly recordingAvailable: boolean;
+  readonly timestamp: number;
+  readonly raw: Raw;
+  readonly webhookId: string;
+  readonly dedupeKey: string;
+}
+
+/** Someone pressed "Send test event" in the portal. Answer it with a 2xx and do nothing else. */
+export interface WebhookTest {
+  readonly type: 'webhook.test';
+  readonly event: 'webhook.test';
+  readonly message: string | null;
+  readonly timestamp: number;
+  readonly raw: Raw;
+  readonly webhookId: string;
+  readonly dedupeKey: string;
+}
+
 /** An event this SDK version doesn't know yet. The signature was valid. */
 export interface UnknownEvent {
   readonly type: 'unknown';
@@ -107,7 +165,15 @@ export interface UnknownEvent {
 }
 
 /** Narrow with `event.type`. */
-export type WebhookEvent = JobCompleted | JobFailed | SpendingWarning | SpendingExhausted | UnknownEvent;
+export type WebhookEvent =
+  | JobCompleted
+  | JobFailed
+  | SpendingWarning
+  | SpendingExhausted
+  | AgentSessionEnded
+  | AgentTranscriptReady
+  | WebhookTest
+  | UnknownEvent;
 
 export type WebhookPayload = string | Uint8Array | ArrayBuffer;
 
@@ -343,12 +409,61 @@ function parseEvent(name: string, data: unknown, timestamp: number, webhookId: s
         dedupeKey: webhookId,
       });
     }
+    case 'session.ended': {
+      const fields = eventData(raw, name);
+      return Object.freeze({
+        type: 'session.ended',
+        event: 'session.ended',
+        sessionId: requiredStr(fields, 'session_id'),
+        agentId: requiredStr(fields, 'agent_id'),
+        channel: str(fields['channel']),
+        startedAt: str(fields['started_at']),
+        endedAt: str(fields['ended_at']),
+        durationSeconds: num(fields['duration_seconds']),
+        closeReason: requiredStr(fields, 'close_reason'),
+        recordingAvailable: fields['recording_available'] === true,
+        timestamp,
+        raw,
+        webhookId,
+        dedupeKey: webhookId,
+      });
+    }
+    case 'session.transcript_ready': {
+      const fields = eventData(raw, name);
+      return Object.freeze({
+        type: 'session.transcript_ready',
+        event: 'session.transcript_ready',
+        sessionId: requiredStr(fields, 'session_id'),
+        agentId: requiredStr(fields, 'agent_id'),
+        channel: str(fields['channel']),
+        transcriptUrl: requiredStr(fields, 'transcript_url'),
+        transcript: transcriptOf(fields['transcript']),
+        recordingAvailable: fields['recording_available'] === true,
+        timestamp,
+        raw,
+        webhookId,
+        dedupeKey: webhookId,
+      });
+    }
+    case 'webhook.test': {
+      const message = str(eventData(raw, name)['message']);
+      return Object.freeze({ type: 'webhook.test', event: 'webhook.test', message, timestamp, raw, webhookId, dedupeKey: webhookId });
+    }
     default:
       return Object.freeze({ type: 'unknown', event: name, timestamp, raw, webhookId, dedupeKey: webhookId });
   }
 }
 
 const TYPED_WHEN_PRESENT: ReadonlySet<string> = new Set(['job.completed', 'job.failed', 'spending.warning', 'spending.exhausted']);
+
+/** The fields of an event that names itself in its body. The name there is signed; the header's isn't. */
+function eventData(raw: Raw, name: string): Raw {
+  const data = raw['data'];
+  if (raw['type'] !== name || typeof data !== 'object' || data === null || Array.isArray(data)) {
+    throw new WebhookVerificationError(`webhook payload is not a ${name} event`, { reason: 'payload' });
+  }
+  return data as Raw;
+}
 
 function requiredStr(data: Raw, key: string): string {
   const value = data[key];
@@ -381,6 +496,15 @@ function refusePresent(data: Raw, key: string): void {
   if (Object.prototype.hasOwnProperty.call(data, key)) {
     throw new WebhookVerificationError(`webhook payload has an unexpected ${key}`, { reason: 'payload' });
   }
+}
+
+/** A list counts as a transcript; anything else is absent. An item without a string `id` is skipped. */
+function transcriptOf(value: unknown): Message[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter(
+    (item): item is Message =>
+      typeof item === 'object' && item !== null && !Array.isArray(item) && typeof (item as { id?: unknown }).id === 'string',
+  );
 }
 
 function str(value: unknown): string | null {

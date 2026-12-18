@@ -59,6 +59,9 @@ WebhookEvent verifySigned(String event, Object payload) {
 
 String typeName(WebhookEvent event) => switch (event) {
       JobCompleted() => 'JobCompleted',
+      AgentSessionEnded() => 'AgentSessionEnded',
+      AgentTranscriptReady() => 'AgentTranscriptReady',
+      WebhookTest() => 'WebhookTest',
       JobFailed() => 'JobFailed',
       SpendingWarning() => 'SpendingWarning',
       SpendingExhausted() => 'SpendingExhausted',
@@ -74,6 +77,11 @@ void main() {
           expect(typeName(event), v['expect_type']);
           expect(event.webhookId, v['expect_webhook_id']);
           expect(event.dedupeKey, v['expect_webhook_id']);
+          if (v.containsKey('expect_transcript_ids')) {
+            final ready = event as AgentTranscriptReady;
+            expect(ready.transcript?.map((m) => m.id).toList(),
+                v['expect_transcript_ids']);
+          }
         } else {
           expect(
             () => verifyVector(v),

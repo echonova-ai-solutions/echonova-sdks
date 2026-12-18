@@ -30,7 +30,7 @@ from starlette.requests import HTTPConnection
 
 from echonova_proxy import ConfigError, InMemoryJobOwners, Settings, create_app
 from echonova_proxy.log import quiet_libraries
-from echonova_proxy.routes import REST_ROUTES
+from echonova_proxy.routes import REST_ROUTES, SESSION_LIST_ROUTE
 
 pytestmark = pytest.mark.anyio
 
@@ -47,6 +47,27 @@ def concrete(path: str) -> str:
     return path.replace("{jobId}", JOB_ID).replace("{agentId}", AGENT_ID).replace("{sessionId}", SESSION_ID)
 
 
+def lists(h: Harness, sessions: object, status: int = 200, **extra: object) -> None:
+    """Make the fake API answer the next calls with this session list (every user's sessions of the agent)."""
+
+    async def respond(scope, receive, send, recorded: Recorded) -> None:  # type: ignore[no-untyped-def]
+        body = {"data": sessions, "success": status < 400, "statusCode": status, "errorMessage": None, **extra}
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status,
+                "headers": [
+                    (b"content-type", b"application/json; charset=utf-8"),
+                    (b"x-ratelimit-remaining", b"98"),
+                    (b"set-cookie", b"upstream_session=abc"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": json.dumps(body).encode()})
+
+    h.fake.respond = respond
+
+
 def scoped(user: str, key: str) -> str:
     """The Idempotency-Key the proxy sends upstream for a user's key (the tests' secret is test-secret)."""
     return hmac.new(b"test-secret", f"{user}\0{key}".encode(), hashlib.sha256).hexdigest()
@@ -58,6 +79,8 @@ async def test_every_allowed_route_is_forwarded(harness: Harness, method: str, p
         await harness.jobs.record(path.split("/")[2], JOB_ID, "demo-user")
     if "{sessionId}" in path:
         await harness.jobs.record("agent-sessions", SESSION_ID, "demo-user")
+    if (method, path) == SESSION_LIST_ROUTE:
+        lists(harness, [])  # the session list is read as a list, to keep only the caller's
     response = await harness.client.request(method, harness.base + concrete(path) + "?limit=5")
     assert response.status_code == 200
     seen = harness.fake.requests[-1]
@@ -399,9 +422,83 @@ async def test_a_session_is_only_its_starters(start_proxy: StartProxy) -> None:
         assert len(h.fake.requests) == before + 2
 
 
+def listed(session_id: str) -> dict[str, str]:
+    return {"id": session_id, "status": "active", "startedAt": "2026-11-07T10:00:00.000Z", "channel": "voice"}
+
+
+async def test_a_user_lists_only_their_own_sessions(start_proxy: StartProxy) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        for who, session_id in ((ALICE, "ses_alice_1"), (BOB, "ses_bob_1")):
+            creates(h, {**STARTED, "id": session_id})
+            started = await h.client.post(f"{h.base}/v1/agents/{AGENT_ID}/sessions", headers=who, json={})
+            assert started.status_code == 200
+        # The API lists every open session of the agent: Alice's, Bob's, and one started elsewhere.
+        upstream = [listed("ses_bob_1"), listed("ses_alice_1"), listed("ses_dashboard_1"), {"status": "active"}]
+        lists(h, upstream, meta={"total": 4})  # other top-level fields (a count of every user's) are not relayed
+        url = f"{h.base}/v1/agents/{AGENT_ID}/sessions?status=active"
+        alices = await h.client.get(url, headers=ALICE)
+        assert alices.status_code == 200
+        assert alices.json() == {
+            "data": [listed("ses_alice_1")],
+            "success": True,
+            "statusCode": 200,
+            "errorMessage": None,
+        }
+        assert alices.headers["x-ratelimit-remaining"] == "98"
+        assert "set-cookie" not in alices.headers
+        seen = h.fake.requests[-1]
+        assert (seen.method, seen.path, seen.query) == ("GET", f"/v1/agents/{AGENT_ID}/sessions", "status=active")
+        assert seen.headers["authorization"] == f"Bearer {API_KEY}"
+        assert (await h.client.get(url, headers=BOB)).json()["data"] == [listed("ses_bob_1")]
+        # A user with no session of their own sees an empty list, not someone else's.
+        async with start_proxy() as other:
+            lists(other, upstream)
+            empty = await other.client.get(f"{other.base}/v1/agents/{AGENT_ID}/sessions?status=active")
+            assert empty.status_code == 200
+            assert empty.json()["data"] == []
+
+
+async def test_a_session_list_the_proxy_cannot_read_is_never_relayed(harness: Harness) -> None:
+    url = f"{harness.base}/v1/agents/{AGENT_ID}/sessions?status=active"
+    await harness.jobs.record("agent-sessions", "ses_1", "demo-user")
+    for sessions in ({"id": "ses_1"}, None, "ses_1"):
+        lists(harness, sessions)
+        response = await harness.client.get(url)
+        assert response.status_code == 502, sessions
+        assert response.json()["data"] is None
+        assert "ses_1" not in response.text
+
+    async def not_json(scope, receive, send, recorded: Recorded) -> None:  # type: ignore[no-untyped-def]
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": b"ses_1 ses_2"})
+
+    harness.fake.respond = not_json
+    response = await harness.client.get(url)
+    assert response.status_code == 502
+    assert "ses_" not in response.text
+    # An error answer holds no sessions: it is relayed as it is.
+    lists(harness, None, 400, errorMessage="status must be one of the following values: active")
+    refused = await harness.client.get(f"{harness.base}/v1/agents/{AGENT_ID}/sessions")
+    assert refused.status_code == 400
+    assert refused.json()["errorMessage"] == "status must be one of the following values: active"
+
+
+async def test_listing_sessions_needs_a_signed_in_user(harness: Harness) -> None:
+    lists(harness, [listed("ses_1")])
+    await harness.jobs.record("agent-sessions", "ses_1", "demo-user")
+    async with httpx.AsyncClient() as anonymous:
+        url = f"{harness.base}/v1/agents/{AGENT_ID}/sessions?status=active"
+        for headers in ({}, {"authorization": "Bearer wrong-token"}, {"authorization": f"Bearer {API_KEY}"}):
+            response = await anonymous.get(url, headers=headers)
+            assert response.status_code == 401
+            assert response.json()["errorMessage"] == "Unauthorized"
+    assert harness.fake.requests == []
+
+
 async def test_only_the_listed_agents_are_forwarded(start_proxy: StartProxy) -> None:
     async with start_proxy() as h:
         for method, path in (
+            ("GET", "/v1/agents/agt_other/sessions?status=active"),
             ("POST", "/v1/agents/agt_other/sessions"),
             ("GET", "/v1/agents/agt_other/sessions/ses_1"),
             ("POST", "/v1/agents/agt_other/sessions/ses_1/end"),
@@ -419,12 +516,12 @@ async def test_agent_sessions_are_off_until_agents_are_listed(start_proxy: Start
         assert h.fake.requests == []
 
 
-async def test_the_start_body_is_cut_to_the_fields_apps_may_set(harness: Harness) -> None:
-    sent = {"channel": "voice", "variables": {"secret__token": "x"}, "max_pause_seconds": 0}
+async def test_the_start_body_is_forwarded(harness: Harness) -> None:
+    sent = {"channel": "voice", "language": "ar", "max_pause_seconds": 0}
     response = await harness.client.post(f"{harness.base}/v1/agents/{AGENT_ID}/sessions", json=sent)
     assert response.status_code == 200
     seen = harness.fake.requests[-1]
-    expected = json.dumps({"channel": "voice"}).encode()
+    expected = json.dumps(sent).encode()
     assert seen.body_sha256 == hashlib.sha256(expected).hexdigest()
     assert seen.headers["content-type"] == "application/json"
     assert seen.headers["authorization"] == f"Bearer {API_KEY}"
@@ -434,7 +531,10 @@ async def test_a_bad_or_large_start_body_is_refused(harness: Harness) -> None:
     url = f"{harness.base}/v1/agents/{AGENT_ID}/sessions"
     bad = await harness.client.post(url, content=b"[1]", headers={"content-type": "application/json"})
     assert bad.status_code == 400
-    large = await harness.client.post(url, json={"channel": "x" * 20_000})
+    refused = await harness.client.post(url, json={"variables": {"secret__token": "x"}})
+    assert refused.status_code == 400
+    assert refused.json()["errorMessage"] == "variables.secret__token can't be set from the app"
+    large = await harness.client.post(url, json={"channel": "x" * 70_000})
     assert large.status_code == 413
     assert harness.fake.requests == []
 

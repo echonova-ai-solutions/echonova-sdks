@@ -265,6 +265,14 @@ final agentSessionDetail = Shape<AgentSessionDetail>(
   Field('endReason', (m) => m.endReason),
 ]);
 
+final activeAgentSession = Shape<ActiveAgentSession>(
+    'ActiveAgentSession', ActiveAgentSession.fromJson, [
+  Field('id', (m) => m.id),
+  Field('status', (m) => m.status),
+  Field('startedAt', (m) => m.startedAt),
+  Field('channel', (m) => m.channel),
+]);
+
 final agentVoiceRef =
     Shape<AgentVoiceRef>('AgentVoiceRef', AgentVoiceRef.fromJson, [
   Field('id', (m) => m.id),
@@ -924,6 +932,7 @@ final lists = <(String, Shape<Object>)>[
 
 /// Each JSON-array response's `data`, and the model of its items.
 final arrays = <(String, Shape<Object>)>[
+  ('/v1/agents/{agentId}/sessions', erase(activeAgentSession)),
   ('/v1/agents/{agentId}/conversations/{sessionId}/transcript', erase(message)),
   ('/v1/agents/{agentId}/test-runs', erase(testRun)),
   ('/v1/agents/{agentId}/knowledge', erase(knowledgeItem)),

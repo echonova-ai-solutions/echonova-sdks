@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 
 import 'package:meta/meta.dart';
@@ -20,6 +21,25 @@ import 'room/livekit_room.dart';
 /// Ends the session on the API; `null` when the app didn't start it.
 typedef EndSession = Future<void> Function();
 
+/// Told each [CallProgress] step while a call starts.
+typedef OnCallProgress = void Function(CallProgress step);
+
+/// Internal: tells [onProgress] about [step]. An error the app's callback
+/// throws is logged, never passed on: a progress screen bug must not drop
+/// the call.
+@internal
+void reportProgress(OnCallProgress? onProgress, CallProgress step) {
+  if (onProgress == null) return;
+  try {
+    onProgress(step);
+  } on Object catch (e) {
+    developer.log(
+      'The onProgress callback threw for ${step.name}: $e',
+      name: 'echonova.call',
+    );
+  }
+}
+
 /// A voice call with an agent: started by `AgentSessions.connect`, or
 /// joined with [AgentCall.join] from a session your server started.
 ///
@@ -32,15 +52,18 @@ class AgentCall {
     required this.sessionId,
     required EndSession? endSession,
     required DateTime Function() clock,
+    required OnCallProgress? onProgress,
   }) : _room = room,
        _config = config,
        _endSession = endSession,
        _clock = clock,
+       _onProgress = onProgress,
        _tools = ClientToolRouter(config.clientTools) {
     _gate = MicGate(
       mode: config.audio.micOnJoin,
       openingTimeout: config.audio.openingTimeout,
-      enable: () => unawaited(_enableMic()),
+      // In turn with pauses, so a pause never misses a microphone being turned on.
+      enable: () => unawaited(_inTurn(_enableMic)),
       onFallback: () => _log(
         'The agent did not say its greeting finished within '
         '${config.audio.openingTimeout.inSeconds} s; turning the microphone on.',
@@ -54,6 +77,9 @@ class AgentCall {
   /// [hangUp] then only leaves the room; the agent ends the session when it
   /// sees the user leave.
   ///
+  /// [onProgress] is told each step from [CallProgress.joiningCall] on,
+  /// once and in order, also after this returns.
+  ///
   /// Throws [ArgumentError] for invalid client tools, and the platform's
   /// error when the microphone can't be opened or the room can't be joined.
   static Future<AgentCall> join({
@@ -61,12 +87,14 @@ class AgentCall {
     required String token,
     String? sessionId,
     AgentSessionConfig config = const AgentSessionConfig(),
+    OnCallProgress? onProgress,
   }) => start(
     room: LiveKitCallRoom(),
     wsUrl: wsUrl,
     token: token,
     sessionId: sessionId,
     config: config,
+    onProgress: onProgress,
   );
 
   /// Internal: joins [room]. Tests pass a fake room.
@@ -79,6 +107,7 @@ class AgentCall {
     String? sessionId,
     EndSession? endSession,
     DateTime Function()? clock,
+    OnCallProgress? onProgress,
   }) async {
     final call = AgentCall._(
       room: room,
@@ -86,6 +115,7 @@ class AgentCall {
       sessionId: sessionId,
       endSession: endSession,
       clock: clock ?? DateTime.now,
+      onProgress: onProgress,
     );
     try {
       await call._join(wsUrl, token);
@@ -100,6 +130,8 @@ class AgentCall {
   final AgentSessionConfig _config;
   final EndSession? _endSession;
   final DateTime Function() _clock;
+  final OnCallProgress? _onProgress;
+  CallProgress? _progress;
   final ClientToolRouter _tools;
   late final MicGate _gate;
   final _end = EndOnce();
@@ -109,6 +141,10 @@ class AgentCall {
   AgentState? _agentState;
   Future<void>? _hangUp;
   bool _closing = false;
+  bool _paused = false;
+  // Whether the microphone turns on when the pause ends.
+  bool _micAfterPause = false;
+  Future<void> _pauseQueue = Future.value();
 
   late final _events = StreamController<CallEvent>.broadcast(
     onListen: _flushPending,
@@ -131,15 +167,97 @@ class AgentCall {
   /// Whether the microphone is on.
   bool get isMicrophoneEnabled => _room.isMicrophoneEnabled;
 
+  /// Whether the call is paused.
+  bool get isPaused => _paused;
+
   /// The end of the call, once it has ended.
   CallEnded? get ended => _end.ended;
 
   /// Turns the microphone on or off. Turning it on before the greeting is
-  /// done overrides [MicOnJoin.afterOpening].
-  Future<void> setMicrophoneEnabled(bool enabled) async {
-    if (_end.ended != null) return;
+  /// done overrides [MicOnJoin.afterOpening]. During a pause it stays off, and
+  /// this sets what it is after the pause.
+  Future<void> setMicrophoneEnabled(bool enabled) {
     if (enabled) _gate.close();
-    await _room.setMicrophoneEnabled(enabled, _config.audio);
+    return _inTurn(() async {
+      if (_end.ended != null) return;
+      if (_paused) {
+        _micAfterPause = enabled;
+        return;
+      }
+      await _room.setMicrophoneEnabled(enabled, _config.audio);
+    });
+  }
+
+  /// Pauses the call: the agent stops talking and listening, and the
+  /// microphone turns off. Does nothing when the call is already paused.
+  ///
+  /// The call ends with [CallEndReason.pauseTimeout] when the pause lasts
+  /// longer than the session allows; [Paused.maxPauseSeconds] says how long
+  /// that is. Paused time counts as call time.
+  ///
+  /// Throws [PauseException] when the agent can't pause.
+  Future<void> pause() => _inTurn(_doPause);
+
+  /// Ends a pause: the microphone is what it was before, and the agent
+  /// welcomes the user back. It always asks the agent, so a pause whose
+  /// answer was lost can still be ended.
+  ///
+  /// Throws [PauseException] when the agent can't resume; the call is then
+  /// still paused.
+  Future<void> resume() => _inTurn(_doResume);
+
+  /// Runs pauses, resumes and microphone changes one after the other.
+  Future<void> _inTurn(Future<void> Function() action) {
+    final result = _pauseQueue.then((_) => action());
+    _pauseQueue = result.then((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<void> _doPause() async {
+    if (_paused) return;
+    _micAfterPause = _room.isMicrophoneEnabled;
+    _paused = true;
+    try {
+      // Off first, so nothing said while the agent stops is lost on it.
+      if (_micAfterPause) {
+        await _room.setMicrophoneEnabled(false, _config.audio);
+      }
+      await _askAgent(pauseMethod, alreadyDone: PauseErrors.alreadyPaused);
+    } on Object {
+      await _leavePause();
+      rethrow;
+    }
+  }
+
+  Future<void> _doResume() async {
+    // Not paused here, but the agent may be: the answer to a pause can be lost.
+    await _askAgent(resumeMethod, alreadyDone: PauseErrors.notPaused);
+    await _leavePause();
+  }
+
+  Future<void> _leavePause() async {
+    _paused = false;
+    if (_micAfterPause) await _enableMic();
+  }
+
+  Future<void> _askAgent(String method, {required String alreadyDone}) async {
+    final agent = _agentIdentity;
+    if (_end.ended != null || agent == null) {
+      throw const PauseException('The agent is not in the call');
+    }
+    try {
+      await _room.performRpc(
+        agent,
+        method,
+        jsonEncode(const {'v': protocolVersion}),
+      );
+    } on RoomRpcException catch (e) {
+      if (e.message == alreadyDone) return;
+      throw PauseException(
+        'The agent refused: ${e.message} (${e.code})',
+        disabled: e.message == PauseErrors.disabled,
+      );
+    }
   }
 
   /// Leaves the call and, when the app started the session, ends it.
@@ -175,6 +293,7 @@ class AgentCall {
   }
 
   Future<void> _join(String wsUrl, String token) async {
+    _report(CallProgress.joiningCall);
     final audio = _config.audio;
     if (audio.micOnJoin != MicOnJoin.manual) {
       await _room.prepareMicrophone(audio);
@@ -216,8 +335,19 @@ class AgentCall {
   void _agentArrived(RoomMember member) {
     if (_agentIdentity != null) return;
     _agentIdentity = member.identity;
+    _emit(AgentJoined(_clock()));
+    _report(CallProgress.agentJoined);
     _gate.agentJoined();
     _updateAgentState(member.attributes);
+  }
+
+  // Each step once, in order, and none once the call is ending.
+  void _report(CallProgress step) {
+    if (_closing || _end.ended != null) return;
+    final last = _progress;
+    if (last != null && step.index <= last.index) return;
+    _progress = step;
+    reportProgress(_onProgress, step);
   }
 
   void _updateAgentState(Map<String, String> attributes) {
@@ -233,6 +363,15 @@ class AgentCall {
 
   void _onEventStream(IncomingTextStream stream) {
     if (!_fromAgent(stream.senderIdentity)) return;
+    // The agent can speak before its join signal arrives: count it as joined.
+    if (_agentIdentity == null) {
+      for (final member in _room.members) {
+        if (member.isAgent && member.identity == stream.senderIdentity) {
+          _agentArrived(member);
+          break;
+        }
+      }
+    }
     unawaited(() async {
       final String text;
       try {
@@ -248,6 +387,9 @@ class AgentCall {
 
   void _onAgentEvent(CallEvent event) {
     switch (event) {
+      case AgentReady():
+        _report(CallProgress.agentReady);
+        _emit(event);
       case OpeningDone():
         _gate.openingDone();
         _emit(event);
@@ -324,6 +466,10 @@ class AgentCall {
 
   Future<void> _enableMic() async {
     if (_end.ended != null) return;
+    if (_paused) {
+      _micAfterPause = true;
+      return;
+    }
     try {
       await _room.setMicrophoneEnabled(true, _config.audio);
     } on Object catch (e) {
@@ -350,6 +496,7 @@ class AgentCall {
 
   void _finish(CallEnded? event) {
     if (event == null) return;
+    _paused = false;
     _emit(event);
     if (_events.hasListener) unawaited(_events.close());
   }

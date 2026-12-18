@@ -303,6 +303,15 @@ export type AgentSessionEndReason =
   | 'error'
   | (string & {});
 
+/** An open session, from `agents.sessions.list()`. */
+export interface ActiveAgentSession extends APIResult {
+  id: string;
+  status: AgentSessionStatus;
+  channel: AgentChannel;
+  /** ISO 8601 date-time. */
+  startedAt: string;
+}
+
 /**
  * A session `agents.sessions.start()` just opened.
  *
@@ -317,7 +326,7 @@ export interface StartedAgentSession extends AgentSession {
   wsUrl: string;
   /** A chat session's first agent message; null for voice. */
   greeting: string | null;
-  /** The call type that started, when the API says. */
+  /** The call type that started, when you asked for one. */
   callType?: AgentCallType;
   /** Why an avatar call started as voice instead. */
   avatarUnavailable?: string;

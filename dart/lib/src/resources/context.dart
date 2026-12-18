@@ -137,7 +137,7 @@ final class ClientContext {
           'idempotencyKey',
           '${operation.name} does not accept one; only the operations '
               'that create something do (such as textToSpeech.generate, '
-              'agents.create and tools.createWebhook)',
+              'agents.sessions.start and agents.create)',
         );
       }
       checkIdempotencyKey(key);

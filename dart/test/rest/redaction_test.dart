@@ -88,7 +88,8 @@ void main() {
       expect(describe(error), isNot(contains('room-token')));
       expect(error.rawBody, isNull);
     }
-    expect(h.api.requests, hasLength(1));
+    // It carries a key, so it is sent again once before the protocol error.
+    expect(h.api.requests, hasLength(2));
     final raw = await h.client.agents.sessions.startWithResponse('agent-1');
     try {
       raw.parse();

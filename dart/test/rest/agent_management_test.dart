@@ -15,7 +15,7 @@ const inProgress = 'A request with this Idempotency-Key is still running.';
 
 Never lostResponse() => throw http.ClientException('Connection reset by peer');
 
-const arrayRoutes = ['/transcript', '/test-runs', '/knowledge'];
+const arrayRoutes = ['/sessions', '/transcript', '/test-runs', '/knowledge'];
 
 /// Routes that answer with the whole list, after every change too.
 const listRoutes = ['/client-tools', '/greeting-presets', '/variable-usage'];
@@ -57,7 +57,9 @@ final agentMethods = <String, Future<Object?> Function(EchoNova, Object)>{
   'agents.archive': (c, a) => c.agents.archive(a),
   'agents.restore': (c, a) => c.agents.restore(a),
   'agents.compare': (c, a) => c.agents.compare([a, 'agt_2']),
-  'agents.sessions.start': (c, a) => c.agents.sessions.start(a),
+  'agents.sessions.start': (c, a) => c.agents.sessions
+      .start(a, options: const RequestOptions(idempotencyKey: 'start-1')),
+  'agents.sessions.list': (c, a) => c.agents.sessions.list(a),
   'agents.sessions.get': (c, a) => c.agents.sessions.get(a, 'ses_1'),
   'agents.sessions.end': (c, a) => c.agents.sessions.end(a, 'ses_1'),
   'agents.conversations.list': (c, a) => c.agents.conversations.list(a),
