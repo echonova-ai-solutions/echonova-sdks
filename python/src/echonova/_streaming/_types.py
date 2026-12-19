@@ -108,7 +108,7 @@ class SessionSummary:
 
 @dataclass(frozen=True, slots=True)
 class Transcript:
-    """The final transcript of one segment.
+    """The final transcript of one segment (on the live stream: of one sentence).
 
     ``text`` is passed through unchanged: it can be empty or carry surrounding
     whitespace. ``index`` counts transcripts in arrival order, from 0.
@@ -125,6 +125,25 @@ class Transcript:
     terminology: Mapping[str, Any] | None = None
     language: str | None = None
     session_id: str | None = None
+    raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PartialTranscript:
+    """The sentence being spoken on the live stream, sent about every half second.
+
+    ``confirmed`` holds the words that will not change; ``tentative`` the rest,
+    which may change in the next partial (show it greyed). Each partial replaces
+    the previous one; the finished sentence arrives as a ``Transcript``.
+    Partials are not charged and not saved. ``language`` is ``ar`` or ``en`` once
+    the language is known. ``audio_seconds`` is the audio received for the
+    current sentence, not a timestamp.
+    """
+
+    confirmed: str
+    tentative: str
+    language: str | None = None
+    audio_seconds: float = 0.0
     raw: Mapping[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
 
@@ -214,3 +233,7 @@ class AudioDropped:
 
 SttEvent: TypeAlias = Transcript | TerminologySet | StreamErrorEvent | SessionEnded | SessionSaved | UnknownEvent
 TranscribeEvent: TypeAlias = Transcript | StreamErrorEvent | SessionSaved | Reconnected | AudioDropped | UnknownEvent
+SttLiveEvent: TypeAlias = PartialTranscript | Transcript | StreamErrorEvent | SessionEnded | SessionSaved | UnknownEvent
+LiveTranscribeEvent: TypeAlias = (
+    PartialTranscript | Transcript | StreamErrorEvent | SessionSaved | Reconnected | AudioDropped | UnknownEvent
+)

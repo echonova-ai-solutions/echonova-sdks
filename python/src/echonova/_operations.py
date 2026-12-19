@@ -71,6 +71,65 @@ AGENT_SESSIONS_START = _op("agents.sessions.start", "POST", "/v1/agents/{agentId
 AGENT_SESSIONS_GET = _op("agents.sessions.get", "GET", "/v1/agents/{agentId}/sessions/{sessionId}")
 AGENT_SESSIONS_END = _op("agents.sessions.end", "POST", "/v1/agents/{agentId}/sessions/{sessionId}/end")
 
+AGENTS_LIST = _op("agents.list", "GET", "/v1/agents")
+AGENTS_CREATE = _op("agents.create", "POST", "/v1/agents", idempotency_key=True)
+AGENTS_COMPARE = _op("agents.compare", "GET", "/v1/agents/compare")
+AGENTS_GET = _op("agents.get", "GET", "/v1/agents/{agentId}")
+AGENTS_UPDATE = _op("agents.update", "PATCH", "/v1/agents/{agentId}")
+AGENTS_DUPLICATE = _op("agents.duplicate", "POST", "/v1/agents/{agentId}/duplicate", idempotency_key=True)
+AGENTS_ARCHIVE = _op("agents.archive", "POST", "/v1/agents/{agentId}/archive")
+AGENTS_RESTORE = _op("agents.restore", "POST", "/v1/agents/{agentId}/restore")
+AGENT_CONVERSATIONS_LIST = _op("agents.conversations.list", "GET", "/v1/agents/{agentId}/conversations")
+AGENT_CONVERSATIONS_GET = _op("agents.conversations.get", "GET", "/v1/agents/{agentId}/conversations/{sessionId}")
+AGENT_CONVERSATIONS_TRANSCRIPT = _op(
+    "agents.conversations.transcript", "GET", "/v1/agents/{agentId}/conversations/{sessionId}/transcript"
+)
+AGENT_CONVERSATIONS_RECORDING = _op(
+    "agents.conversations.recording",
+    "GET",
+    "/v1/agents/{agentId}/conversations/{sessionId}/recording",
+    secret_response=True,  # the signed url
+)
+AGENT_TEST_RUNS_LIST = _op("agents.test_runs.list", "GET", "/v1/agents/{agentId}/test-runs")
+AGENT_TEST_RUNS_GET = _op("agents.test_runs.get", "GET", "/v1/agents/{agentId}/test-runs/{testRunId}")
+AGENT_KNOWLEDGE_LIST = _op("agents.knowledge.list", "GET", "/v1/agents/{agentId}/knowledge")
+AGENT_KNOWLEDGE_ADD_TEXT = _op("agents.knowledge.add_text", "POST", "/v1/agents/{agentId}/knowledge/text")
+AGENT_KNOWLEDGE_ADD_WEB = _op("agents.knowledge.add_web", "POST", "/v1/agents/{agentId}/knowledge/web")
+AGENT_KNOWLEDGE_SET_RAG = _op("agents.knowledge.set_rag", "PATCH", "/v1/agents/{agentId}/rag")
+AGENT_TOOLS_LIST = _op("agents.tools.list", "GET", "/v1/agents/{agentId}/tools")
+AGENT_TOOLS_ATTACH = _op("agents.tools.attach", "POST", "/v1/agents/{agentId}/tools/attach")
+AGENT_TOOLS_DETACH = _op("agents.tools.detach", "POST", "/v1/agents/{agentId}/tools/detach")
+AGENT_TOOLS_SET_ASSIGNMENTS = _op(
+    "agents.tools.set_assignments", "PUT", "/v1/agents/{agentId}/tools/{toolId}/assignments"
+)
+AGENT_WORKFLOW_GET = _op("agents.workflow.get", "GET", "/v1/agents/{agentId}/workflow")
+AGENT_WORKFLOW_SAVE_DRAFT = _op("agents.workflow.save_draft", "PUT", "/v1/agents/{agentId}/workflow/draft")
+AGENT_WORKFLOW_PUBLISH = _op("agents.workflow.publish", "POST", "/v1/agents/{agentId}/workflow/publish")
+AGENT_WORKFLOW_DISCARD = _op("agents.workflow.discard", "POST", "/v1/agents/{agentId}/workflow/discard")
+AGENT_WORKFLOW_REMOVE = _op("agents.workflow.remove", "DELETE", "/v1/agents/{agentId}/workflow")
+AGENT_CLIENT_TOOLS_LIST = _op("agents.client_tools.list", "GET", "/v1/agents/{agentId}/client-tools")
+AGENT_CLIENT_TOOLS_CREATE = _op("agents.client_tools.create", "POST", "/v1/agents/{agentId}/client-tools")
+AGENT_CLIENT_TOOLS_UPDATE = _op("agents.client_tools.update", "PATCH", "/v1/agents/{agentId}/client-tools/{name}")
+AGENT_CLIENT_TOOLS_REMOVE = _op("agents.client_tools.remove", "DELETE", "/v1/agents/{agentId}/client-tools/{name}")
+AGENT_GREETING_PRESETS_LIST = _op("agents.greeting_presets.list", "GET", "/v1/agents/{agentId}/greeting-presets")
+AGENT_GREETING_PRESETS_PUT = _op("agents.greeting_presets.put", "PUT", "/v1/agents/{agentId}/greeting-presets/{key}")
+AGENT_GREETING_PRESETS_REMOVE = _op(
+    "agents.greeting_presets.remove", "DELETE", "/v1/agents/{agentId}/greeting-presets/{key}"
+)
+AGENT_VARIABLES_USAGE = _op("agents.variables.usage", "GET", "/v1/agents/{agentId}/variable-usage")
+AGENT_VARIABLES_RENAME = _op("agents.variables.rename", "POST", "/v1/agents/{agentId}/variables/{name}/rename")
+AGENT_WIDGET_GET = _op("agents.widget.get", "GET", "/v1/agents/{agentId}/widget")
+AGENT_VOICES_LIST = _op("agent_voices.list", "GET", "/v1/agent-voices")
+LLM_MODELS = _op("llm.models", "GET", "/v1/llm/models")
+LLM_ESTIMATE = _op("llm.estimate", "GET", "/v1/llm/estimate")
+TOOLS_LIST = _op("tools.list", "GET", "/v1/tools")
+TOOLS_GET = _op("tools.get", "GET", "/v1/tools/{toolId}")
+TOOLS_CREATE_WEBHOOK = _op("tools.create_webhook", "POST", "/v1/tools/webhook", idempotency_key=True)
+TOOLS_CREATE_OPENAPI = _op("tools.create_openapi", "POST", "/v1/tools/openapi", idempotency_key=True)
+TOOLS_PREVIEW_OPENAPI = _op("tools.preview_openapi", "POST", "/v1/tools/openapi/preview")
+SECRETS_LIST = _op("secrets.list", "GET", "/v1/secrets")
+AUTH_CONNECTIONS_LIST = _op("auth_connections.list", "GET", "/v1/auth-connections")
+
 ALL = (
     TTS_GENERATE,
     TTS_JOBS_CREATE,
@@ -92,6 +151,53 @@ ALL = (
     AGENT_SESSIONS_START,
     AGENT_SESSIONS_GET,
     AGENT_SESSIONS_END,
+    AGENTS_LIST,
+    AGENTS_CREATE,
+    AGENTS_COMPARE,
+    AGENTS_GET,
+    AGENTS_UPDATE,
+    AGENTS_DUPLICATE,
+    AGENTS_ARCHIVE,
+    AGENTS_RESTORE,
+    AGENT_CONVERSATIONS_LIST,
+    AGENT_CONVERSATIONS_GET,
+    AGENT_CONVERSATIONS_TRANSCRIPT,
+    AGENT_CONVERSATIONS_RECORDING,
+    AGENT_TEST_RUNS_LIST,
+    AGENT_TEST_RUNS_GET,
+    AGENT_KNOWLEDGE_LIST,
+    AGENT_KNOWLEDGE_ADD_TEXT,
+    AGENT_KNOWLEDGE_ADD_WEB,
+    AGENT_KNOWLEDGE_SET_RAG,
+    AGENT_TOOLS_LIST,
+    AGENT_TOOLS_ATTACH,
+    AGENT_TOOLS_DETACH,
+    AGENT_TOOLS_SET_ASSIGNMENTS,
+    AGENT_WORKFLOW_GET,
+    AGENT_WORKFLOW_SAVE_DRAFT,
+    AGENT_WORKFLOW_PUBLISH,
+    AGENT_WORKFLOW_DISCARD,
+    AGENT_WORKFLOW_REMOVE,
+    AGENT_CLIENT_TOOLS_LIST,
+    AGENT_CLIENT_TOOLS_CREATE,
+    AGENT_CLIENT_TOOLS_UPDATE,
+    AGENT_CLIENT_TOOLS_REMOVE,
+    AGENT_GREETING_PRESETS_LIST,
+    AGENT_GREETING_PRESETS_PUT,
+    AGENT_GREETING_PRESETS_REMOVE,
+    AGENT_VARIABLES_USAGE,
+    AGENT_VARIABLES_RENAME,
+    AGENT_WIDGET_GET,
+    AGENT_VOICES_LIST,
+    LLM_MODELS,
+    LLM_ESTIMATE,
+    TOOLS_LIST,
+    TOOLS_GET,
+    TOOLS_CREATE_WEBHOOK,
+    TOOLS_CREATE_OPENAPI,
+    TOOLS_PREVIEW_OPENAPI,
+    SECRETS_LIST,
+    AUTH_CONNECTIONS_LIST,
 )
 
 # Signed-URL downloads go to storage, not the API: no bucket, generous read timeout.

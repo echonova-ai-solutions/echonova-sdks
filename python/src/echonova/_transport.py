@@ -29,12 +29,25 @@ class Send:
     """Send ``request``. The driver answers with the ``httpx.Response`` (body read) or the ``httpx`` exception.
 
     With ``download`` set, it goes through the download client, which has no API
-    credentials. With ``sink`` set, a 2xx body is streamed into it.
+    credentials. With ``sink`` set, a 2xx body is streamed into it. A 2xx body past
+    ``max_bytes`` is not read further: the driver answers with ``ResponseTooLarge``.
+    Past ``deadline_at`` (on the runtime clock) reading stops with ``httpx.ReadTimeout``.
     """
 
     request: httpx.Request
     download: bool = False
     sink: IO[bytes] | None = None
+    max_bytes: int | None = None
+    deadline_at: float | None = None
+
+
+class ResponseTooLarge(Exception):
+    """A 2xx body went past ``Send.max_bytes``; the connection was closed without reading the rest."""
+
+    def __init__(self, response: httpx.Response, limit: int) -> None:
+        super().__init__(f"the response body is larger than {limit} bytes")
+        self.response = response
+        self.limit = limit
 
 
 @dataclass(frozen=True, slots=True)

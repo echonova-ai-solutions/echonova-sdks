@@ -6,10 +6,12 @@ import '../errors.dart';
 import 'envelope.dart';
 import 'rules.dart';
 
-/// `mayHaveExecuted` for an error: only a POST can have run and been
-/// charged. `null` means unknown.
+/// `mayHaveExecuted` for an error: only a POST, PUT or PATCH can have run
+/// (PUT and PATCH act like a POST without a key). `null` means unknown.
 bool? executedFlag(Executed value, String method) {
-  if (method.toUpperCase() != 'POST') return false;
+  if (!const {'POST', 'PUT', 'PATCH'}.contains(method.toUpperCase())) {
+    return false;
+  }
   return switch (value) {
     Executed.no => false,
     Executed.yes => true,
@@ -119,6 +121,7 @@ typedef StatusExceptionFactory = APIStatusException Function({
 const Map<String, StatusExceptionFactory> statusExceptionFactories = {
   'APIStatusError': APIStatusException.new,
   'InvalidRequestError': InvalidRequestException.new,
+  'ConflictError': ConflictException.new,
   'AuthenticationError': AuthenticationException.new,
   'PermissionDeniedError': PermissionDeniedException.new,
   'FeatureNotEnabledError': FeatureNotEnabledException.new,

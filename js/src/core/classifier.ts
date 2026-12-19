@@ -4,9 +4,9 @@ import { APIStatusError, ERROR_CLASSES, type Transport } from '../errors.js';
 import { header, headersToRecord, parseErrorBody, parseRetryAfter, type BodyBytes, type HeadersLike } from './envelope.js';
 import { loadRules, type Executed, type Rule, type RuleSet } from './rules.js';
 
-/** `mayHaveExecuted` for an error: only a POST can have run and been charged. */
+/** `mayHaveExecuted` for an error: only a POST, PUT or PATCH can have run (PUT and PATCH act like a POST without a key). */
 export function executedFlag(value: Executed, method: string): boolean | null {
-  if (method.toUpperCase() !== 'POST') return false;
+  if (!['POST', 'PUT', 'PATCH'].includes(method.toUpperCase())) return false;
   return value === 'yes' ? true : value === 'no' ? false : null;
 }
 

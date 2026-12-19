@@ -184,7 +184,7 @@ class FakeUpstream:
             await send({"type": "websocket.http.response.body", "body": json.dumps(body).encode()})
             return
         await send({"type": "websocket.accept"})
-        if recorded.path.endswith("/speech-to-text/stream"):
+        if recorded.path.endswith(("/speech-to-text/stream", "/speech-to-text/stream/live")):
             await send({"type": "websocket.send", "text": json.dumps({"type": "session.started"})})
         while True:
             message = await receive()
@@ -254,12 +254,14 @@ StartProxy = Callable[..., contextlib.AbstractAsyncContextManager[Harness]]
 @pytest.fixture
 def start_proxy() -> StartProxy:
     @contextlib.asynccontextmanager
-    async def start(*, authenticate: Any = None, quota: Any = None, **overrides: Any) -> AsyncIterator[Harness]:
+    async def start(
+        *, authenticate: Any = None, quota: Any = None, is_active: Any = None, **overrides: Any
+    ) -> AsyncIterator[Harness]:
         fake = FakeUpstream()
         jobs = InMemoryJobOwners()
         async with Server(fake) as upstream:
             settings = make_settings(overrides.pop("upstream_url", upstream.url), **overrides)
-            app = create_app(settings, authenticate=authenticate, quota=quota, jobs=jobs)
+            app = create_app(settings, authenticate=authenticate, quota=quota, jobs=jobs, is_active=is_active)
             async with (
                 Server(app) as proxy,
                 httpx.AsyncClient(timeout=30, headers={"authorization": f"Bearer {USER_TOKEN}"}) as client,

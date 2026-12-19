@@ -6,9 +6,9 @@
  * without its query string, which holds the signature.
  */
 
-import { APIConnectionError, APITimeoutError, DownloadExpiredError, UsageError } from '../errors.js';
+import { APIConnectionError, APITimeoutError, DownloadExpiredError, ProtocolError, UsageError } from '../errors.js';
 import { buildStatusError, classifyResponse } from './classifier.js';
-import { abortable, attemptSignal, failurePhase, phaseMessage, type FetchLike } from './http.js';
+import { abortable, attemptSignal, declaresMoreThan, failurePhase, phaseMessage, type FetchLike } from './http.js';
 import type { Logger } from './logger.js';
 import type { RetryPolicy } from './retry.js';
 import type { Runtime } from './runtime.js';
@@ -18,9 +18,14 @@ export interface DownloadOptions {
   /**
    * Save to this file path (or into this directory, keeping the link's file
    * name) and resolve to the path written. Node.js, Bun and Deno only. Without
-   * it, the download resolves to the bytes.
+   * it, the download resolves to the bytes (at most the client's `maxResponseBytes`).
    */
   to?: string | undefined;
+  /**
+   * With `to` a directory: replace a file there that has the link's name. Default false: such a
+   * download throws `UsageError`. A file path you name in `to` is always replaced.
+   */
+  overwrite?: boolean | undefined;
   signal?: AbortSignal | undefined;
   /** Give up on an attempt when no data arrives for this many milliseconds. Default 60000. */
   timeout?: number | undefined;
@@ -33,6 +38,10 @@ export interface DownloadContext {
   runtime: Runtime;
   logger: Logger;
   closeSignal?: AbortSignal | undefined;
+  /** The largest download into memory, in bytes. */
+  maxResponseBytes: number;
+  /** The total time for one download, retries included, in milliseconds; null for no limit. */
+  downloadTimeout: number | null;
 }
 
 const CONNECT_MS = 10_000;
@@ -77,7 +86,8 @@ function memorySink(): Sink {
 /**
  * The link's last path segment, decoded, as a file name. An encoded separator
  * (`..%2Fx`, `%5C..%5Cx`) must not move the file out of the directory, so only
- * the part after the last `/` or `\` is kept; anything unusable becomes "download".
+ * the part after the last `/` or `\` is kept; anything unusable, or starting with
+ * a dot, becomes "download".
  */
 function fileName(url: string): string {
   let name = '';
@@ -87,24 +97,37 @@ function fileName(url: string): string {
     // keep the default name
   }
   name = name.slice(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
-  if (name === '' || name === '.' || name === '..' || /[\u0000-\u001f\u007f]/.test(name)) return 'download';
+  // A leading dot (a dot segment, or a hidden file such as `.npmrc`) is never the link's audio.
+  if (name === '' || name.startsWith('.') || /[\u0000-\u001f\u007f]/.test(name)) return 'download';
   return name;
 }
 
-async function fileSink(to: string, url: string): Promise<Sink> {
+async function fileSink(to: string, url: string, overwrite: boolean): Promise<Sink> {
   const why = 'saving a download to a file';
   const fs = await nodeFs(why);
   const path = await nodePath(why);
   let target = to;
+  // Only a name chosen by the link is protected; a file path the caller names is replaced as asked.
+  let refuse = false;
   const stats = await fs.promises.stat(to).catch(() => null);
   if (stats?.isDirectory()) {
     target = path.join(to, fileName(url));
+    refuse = !overwrite;
     // fileName() leaves no separators, so this holds; checked again in case a
     // platform's path rules differ from ours.
     if (path.dirname(path.resolve(target)) !== path.resolve(to)) {
       throw new UsageError(`the link's file name would be saved outside ${to}; pass a file path as \`to\``);
     }
   }
+  const refuseExisting = async (): Promise<void> => {
+    if (!refuse) return;
+    const found = await fs.promises.lstat(target).then(
+      () => true,
+      () => false,
+    );
+    if (found) throw new UsageError(`${target} already exists; pass \`overwrite: true\` to replace it`);
+  };
+  await refuseExisting(); // before anything is sent
   const random = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, '0')).join('');
   const temp = path.join(path.dirname(target), `.${path.basename(target)}.${random}.part`);
   const handle: FileHandleLike = await fs.promises.open(temp, 'w');
@@ -120,6 +143,7 @@ async function fileSink(to: string, url: string): Promise<Sink> {
     reset: () => handle.truncate(0),
     finish: async () => {
       await close();
+      await refuseExisting(); // again: the file may have appeared during the download
       await fs.promises.rename(temp, target);
       return target;
     },
@@ -138,21 +162,52 @@ export async function download(ctx: DownloadContext, url: string | null | undefi
   const { policy, runtime, logger, signal } = { ...ctx, signal: options.signal };
   const idle = options.timeout ?? IDLE_MS;
   const what = `download ${shown}`;
-  const sink = options.to === undefined ? memorySink() : await fileSink(options.to, url);
+  const sink = options.to === undefined ? memorySink() : await fileSink(options.to, url, options.overwrite === true);
+  const limit = options.to === undefined ? ctx.maxResponseBytes : null;
+  const tooLarge = (status: number): ProtocolError =>
+    new ProtocolError({
+      statusCode: status,
+      errorMessage:
+        `${what} is larger than maxResponseBytes (${limit} bytes); ` +
+        'download it to a file with `to`, or raise maxResponseBytes',
+      rule: 'response_too_large',
+    });
+  // One deadline for the whole download, retries included.
+  const total = ctx.downloadTimeout;
+  const overall = new AbortController();
+  let overdue = false;
+  const timer =
+    total === null
+      ? undefined
+      : setTimeout(() => {
+          overdue = true;
+          overall.abort(new DOMException(`the download took longer than ${total} ms`, 'TimeoutError'));
+        }, total);
+  const expired = (cause?: unknown): APITimeoutError =>
+    new APITimeoutError(`${what} did not finish within downloadTimeout (${total} ms)`, {
+      kind: 'total',
+      mayHaveExecuted: false,
+      cause,
+    });
   const headers: Record<string, string> = { Accept: '*/*' };
   if (ctx.userAgent) headers['User-Agent'] = ctx.userAgent;
 
+  const deadlineAt = total === null ? null : runtime.clock() + total / 1000;
   let retriesDone = 0;
-  const retry = async (delay: number, reason: string): Promise<void> => {
+  /** Waits and counts a retry; false when the wait would pass downloadTimeout (the error is raised instead). */
+  const retry = async (delay: number, reason: string): Promise<boolean> => {
+    if (deadlineAt !== null && runtime.clock() + delay >= deadlineAt) return false;
     logger.info(`retrying ${what} in ${delay.toFixed(2)} s (attempt ${retriesDone + 1} failed: ${reason})`);
     await runtime.sleep(delay * 1000, signal);
     retriesDone += 1;
+    return true;
   };
   try {
     for (;;) {
       signal?.throwIfAborted();
+      if (overdue) throw expired();
       await sink.reset();
-      const attempt = attemptSignal([signal, ctx.closeSignal], CONNECT_MS + idle);
+      const attempt = attemptSignal([signal, ctx.closeSignal, overall.signal], CONNECT_MS + idle);
       const started = runtime.clock();
       let status: number;
       let response: Response;
@@ -160,14 +215,24 @@ export async function download(ctx: DownloadContext, url: string | null | undefi
         response = await abortable(ctx.fetch(url, { method: 'GET', headers, redirect: 'follow', signal: attempt.signal }), attempt.signal);
         status = response.status;
         if (status >= 200 && status < 300 && response.body) {
+          if (limit !== null && declaresMoreThan(response, limit)) {
+            void response.body.cancel().catch(() => undefined);
+            throw tooLarge(status);
+          }
           const reader = response.body.getReader();
           const stop = (): void => void reader.cancel(attempt.signal.reason).catch(() => undefined);
           attempt.signal.addEventListener('abort', stop, { once: true });
+          let size = 0;
           try {
             for (;;) {
               attempt.reset(idle);
               const { value, done } = await abortable(reader.read(), attempt.signal);
               if (done) break;
+              size += value.length;
+              if (limit !== null && size > limit) {
+                void reader.cancel().catch(() => undefined);
+                throw tooLarge(status);
+              }
               await sink.write(value);
             }
           } finally {
@@ -178,17 +243,16 @@ export async function download(ctx: DownloadContext, url: string | null | undefi
         }
       } catch (error) {
         attempt.done();
+        if (error instanceof ProtocolError) throw error; // too large: retrying would not help
         if (signal?.aborted) throw signal.reason ?? error;
         if (ctx.closeSignal?.aborted) throw new APIConnectionError(`${what} was cancelled because the client was closed`, { cause: error });
+        if (overdue) throw expired(error);
         const timedOut = attempt.timedOut();
         const phase = timedOut ? 'no_response' : failurePhase(error);
         const name = (error as { name?: string } | null)?.name ?? 'Error';
         logger.debug(`GET ${shown} failed: ${timedOut ? 'timeout' : name} (attempt ${retriesDone + 1})`);
         const decision = policy.decideTransport('GET', phase, { retriesDone });
-        if (decision.retry) {
-          await retry(decision.delay, name);
-          continue;
-        }
+        if (decision.retry && (await retry(decision.delay, name))) continue;
         // Only the error's name: a fetch error message may repeat the signed link.
         const message = `${phaseMessage(phase, shown)}: ${timedOut ? `no data for ${idle} ms` : name}`;
         throw timedOut
@@ -208,10 +272,7 @@ export async function download(ctx: DownloadContext, url: string | null | undefi
       // The storage body is not kept: it can echo details of the signed link.
       const { rule, retryAfter } = classifyResponse(status, response.headers, '', { rules: policy.rules });
       const decision = policy.decideStatus('GET', rule, { retriesDone, retryAfter });
-      if (decision.retry) {
-        await retry(decision.delay, `HTTP ${status}`);
-        continue;
-      }
+      if (decision.retry && (await retry(decision.delay, `HTTP ${status}`))) continue;
       throw buildStatusError(status, response.headers, '', {
         method: 'GET',
         reasonPhrase: `${what} failed: ${response.statusText || `HTTP ${status}`}`,
@@ -221,5 +282,7 @@ export async function download(ctx: DownloadContext, url: string | null | undefi
   } catch (error) {
     await sink.discard();
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
 }

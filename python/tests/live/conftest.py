@@ -57,7 +57,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         return
     skip = pytest.mark.skip(reason=f"live tests call the real API and can cost credits: set {LIVE_ENV}=1 to run them")
     for item in items:
-        if item.path.is_relative_to(HERE):
+        if item.path.is_relative_to(HERE) and item.get_closest_marker("smoke") is None:  # smoke has its own switch
             item.add_marker(skip)
 
 

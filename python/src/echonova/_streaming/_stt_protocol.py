@@ -1,10 +1,11 @@
 """Speech to Text stream protocol (sans-IO).
 
-``SttProtocol`` tracks one session: frames to send, events received, and how
-the session ended. ``SegmentPlan`` is the bookkeeping ``transcribe_stream``
-needs on top: where to cut segments, which audio is not yet cut (and so can be
-replayed after a reconnect), and which cut segments are still waiting for a
-result.
+``SttProtocol`` tracks one session, on the segment stream or the live stream:
+frames to send, events received, and how the session ended. ``SegmentPlan`` is
+the bookkeeping ``transcribe_stream`` needs on top: where to cut segments, which
+audio is not yet cut (and so can be replayed after a reconnect), and which cut
+segments are still waiting for a result. ``LivePlan`` is the same for
+``transcribe_live``, where the server ends each sentence itself.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from ._errors import CloseInfo, close_error, error_from_frame
 from ._link import encode_json
 from ._pcm_framer import BYTES_PER_SAMPLE, PcmFramer
 from ._types import (
+    PartialTranscript,
     SegmentMark,
     SessionEnded,
     SessionSaved,
@@ -43,6 +45,7 @@ logger = logging.getLogger("echonova.streaming")
 
 SttState = Literal["await_started", "open", "stopping", "ended", "closed", "failed"]
 MIN_RESULT_SECONDS = 0.05  # the SDK expects no transcript for shorter segments
+LIVE_REPLAY_SECONDS = 30.0  # a live sentence ends after 28 s of non-stop speech at most
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -53,17 +56,32 @@ def _str(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _partial(event: Mapping[str, Any]) -> PartialTranscript | None:
+    """A ``transcript.partial``, or None when it carries neither text field (it is dropped)."""
+    confirmed, tentative = _str(event.get("confirmed")), _str(event.get("tentative"))
+    if confirmed is None and tentative is None:
+        return None
+    return PartialTranscript(
+        confirmed=confirmed or "",
+        tentative=tentative or "",
+        language=_str(event.get("language")),
+        audio_seconds=_number(event.get("audioSeconds")),
+        raw=dict(event),
+    )
+
+
 class SttProtocol:
     def __init__(self, sample_rate: int, *, frame_ms: int = 100) -> None:
         self.sample_rate = sample_rate
         self.framer = PcmFramer(sample_rate, frame_ms=frame_ms)
         self.state: SttState = "await_started"
-        self.events: deque[SttEvent] = deque()
+        self.events: deque[SttEvent | PartialTranscript] = deque()
         self.started = False
         self.started_at: float | None = None
         self.session_id: str | None = None
         self.job_id: str | None = None  # from session.started: the ID the job gets once it is saved
         self.language: str | None = None
+        self.mode: str | None = None  # "live" on the live stream
         self.server_sample_rate: int | None = None
         self.max_session_seconds: float | None = None
         self.ended: SessionEnded | None = None
@@ -141,6 +159,7 @@ class SttProtocol:
                 self.session_id = _str(event.get("sessionId"))
                 self.job_id = _str(event.get("jobId"))
                 self.language = _str(event.get("language"))
+                self.mode = _str(event.get("mode"))
                 rate = event.get("sampleRate")
                 self.server_sample_rate = rate if isinstance(rate, int) and not isinstance(rate, bool) else None
                 limit = event.get("maxSessionSeconds")
@@ -163,6 +182,12 @@ class SttProtocol:
                 )
             )
             self.transcripts += 1
+        elif kind == "transcript.partial":
+            partial = _partial(event)
+            if partial is None:
+                logger.debug("ignoring a transcript.partial without text")
+            else:
+                self.events.append(partial)
         elif kind == "terminology.set":
             reply = TerminologySet(active=bool(event.get("active")), raw=dict(event))
             self.events.append(reply)
@@ -349,6 +374,9 @@ class SegmentPlan:
     def new_session(self) -> None:
         self.tail_answered = False
 
+    def handed_over(self) -> None:
+        """A rollover stopped the session cleanly: its audio is done with (after a cut, none is left)."""
+
     def take_dropped(self) -> tuple[SegmentMark, ...]:
         marks = tuple(self.pending)
         self.pending.clear()
@@ -359,6 +387,89 @@ class SegmentPlan:
 
     def finish(self) -> int:
         """End of the source: returns how many odd trailing bytes were dropped (0 or 1)."""
+        dropped = len(self._carry)
+        self._carry = b""
+        return dropped
+
+
+class LivePlan:
+    """What ``transcribe_live`` must replay after a reconnect.
+
+    The server ends each sentence itself and charges it when its transcript is
+    sent, so audio sent since the last transcript is not charged yet and can be
+    replayed. It keeps at most ``LIVE_REPLAY_SECONDS`` of it; speech trimmed
+    from a sentence still in progress is reported by ``take_dropped()``. It
+    has the methods of ``SegmentPlan`` that the transcriber uses, but never cuts.
+    """
+
+    def __init__(self, sample_rate: int) -> None:
+        self.sample_rate = sample_rate
+        self.limit = int(sample_rate * LIVE_REPLAY_SECONDS) * BYTES_PER_SAMPLE
+        self.uncut = bytearray()  # sent since the last transcript (at most ``limit``)
+        self.speaking = False  # a partial with words came after the last transcript
+        self._carry = b""
+        self._offset = 0  # stream offset (bytes) of the end of ``uncut``
+        self._lost = 0  # speech bytes trimmed from the current sentence
+        self._drops = 0
+
+    def split(self, chunk: bytes | bytearray | memoryview) -> list[Piece]:
+        data = self._carry + bytes(chunk)
+        if len(data) % 2:
+            self._carry, data = data[-1:], data[:-1]
+        else:
+            self._carry = b""
+        return [Piece(data, False)] if data else []
+
+    def delivered(self, data: bytes) -> None:
+        self.uncut += data
+        self._offset += len(data)
+        extra = len(self.uncut) - self.limit
+        if extra > 0:
+            del self.uncut[:extra]
+            if self.speaking:
+                self._lost += extra
+
+    def partial(self, partial: PartialTranscript) -> None:
+        if partial.confirmed or partial.tentative:
+            self.speaking = True
+
+    def result(self) -> None:
+        """A transcript (or a failed sentence) arrived: the audio before it is done with."""
+        self.uncut.clear()
+        self.speaking = False
+        self._lost = 0
+
+    def failed(self) -> None:
+        """One sentence failed (``upstream_error``); the session goes on. Its audio is kept for a replay."""
+        self.speaking = False
+        self._lost = 0
+
+    def handed_over(self) -> None:
+        """A rollover stopped the session cleanly: the server finished every sentence it had."""
+        self.result()
+
+    @property
+    def tail_answered(self) -> bool:
+        """No sentence is left in progress."""
+        return not self.speaking
+
+    def new_session(self) -> None:
+        pass
+
+    def take_dropped(self) -> tuple[SegmentMark, ...]:
+        if not self._lost:
+            return ()
+        rate = self.sample_rate * BYTES_PER_SAMPLE
+        end = self._offset - len(self.uncut)
+        mark = SegmentMark(self._drops, end / rate, self._lost / rate, True)
+        self._drops += 1
+        self._lost = 0
+        return (mark,)
+
+    def replay(self) -> bytes:
+        return bytes(self.uncut)
+
+    def finish(self) -> int:
         dropped = len(self._carry)
         self._carry = b""
         return dropped

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import v8 from 'node:v8';
 import vm from 'node:vm';
 
@@ -108,6 +109,7 @@ describe('REST relay', () => {
     for (const [method, path] of REST_ROUTES) {
       if (path.includes('{jobId}')) await h.jobs.record(path.split('/')[2], JOB_ID, 'demo-user'); // DELETE releases it
       if (path.includes('{sessionId}')) await h.jobs.record('agent-sessions', SESSION_ID, 'demo-user');
+      h.fake.respond = null;
       const response = await call(`${h.base}${concrete(path)}?limit=5`, { method });
       assert.equal(response.status, 200, `${method} ${path}`);
       await response.arrayBuffer();
@@ -387,6 +389,27 @@ describe('REST relay', () => {
     assert.equal(h.fake.requests.length, 1);
   });
 
+  test('the Origin check covers every spelling of the prefix that the router accepts', async () => {
+    reset();
+    // Express matches routes without regard to case, so these all reach the stream-token route.
+    for (const path of [
+      '/ECHONOVA/stream-token',
+      '/EchoNova/stream-token',
+      '/%65chonova/stream-token',
+      '/%45CHONOVA/stream-token',
+      '/echonova/stream-token/',
+    ]) {
+      const response = await call(h.origin + path, { method: 'POST', headers: { origin: 'https://evil.example.org' } });
+      assert.equal(response.status, 403, path);
+      assert.equal(response.headers.get('access-control-allow-origin'), null, path);
+      assert.equal(JSON.parse(await response.text()).errorMessage, 'Origin not allowed', path);
+    }
+    const listed = await call(`${h.origin}/ECHONOVA/stream-token`, { method: 'POST', headers: { origin: ORIGIN } });
+    assert.equal(listed.status, 200);
+    assert.equal(listed.headers.get('access-control-allow-origin'), ORIGIN);
+    await listed.arrayBuffer();
+  });
+
   test('healthz', async () => {
     const response = await fetch(`${h.origin}/healthz`);
     assert.equal(response.status, 200);
@@ -566,6 +589,47 @@ describe('job ownership', () => {
     assert.equal((await send(path, alice)).status, 404);
   });
 
+  test("a delete in flight and another user's create of the same job can't cross", async () => {
+    await h.jobs.record('text-to-speech', 'tts-race-1', 'alice');
+    /** @type {() => void} */
+    let answerDelete = () => {};
+    const deleteHeld = new Promise((resolve) => {
+      answerDelete = () => resolve(undefined);
+    });
+    h.fake.respond = async (req, res) => {
+      if (req.method === 'DELETE') await deleteHeld;
+      const data = req.method === 'DELETE' ? { deleted: true } : { jobId: 'tts-race-1', status: 'completed' };
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ data, success: true, statusCode: 200, errorMessage: null }));
+    };
+    const deleting = send('/v1/text-to-speech/jobs/tts-race-1', alice, 'DELETE');
+    while (!h.fake.requests.some((r) => r.method === 'DELETE' && r.path.endsWith('/tts-race-1'))) await sleep(5);
+    // While Alice's delete is at the API, the API hands the same job to Bob for the same input.
+    // Bob must not be given a job that is about to disappear: he gets a 503 and retries.
+    const bobs = await send('/v1/text-to-speech', bob, 'POST');
+    assert.equal(bobs.status, 503);
+    assert.match(JSON.parse(bobs.body).errorMessage, /temporarily unavailable/);
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-race-1', 'bob'), false);
+    answerDelete();
+    assert.equal((await deleting).status, 200);
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-race-1', 'alice'), false);
+    h.fake.respond = null;
+  });
+
+  test('a delete the API refuses keeps the job', async () => {
+    await h.jobs.record('text-to-speech', 'tts-keep-1', 'alice');
+    h.fake.respond = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ data: null, success: false, statusCode: 500, errorMessage: 'Internal server error' }));
+    };
+    assert.equal((await send('/v1/text-to-speech/jobs/tts-keep-1', alice, 'DELETE')).status, 500);
+    h.fake.respond = null;
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-keep-1', 'alice'), true);
+    // The delete is over, so the job can be handed out (and recorded) again.
+    assert.notEqual(await h.jobs.record('text-to-speech', 'tts-keep-1', 'bob'), false);
+    assert.equal(await h.jobs.isOwner('text-to-speech', 'tts-keep-1', 'bob'), true);
+  });
+
   test("a session is only its starter's", async () => {
     creates({ id: 'ses_alice_1', status: 'active', token: 'room-token', wsUrl: 'wss://room.example' });
     const started = await fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, {
@@ -640,6 +704,22 @@ test('the in-memory job store is bounded and fails closed', async () => {
   assert.equal(await jobs.isOwner('speech-to-text', 'a', 'alice'), false);
 });
 
+test('the in-memory job store checks the other owners and starts a delete in one step', async () => {
+  const jobs = new InMemoryJobOwners();
+  await jobs.record('text-to-speech', 'a', 'alice');
+  await jobs.record('text-to-speech', 'a', 'bob');
+  assert.equal(await jobs.beginDelete('text-to-speech', 'a', 'bob'), false); // Alice keeps it
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'bob'), false);
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'alice'), true);
+  assert.equal(await jobs.beginDelete('text-to-speech', 'a', 'alice'), true); // the last owner: delete it
+  assert.equal(await jobs.record('text-to-speech', 'a', 'bob'), false); // not while the delete runs
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'bob'), false);
+  await jobs.endDelete('text-to-speech', 'a', 'alice', true);
+  assert.equal(await jobs.isOwner('text-to-speech', 'a', 'alice'), false);
+  assert.equal(jobs.owners.size, 0);
+  assert.notEqual(await jobs.record('text-to-speech', 'a', 'bob'), false);
+});
+
 test('the upload cap', async () => {
   const h = await startProxy({ maxUploadBytes: MiB });
   try {
@@ -686,6 +766,16 @@ test('the config refuses unsafe settings', () => {
   assert.throws(() => makeSettings({ apiKey: API_KEY, upstreamUrl: 'https://api.echonova.ai/v1' }), ConfigError);
   assert.throws(() => createProxy(makeSettings({ apiKey: API_KEY })), ConfigError); // no auth hook, no demo token: fail closed
   assert.throws(() => createProxy(makeSettings({ apiKey: API_KEY, demoToken: 'change-me' })), /placeholder/); // the docs' example value
+  // A jobs store written for the old interface (hasOtherOwners/release) fails at startup, not on every DELETE.
+  const oldStore = /** @type {any} */ ({
+    record: async () => {},
+    isOwner: async () => true,
+    hasOtherOwners: async () => false,
+    release: async () => {},
+  });
+  const demo = makeSettings({ apiKey: API_KEY, demoToken: 'a-long-test-token' });
+  assert.throws(() => createProxy(demo, { jobs: oldStore }), /missing beginDelete, endDelete/);
+  assert.doesNotThrow(() => createProxy(demo, { jobs: new InMemoryJobOwners() }));
   const settings = settingsFromEnv({
     ECHONOVA_API_KEY: API_KEY,
     PROXY_ALLOWED_ORIGINS: 'https://a.example.com/, https://b.example.com',

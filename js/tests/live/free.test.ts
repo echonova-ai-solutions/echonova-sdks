@@ -125,3 +125,30 @@ describe('widgets (free)', () => {
     expect(expiresAt).toBeLessThan(before + 16 * 60_000);
   });
 });
+
+describe('agent management (read only)', () => {
+  liveTest('(9) agents.list, agentVoices.list and llm.models answer', ['ECHONOVA_API_KEY'], async () => {
+    const agents = await api().agents.list({ limit: 1 });
+    expect(agents.items.length).toBeLessThanOrEqual(1);
+    expect(typeof agents.total).toBe('number');
+    const voices = await api().agentVoices.list({ limit: 1 });
+    expect(voices.items.length).toBeLessThanOrEqual(1);
+    const models = await api().llm.models();
+    note(`agent catalog: ${agents.total} agents, ${models.length} models, request ${agents.requestId}`);
+    expect(models.length).toBeGreaterThanOrEqual(1);
+    for (const model of models) expect(typeof model.model).toBe('string');
+  });
+
+  liveTest('(10) agents.get, conversations, knowledge and workflow reads', ['ECHONOVA_API_KEY', 'ECHONOVA_AGENT_ID'], async () => {
+    const agentId = required('ECHONOVA_AGENT_ID');
+    const agent = await api().agents.get(agentId);
+    expect(agent.id).toBe(agentId);
+    const conversations = await api().agents.conversations.list(agentId, { limit: 1 });
+    expect(conversations.items.length).toBeLessThanOrEqual(1);
+    const knowledge = await api().agents.knowledge.list(agentId);
+    expect(Array.isArray(knowledge)).toBe(true);
+    const workflow = await api().agents.workflow.get(agentId);
+    expect(typeof workflow.revision).toBe('number');
+    note(`agent reads: ${knowledge.length} knowledge items, revision ${workflow.revision}, request ${conversations.requestId}`);
+  });
+});

@@ -21,15 +21,34 @@ from ._base_client import (
     _Pool,
     _Sink,
     aread_error_body,
+    aread_success_body,
     check_options,
     public_signature,
     read_error_body,
+    read_success_body,
 )
-from ._config import DEFAULT_MAX_RETRIES, DEFAULT_STREAM_KEEPALIVE, Runtime, Timeout
+from ._config import (
+    DEFAULT_DOWNLOAD_TIMEOUT,
+    DEFAULT_MAX_RESPONSE_BYTES,
+    DEFAULT_MAX_RETRIES,
+    DEFAULT_STREAM_KEEPALIVE,
+    Runtime,
+    Timeout,
+)
 from ._response import ApiResponse, raw_mode
-from ._transport import Action, Authenticate, Call, Failure, Flow, Send, Sleep
+from ._transport import Action, Authenticate, Call, Failure, Flow, ResponseTooLarge, Send, Sleep
 from .errors import EchoNovaError, UsageError
 from .resources.agents import Agents, AgentsWithRawResponse, AsyncAgents, AsyncAgentsWithRawResponse
+from .resources.catalog import (
+    AgentVoices,
+    AgentVoicesWithRawResponse,
+    AsyncAgentVoices,
+    AsyncAgentVoicesWithRawResponse,
+    AsyncLlm,
+    AsyncLlmWithRawResponse,
+    Llm,
+    LlmWithRawResponse,
+)
 from .resources.sound_cleaning import (
     AsyncSoundCleaning,
     AsyncSoundCleaningWithRawResponse,
@@ -47,6 +66,20 @@ from .resources.text_to_speech import (
     AsyncTextToSpeechWithRawResponse,
     TextToSpeech,
     TextToSpeechWithRawResponse,
+)
+from .resources.tools import (
+    AsyncAuthConnections,
+    AsyncAuthConnectionsWithRawResponse,
+    AsyncSecrets,
+    AsyncSecretsWithRawResponse,
+    AsyncTools,
+    AsyncToolsWithRawResponse,
+    AuthConnections,
+    AuthConnectionsWithRawResponse,
+    Secrets,
+    SecretsWithRawResponse,
+    Tools,
+    ToolsWithRawResponse,
 )
 from .resources.widgets import AsyncWidgets, AsyncWidgetsWithRawResponse, Widgets, WidgetsWithRawResponse
 
@@ -89,6 +122,11 @@ class EchoNova(BaseClient[httpx.Client]):
     seconds without sending anything, a stream sends a ping (default 30). It treats
     the connection as lost when a ping gets no answer within 15 s or nothing arrives
     for 60 s. None turns keepalive and these checks off.
+
+    ``max_response_bytes`` caps a successful API response body and a download
+    into memory (default 64 MiB); past it the SDK stops reading and raises
+    ``ProtocolError``. ``download_timeout`` limits the total time of one
+    download, retries included (default 600 s; None for no limit).
     """
 
     text_to_speech: TextToSpeech
@@ -96,6 +134,11 @@ class EchoNova(BaseClient[httpx.Client]):
     sound_cleaning: SoundCleaning
     widgets: Widgets
     agents: Agents
+    agent_voices: AgentVoices
+    llm: Llm
+    tools: Tools
+    secrets: Secrets
+    auth_connections: AuthConnections
 
     @public_signature
     def __init__(
@@ -114,6 +157,8 @@ class EchoNova(BaseClient[httpx.Client]):
         on_request: Callable[[httpx.Request], Any] | None = None,
         on_response: Callable[[httpx.Response], Any] | None = None,
         stream_keepalive: float | None = DEFAULT_STREAM_KEEPALIVE,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        download_timeout: float | None = DEFAULT_DOWNLOAD_TIMEOUT,
         _runtime: Runtime | None = None,
         _limits: _Limits | None = None,
         _api_key_from_env: bool = False,
@@ -135,6 +180,8 @@ class EchoNova(BaseClient[httpx.Client]):
             runtime=_runtime,
             limits=_limits,
             stream_keepalive=stream_keepalive,
+            max_response_bytes=max_response_bytes,
+            download_timeout=download_timeout,
             api_key_from_env=_api_key_from_env,
         )
         if http_client is not None and not isinstance(http_client, httpx.Client):
@@ -154,6 +201,11 @@ class EchoNova(BaseClient[httpx.Client]):
         self.sound_cleaning = SoundCleaning(self)
         self.widgets = Widgets(self)
         self.agents = Agents(self)
+        self.agent_voices = AgentVoices(self)
+        self.llm = Llm(self)
+        self.tools = Tools(self)
+        self.secrets = Secrets(self)
+        self.auth_connections = AuthConnections(self)
 
     @cached_property
     def with_raw_response(self) -> EchoNovaWithRawResponse:
@@ -175,6 +227,8 @@ class EchoNova(BaseClient[httpx.Client]):
         on_request: Callable[[httpx.Request], Any] | None = NOT_GIVEN,
         on_response: Callable[[httpx.Response], Any] | None = NOT_GIVEN,
         stream_keepalive: float | None = NOT_GIVEN,
+        max_response_bytes: int = NOT_GIVEN,
+        download_timeout: float | None = NOT_GIVEN,
     ) -> Self:
         """A copy with some options changed. It shares this client's connection pool: close this one, not the copy."""
         changes = {k: v for k, v in locals().items() if k != "self" and not k.startswith("__")}
@@ -224,14 +278,11 @@ class EchoNova(BaseClient[httpx.Client]):
             try:
                 if not response.is_success:
                     read_error_body(response)  # capped: an error body is only read for its message
-                elif action.sink is None:
-                    response.read()
                 else:
-                    for chunk in response.iter_bytes():
-                        action.sink.write(chunk)
+                    read_success_body(response, action, self._runtime.clock)
             finally:
-                response.close()
-        except httpx.HTTPError as exc:
+                response.close()  # mid-body, this drops the connection
+        except (httpx.HTTPError, ResponseTooLarge) as exc:
             return exc
         if not action.download and self._on_response is not None:
             self._on_response(response)
@@ -245,18 +296,22 @@ class EchoNova(BaseClient[httpx.Client]):
     # --- Downloads --------------------------------------------------------------------------------
 
     @overload
-    def download(self, url: str | None, to: None = None) -> bytes: ...
+    def download(self, url: str | None, to: None = None, *, overwrite: bool = False) -> bytes: ...
     @overload
-    def download(self, url: str | None, to: PathLike) -> Path: ...
-    def download(self, url: str | None, to: PathLike | None = None) -> bytes | Path:
+    def download(self, url: str | None, to: PathLike, *, overwrite: bool = False) -> Path: ...
+    def download(self, url: str | None, to: PathLike | None = None, *, overwrite: bool = False) -> bytes | Path:
         """Download a signed link (``audio_url``, ``output_url``) without sending your API key.
 
-        Returns the bytes, or streams to ``to`` (a file path, or a directory to keep
-        the link's file name) and returns the path. An expired link raises
-        ``DownloadExpiredError``: get the job again for a fresh one.
+        Returns the bytes (at most ``max_response_bytes``), or streams to ``to`` (a
+        file path, or a directory to keep the link's file name) and returns the path.
+        In a directory, an existing file with the link's name is replaced only with
+        ``overwrite=True`` (else ``UsageError``); a file path you name is always
+        replaced. The file appears only when the download is complete. The
+        whole download must finish within ``download_timeout``. An expired link
+        raises ``DownloadExpiredError``: get the job again for a fresh one.
         """
         url = self._download_url(url)
-        sink = _Sink(to, url)
+        sink = _Sink(to, url, overwrite=overwrite)
         try:
             self._run(self._download_flow(url, sink))
             return sink.finish()
@@ -293,6 +348,11 @@ class AsyncEchoNova(BaseClient[httpx.AsyncClient]):
     sound_cleaning: AsyncSoundCleaning
     widgets: AsyncWidgets
     agents: AsyncAgents
+    agent_voices: AsyncAgentVoices
+    llm: AsyncLlm
+    tools: AsyncTools
+    secrets: AsyncSecrets
+    auth_connections: AsyncAuthConnections
 
     @public_signature
     def __init__(
@@ -311,6 +371,8 @@ class AsyncEchoNova(BaseClient[httpx.AsyncClient]):
         on_request: Callable[[httpx.Request], Any] | None = None,
         on_response: Callable[[httpx.Response], Any] | None = None,
         stream_keepalive: float | None = DEFAULT_STREAM_KEEPALIVE,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        download_timeout: float | None = DEFAULT_DOWNLOAD_TIMEOUT,
         _runtime: Runtime | None = None,
         _limits: _Limits | None = None,
         _api_key_from_env: bool = False,
@@ -330,6 +392,8 @@ class AsyncEchoNova(BaseClient[httpx.AsyncClient]):
             runtime=_runtime,
             limits=_limits,
             stream_keepalive=stream_keepalive,
+            max_response_bytes=max_response_bytes,
+            download_timeout=download_timeout,
             api_key_from_env=_api_key_from_env,
         )
         if http_client is not None and not isinstance(http_client, httpx.AsyncClient):
@@ -349,6 +413,11 @@ class AsyncEchoNova(BaseClient[httpx.AsyncClient]):
         self.sound_cleaning = AsyncSoundCleaning(self)
         self.widgets = AsyncWidgets(self)
         self.agents = AsyncAgents(self)
+        self.agent_voices = AsyncAgentVoices(self)
+        self.llm = AsyncLlm(self)
+        self.tools = AsyncTools(self)
+        self.secrets = AsyncSecrets(self)
+        self.auth_connections = AsyncAuthConnections(self)
 
     @cached_property
     def with_raw_response(self) -> AsyncEchoNovaWithRawResponse:
@@ -370,6 +439,8 @@ class AsyncEchoNova(BaseClient[httpx.AsyncClient]):
         on_request: Callable[[httpx.Request], Any] | None = NOT_GIVEN,
         on_response: Callable[[httpx.Response], Any] | None = NOT_GIVEN,
         stream_keepalive: float | None = NOT_GIVEN,
+        max_response_bytes: int = NOT_GIVEN,
+        download_timeout: float | None = NOT_GIVEN,
     ) -> Self:
         """A copy with some options changed. It shares this client's connection pool: close this one, not the copy."""
         changes = {k: v for k, v in locals().items() if k != "self" and not k.startswith("__")}
@@ -419,14 +490,11 @@ class AsyncEchoNova(BaseClient[httpx.AsyncClient]):
             try:
                 if not response.is_success:
                     await aread_error_body(response)  # capped: an error body is only read for its message
-                elif action.sink is None:
-                    await response.aread()
                 else:
-                    async for chunk in response.aiter_bytes():
-                        action.sink.write(chunk)
+                    await aread_success_body(response, action, self._runtime.clock)
             finally:
-                await response.aclose()
-        except httpx.HTTPError as exc:
+                await response.aclose()  # mid-body, this drops the connection
+        except (httpx.HTTPError, ResponseTooLarge) as exc:
             return exc
         if not action.download:
             await _call_hook(self._on_response, response)
@@ -440,18 +508,22 @@ class AsyncEchoNova(BaseClient[httpx.AsyncClient]):
     # --- Downloads --------------------------------------------------------------------------------
 
     @overload
-    async def download(self, url: str | None, to: None = None) -> bytes: ...
+    async def download(self, url: str | None, to: None = None, *, overwrite: bool = False) -> bytes: ...
     @overload
-    async def download(self, url: str | None, to: PathLike) -> Path: ...
-    async def download(self, url: str | None, to: PathLike | None = None) -> bytes | Path:
+    async def download(self, url: str | None, to: PathLike, *, overwrite: bool = False) -> Path: ...
+    async def download(self, url: str | None, to: PathLike | None = None, *, overwrite: bool = False) -> bytes | Path:
         """Download a signed link (``audio_url``, ``output_url``) without sending your API key.
 
-        Returns the bytes, or streams to ``to`` (a file path, or a directory to keep
-        the link's file name) and returns the path. An expired link raises
-        ``DownloadExpiredError``: get the job again for a fresh one.
+        Returns the bytes (at most ``max_response_bytes``), or streams to ``to`` (a
+        file path, or a directory to keep the link's file name) and returns the path.
+        In a directory, an existing file with the link's name is replaced only with
+        ``overwrite=True`` (else ``UsageError``); a file path you name is always
+        replaced. The file appears only when the download is complete. The
+        whole download must finish within ``download_timeout``. An expired link
+        raises ``DownloadExpiredError``: get the job again for a fresh one.
         """
         url = self._download_url(url)
-        sink = _Sink(to, url)
+        sink = _Sink(to, url, overwrite=overwrite)
         try:
             await self._run(self._download_flow(url, sink))
             return sink.finish()
@@ -492,6 +564,11 @@ class EchoNovaWithRawResponse:
         self.sound_cleaning = SoundCleaningWithRawResponse(client.sound_cleaning)
         self.widgets = WidgetsWithRawResponse(client.widgets)
         self.agents = AgentsWithRawResponse(client.agents)
+        self.agent_voices = AgentVoicesWithRawResponse(client.agent_voices)
+        self.llm = LlmWithRawResponse(client.llm)
+        self.tools = ToolsWithRawResponse(client.tools)
+        self.secrets = SecretsWithRawResponse(client.secrets)
+        self.auth_connections = AuthConnectionsWithRawResponse(client.auth_connections)
 
 
 class AsyncEchoNovaWithRawResponse:
@@ -501,3 +578,8 @@ class AsyncEchoNovaWithRawResponse:
         self.sound_cleaning = AsyncSoundCleaningWithRawResponse(client.sound_cleaning)
         self.widgets = AsyncWidgetsWithRawResponse(client.widgets)
         self.agents = AsyncAgentsWithRawResponse(client.agents)
+        self.agent_voices = AsyncAgentVoicesWithRawResponse(client.agent_voices)
+        self.llm = AsyncLlmWithRawResponse(client.llm)
+        self.tools = AsyncToolsWithRawResponse(client.tools)
+        self.secrets = AsyncSecretsWithRawResponse(client.secrets)
+        self.auth_connections = AsyncAuthConnectionsWithRawResponse(client.auth_connections)

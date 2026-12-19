@@ -22,8 +22,8 @@ export class ConfigError extends Error {
  * @property {number} streamTokenTtl Stream token lifetime, in seconds.
  * @property {number} requestsPerMinute Demo quota, per user.
  * @property {number} maxStreamsPerUser Demo quota, per user.
- * @property {number} maxStreamsTotal Demo quota, all users. The EchoNova workspace allows 10 concurrent streams in total.
- * @property {Set<string>} agentIds Agents whose sessions apps may start, read and end. None by default: the agent session routes answer 404 until you list your agents (ECHONOVA_AGENT_IDS, comma-separated).
+ * @property {number} maxStreamsTotal Demo quota, all users, TTS and STT together. The EchoNova workspace limits each kind on its own: concurrentTtsStreams and concurrentSttStreams, 10 each when the plan sets none.
+ * @property {Set<string>} agentIds Agents whose sessions apps may start, list, read and end. None by default: the agent session routes answer 404 until you list your agents (ECHONOVA_AGENT_IDS, comma-separated).
  * @property {number} maxUploadBytes Upload cap. The API takes files up to 150 MiB; this leaves room for multipart overhead.
  * @property {number} connectTimeoutMs Upstream connect timeout.
  * @property {number} readTimeoutMs Upstream read timeout. Long synchronous calls (STT, Sound Cleaning) can take minutes.

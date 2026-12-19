@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -13,8 +14,8 @@ import httpx
 import pytest
 
 from _support import JOB_ID, MP3, WAV, Recorder, envelope_body, load_mapping, make_async_client, make_client
+from echonova import AsyncPage, Page, types
 from echonova import _operations as ops
-from echonova import types
 
 JOB = {
     "id": JOB_ID,
@@ -35,8 +36,20 @@ def respond(request: httpx.Request) -> httpx.Response:
         if fmt == "json":
             return httpx.Response(200, json={"id": JOB_ID, "text": "hello"}, headers={"X-Request-Id": "r"})
         return httpx.Response(200, text="1\n00:00:00,000 --> 00:00:01,000\nhello\n", headers={"X-Request-Id": "r"})
-    if request.method == "GET" and path.endswith(("/jobs", "/voices")):
+    if request.method == "GET" and path.endswith(("/jobs", "/voices", "/v1/agents")):
         return httpx.Response(200, json=envelope_body({"items": [], "total": 0}))
+    if request.method == "GET" and path.endswith(("/transcript", "/test-runs", "/knowledge")):
+        return httpx.Response(200, json=envelope_body([]))
+    if request.method == "GET" and path in ("/v1/tools", "/v1/secrets", "/v1/auth-connections", "/v1/agent-voices"):
+        return httpx.Response(200, json=envelope_body({"items": [], "total": 0}))
+    if path.endswith("/recording"):
+        return httpx.Response(200, json=envelope_body({"url": "https://storage.example.com/r.wav?sig=x"}))
+    if request.method == "GET" and path.endswith("/conversations"):
+        return httpx.Response(200, json=envelope_body({"items": [], "total": 0}))
+    if path == "/v1/llm/models":
+        return httpx.Response(200, json=envelope_body([]))
+    if "/client-tools" in path or "/greeting-presets" in path or path.endswith("/variable-usage"):
+        return httpx.Response(200, json=envelope_body([]))  # these answer with the whole list
     return httpx.Response(200, json=envelope_body(JOB))
 
 
@@ -52,6 +65,21 @@ class Case:
     file: tuple[str, str] | None = None  # (filename, content type)
     result: type | None = None
 
+
+# An inline OpenAPI document is free-form data: its snake_case keys and nulls must reach the API unchanged.
+OPENAPI_DOC: dict[str, Any] = {
+    "openapi": "3.0.3",
+    "info": {"title": "Orders API", "version": "1.0.0", "x_owner_team": None},
+    "paths": {
+        "/orders/{order_id}": {
+            "get": {
+                "operationId": "get_order",
+                "parameters": [{"name": "order_id", "in": "path", "required": True, "schema": {"type": "string"}}],
+            }
+        }
+    },
+    "components": {"schemas": {"order_status": {"type": "string", "x_internal_name": "status_v2"}}},
+}
 
 TERMS: types.Terminology = {"keywords": ["KYC", {"term": "Emirates NBD", "variants": ["امريتس ان بي دي"]}]}
 
@@ -301,17 +329,766 @@ CASES = [
         f"/v1/agents/{AGENT_ID}/sessions/{JOB_ID}/end",
         result=types.AgentSession,
     ),
+    Case(
+        "agents.list",
+        lambda c: c.agents.list(status="archived", q="sales"),
+        "GET",
+        "/v1/agents",
+        query={"status": "archived", "q": "sales"},
+        result=Page,
+    ),
+    Case(
+        "agents.list paged",
+        lambda c: c.agents.list(offset=20, limit=10),
+        "GET",
+        "/v1/agents",
+        query={"offset": "20", "limit": "10"},
+        result=Page,
+    ),
+    Case("agents.list defaults", lambda c: c.agents.list(), "GET", "/v1/agents", result=Page),
+    Case(
+        "agents.get",
+        lambda c: c.agents.get(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}",
+        result=types.Agent,
+    ),
+    Case(
+        "agents.create",
+        lambda c: c.agents.create(
+            name="Sales assistant",
+            system_prompt="You are a friendly sales assistant.",
+            voices=[{"voice_id": "v1", "language": "ar"}],
+            llm_model="model-1",
+        ),
+        "POST",
+        "/v1/agents",
+        json={
+            "name": "Sales assistant",
+            "systemPrompt": "You are a friendly sales assistant.",
+            "voices": [{"voiceId": "v1", "language": "ar"}],
+            "llmModel": "model-1",
+        },
+        result=types.Agent,
+    ),
+    Case(
+        "agents.create every field",
+        lambda c: c.agents.create(
+            name="Support",
+            system_prompt="Help {{ name }}.",
+            voices=[
+                {"voice_id": "v1", "language": "ar", "is_default": True, "speed": 1.1, "num_steps": 32},
+                {"voice_id": "v2", "language": "en", "cfg": 2.5, "tashkeel": False, "expressiveness": 2},
+            ],
+            llm_model="model-1",
+            description="Answers support calls",
+            first_message="Hello {{ name }}",
+            variables=[
+                {"name": "name", "kind": "input", "type": "string", "required": True, "default": "there"},
+                {"name": "tier", "kind": "state", "type": "enum", "enum_values": ["gold", "silver"]},
+            ],
+            idempotency_key="create-1",
+        ),
+        "POST",
+        "/v1/agents",
+        json={
+            "name": "Support",
+            "systemPrompt": "Help {{ name }}.",
+            "voices": [
+                {"voiceId": "v1", "language": "ar", "isDefault": True, "speed": 1.1, "numSteps": 32},
+                {"voiceId": "v2", "language": "en", "cfg": 2.5, "tashkeel": False, "expressiveness": 2},
+            ],
+            "llmModel": "model-1",
+            "description": "Answers support calls",
+            "firstMessage": "Hello {{ name }}",
+            "variables": [
+                {"name": "name", "kind": "input", "type": "string", "required": True, "default": "there"},
+                {"name": "tier", "kind": "state", "type": "enum", "enumValues": ["gold", "silver"]},
+            ],
+        },
+        result=types.Agent,
+    ),
+    Case(
+        "agents.update one field",
+        lambda c: c.agents.update(AGENT_ID, name="Support"),
+        "PATCH",
+        f"/v1/agents/{AGENT_ID}",
+        json={"name": "Support"},
+        result=types.Agent,
+    ),
+    Case(
+        "agents.update nested settings",
+        lambda c: c.agents.update(
+            AGENT_ID,
+            description="",
+            greeting_mode="generated",
+            llm_temperature=0.4,
+            llm_reasoning_effort="low",
+            settings={
+                "record_calls": True,
+                "time_zone": "Asia/Dubai",
+                "working_hours": {"enabled": True, "start_minute": 540, "end_minute": 1020},
+                "limits": {"max_duration_seconds": 600, "concurrency_limit": 5},
+                "chat_limits": {"max_messages": 40},
+            },
+            rag={"enabled": True, "top_k": 4, "min_similarity": 0.6},
+            db_tools={"enabled": False, "resource_ids": []},
+            sound_tags=True,
+            fillers={"enabled": True, "think_sympathy": ["One moment"]},
+            interruption={"mode": "fast", "min_speech_seconds": 0.5, "extra_ignore_words": ["yes"]},
+            opening={"first_speaker": "caller", "speak_after_seconds": 2.5, "interruptible": False},
+            variables_on_missing="reject",
+            calls_offered="both",
+            avatar={"provider": "anam", "avatar_id": "face-1", "video_quality": "high"},
+        ),
+        "PATCH",
+        f"/v1/agents/{AGENT_ID}",
+        json={
+            "description": "",
+            "greetingMode": "generated",
+            "llmTemperature": 0.4,
+            "llmReasoningEffort": "low",
+            "settings": {
+                "recordCalls": True,
+                "timeZone": "Asia/Dubai",
+                "workingHours": {"enabled": True, "startMinute": 540, "endMinute": 1020},
+                "limits": {"maxDurationSeconds": 600, "concurrencyLimit": 5},
+                "chatLimits": {"maxMessages": 40},
+            },
+            "rag": {"enabled": True, "topK": 4, "minSimilarity": 0.6},
+            "dbTools": {"enabled": False, "resourceIds": []},
+            "soundTags": True,
+            "fillers": {"enabled": True, "thinkSympathy": ["One moment"]},
+            "interruption": {"mode": "fast", "minSpeechSeconds": 0.5, "extraIgnoreWords": ["yes"]},
+            "opening": {"firstSpeaker": "caller", "speakAfterSeconds": 2.5, "interruptible": False},
+            "variablesOnMissing": "reject",
+            "callsOffered": "both",
+            "avatar": {"provider": "anam", "avatarId": "face-1", "videoQuality": "high"},
+        },
+        result=types.Agent,
+    ),
+    Case(
+        "agents.update removes a cap with null",
+        lambda c: c.agents.update(AGENT_ID, settings={"limits": {"concurrency_limit": None}}),
+        "PATCH",
+        f"/v1/agents/{AGENT_ID}",
+        json={"settings": {"limits": {"concurrencyLimit": None}}},
+        result=types.Agent,
+    ),
+    Case(
+        "agents.compare",
+        lambda c: c.agents.compare([AGENT_ID, JOB_ID]),
+        "GET",
+        "/v1/agents/compare",
+        query={"ids": f"{AGENT_ID},{JOB_ID}"},
+        result=types.AgentComparison,
+    ),
+    Case(
+        "agents.duplicate",
+        lambda c: c.agents.duplicate(AGENT_ID, name="Support (Arabic)"),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/duplicate",
+        json={"name": "Support (Arabic)"},
+        result=types.Agent,
+    ),
+    Case(
+        "agents.duplicate default name",
+        lambda c: c.agents.duplicate(AGENT_ID),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/duplicate",
+        json={},  # the body is required; the copy is named after the original
+    ),
+    Case(
+        "agents.archive",
+        lambda c: c.agents.archive(AGENT_ID),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/archive",
+        result=types.Agent,
+    ),
+    Case(
+        "agents.restore",
+        lambda c: c.agents.restore(AGENT_ID),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/restore",
+        result=types.Agent,
+    ),
+    Case(
+        "agents.conversations.list",
+        lambda c: c.agents.conversations.list(AGENT_ID, offset=20, limit=10),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/conversations",
+        query={"offset": "20", "limit": "10"},
+        result=Page,
+    ),
+    Case(
+        "agents.conversations.list defaults",
+        lambda c: c.agents.conversations.list(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/conversations",
+        result=Page,
+    ),
+    Case(
+        "agents.conversations.get",
+        lambda c: c.agents.conversations.get(AGENT_ID, JOB_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/conversations/{JOB_ID}",
+        result=types.ConversationDetail,
+    ),
+    Case(
+        "agents.conversations.transcript",
+        lambda c: c.agents.conversations.transcript(AGENT_ID, JOB_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/conversations/{JOB_ID}/transcript",
+        result=list,
+    ),
+    Case(
+        "agents.conversations.transcript limit and before",
+        lambda c: c.agents.conversations.transcript(AGENT_ID, JOB_ID, limit=50, before="2026-11-02T10:00:00.000Z"),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/conversations/{JOB_ID}/transcript",
+        query={"limit": "50", "before": "2026-11-02T10:00:00.000Z"},
+        result=list,
+    ),
+    Case(
+        "agents.conversations.recording",
+        lambda c: c.agents.conversations.recording(AGENT_ID, JOB_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/conversations/{JOB_ID}/recording",
+        result=types.RecordingLink,
+    ),
+    Case(
+        "agents.test_runs.list",
+        lambda c: c.agents.test_runs.list(AGENT_ID, limit=5),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/test-runs",
+        query={"limit": "5"},
+        result=list,
+    ),
+    Case(
+        "agents.test_runs.get",
+        lambda c: c.agents.test_runs.get(AGENT_ID, "run_1"),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/test-runs/run_1",
+        result=types.TestRunDetail,
+    ),
+    Case(
+        "agents.knowledge.list",
+        lambda c: c.agents.knowledge.list(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/knowledge",
+        result=list,
+    ),
+    Case(
+        "agents.knowledge.add_text",
+        lambda c: c.agents.knowledge.add_text(
+            AGENT_ID, name="Opening hours", content="We are open Sunday to Thursday, 9 am to 5 pm."
+        ),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/knowledge/text",
+        json={"name": "Opening hours", "content": "We are open Sunday to Thursday, 9 am to 5 pm."},
+        result=types.KnowledgeItem,
+    ),
+    Case(
+        "agents.knowledge.add_web",
+        lambda c: c.agents.knowledge.add_web(AGENT_ID, url="https://example.com/faq"),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/knowledge/web",
+        json={"url": "https://example.com/faq"},
+        result=types.KnowledgeItem,
+    ),
+    Case(
+        "agents.knowledge.add_web every field",
+        lambda c: c.agents.knowledge.add_web(
+            AGENT_ID, url="https://example.com/faq", name="FAQ page", type="website", depth=2, max_urls=20
+        ),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/knowledge/web",
+        json={"url": "https://example.com/faq", "name": "FAQ page", "type": "website", "depth": 2, "maxUrls": 20},
+        result=types.KnowledgeItem,
+    ),
+    Case(
+        "agents.knowledge.set_rag",
+        lambda c: c.agents.knowledge.set_rag(AGENT_ID, enabled=True, top_k=5, min_similarity=0.3),
+        "PATCH",
+        f"/v1/agents/{AGENT_ID}/rag",
+        json={"enabled": True, "topK": 5, "minSimilarity": 0.3},
+        result=types.RagSettings,
+    ),
+    Case(
+        "agents.knowledge.set_rag off",
+        lambda c: c.agents.knowledge.set_rag(AGENT_ID, enabled=False),
+        "PATCH",
+        f"/v1/agents/{AGENT_ID}/rag",
+        json={"enabled": False},
+        result=types.RagSettings,
+    ),
+    Case(
+        "agents.tools.list",
+        lambda c: c.agents.tools.list(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/tools",
+        result=types.AgentToolList,
+    ),
+    Case(
+        "agents.tools.attach",
+        lambda c: c.agents.tools.attach(AGENT_ID, ["tl_1", "tl_2"]),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/tools/attach",
+        json={"toolIds": ["tl_1", "tl_2"]},
+        result=types.AgentToolList,
+    ),
+    Case(
+        "agents.tools.detach",
+        lambda c: c.agents.tools.detach(AGENT_ID, ["tl_1"]),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/tools/detach",
+        json={"toolIds": ["tl_1"]},
+        result=types.AgentToolList,
+    ),
+    Case(
+        "agents.tools.set_assignments",
+        lambda c: c.agents.tools.set_assignments(
+            AGENT_ID, "tl_1", [{"path": "order.status", "variable": "order_status"}]
+        ),
+        "PUT",
+        f"/v1/agents/{AGENT_ID}/tools/tl_1/assignments",
+        json={"assignments": [{"path": "order.status", "variable": "order_status"}]},
+        result=types.AgentToolList,
+    ),
+    Case(
+        "agents.tools.set_assignments empty removes them",
+        lambda c: c.agents.tools.set_assignments(AGENT_ID, "tl_1", []),
+        "PUT",
+        f"/v1/agents/{AGENT_ID}/tools/tl_1/assignments",
+        json={"assignments": []},
+        result=types.AgentToolList,
+    ),
+    Case(
+        "tools.list",
+        lambda c: c.tools.list(offset=20, limit=10),
+        "GET",
+        "/v1/tools",
+        query={"offset": "20", "limit": "10"},
+        result=Page,
+    ),
+    Case("tools.list defaults", lambda c: c.tools.list(), "GET", "/v1/tools", result=Page),
+    Case("tools.get", lambda c: c.tools.get("tl_1"), "GET", "/v1/tools/tl_1", result=types.Tool),
+    Case(
+        "tools.create_webhook",
+        lambda c: c.tools.create_webhook(
+            name="Order lookup",
+            description="Finds an order by its number.",
+            webhook={
+                "target": {"url": "https://api.example.com/orders/{orderId}", "method": "GET", "timeout_ms": 10000},
+                "parameters": [
+                    {
+                        "location": "path",
+                        "name": "orderId",
+                        "data_type": "string",
+                        "required": True,
+                        "value_type": "llm",
+                        "description": "The order number the caller gave.",
+                    },
+                    {
+                        "location": "header",
+                        "name": "X-Api-Key",
+                        "data_type": "string",
+                        "required": True,
+                        "value_type": "secret",
+                        "secret_id": "YOUR_SECRET_ID",
+                    },
+                    {
+                        "location": "header",
+                        "name": "Accept",
+                        "data_type": "string",
+                        "required": False,
+                        "value_type": "constant",
+                        "constant_value": "application/json",
+                    },
+                ],
+                "connection_id": "YOUR_AUTH_CONNECTION_ID",
+            },
+            idempotency_key="webhook-1",
+        ),
+        "POST",
+        "/v1/tools/webhook",
+        json={
+            "name": "Order lookup",
+            "description": "Finds an order by its number.",
+            "webhook": {
+                "target": {"url": "https://api.example.com/orders/{orderId}", "method": "GET", "timeoutMs": 10000},
+                "parameters": [
+                    {
+                        "location": "path",
+                        "name": "orderId",
+                        "dataType": "string",
+                        "required": True,
+                        "valueType": "llm",
+                        "description": "The order number the caller gave.",
+                    },
+                    {
+                        "location": "header",
+                        "name": "X-Api-Key",
+                        "dataType": "string",
+                        "required": True,
+                        "valueType": "secret",
+                        "secretId": "YOUR_SECRET_ID",
+                    },
+                    {
+                        "location": "header",
+                        "name": "Accept",
+                        "dataType": "string",
+                        "required": False,
+                        "valueType": "constant",
+                        "constantValue": "application/json",
+                    },
+                ],
+                "connectionId": "YOUR_AUTH_CONNECTION_ID",
+            },
+        },
+        result=types.Tool,
+    ),
+    Case(
+        "tools.create_webhook minimal",
+        lambda c: c.tools.create_webhook(
+            name="Ping", webhook={"target": {"url": "https://api.example.com/ping", "method": "POST"}}
+        ),
+        "POST",
+        "/v1/tools/webhook",
+        json={"name": "Ping", "webhook": {"target": {"url": "https://api.example.com/ping", "method": "POST"}}},
+        result=types.Tool,
+    ),
+    Case(
+        "tools.create_openapi from a url",
+        lambda c: c.tools.create_openapi(
+            name="Orders API",
+            url="https://api.example.com/openapi.json",
+            base_url_override="https://api.example.com",
+        ),
+        "POST",
+        "/v1/tools/openapi",
+        json={
+            "name": "Orders API",
+            "url": "https://api.example.com/openapi.json",
+            "baseUrlOverride": "https://api.example.com",
+        },
+        result=types.Tool,
+    ),
+    Case(
+        "tools.create_openapi inline spec every field",
+        lambda c: c.tools.create_openapi(
+            name="Orders API",
+            spec=OPENAPI_DOC,
+            base_url_override="https://api.example.com",
+            description="Orders and refunds",
+            include_operations=["get_order"],
+            auth_connection_id="YOUR_AUTH_CONNECTION_ID",
+            operation_edits=[
+                {
+                    "name": "get_order",
+                    "description": "Find an order by its number.",
+                    "field_values": [
+                        {
+                            "target": "parameter",
+                            "name": "region",
+                            "location": "query",
+                            "value_type": "constant",
+                            "constant_value": "eu-west",
+                        },
+                        {"target": "parameter", "name": "X-Key", "value_type": "secret", "secret_id": "YOUR_SECRET_ID"},
+                    ],
+                    "auth": {"mode": "connection", "connection_id": "YOUR_AUTH_CONNECTION_ID"},
+                },
+                {"name": "list_orders", "auth": {"mode": "none"}},
+            ],
+            idempotency_key="openapi-1",
+        ),
+        "POST",
+        "/v1/tools/openapi",
+        json={
+            "name": "Orders API",
+            "spec": OPENAPI_DOC,  # the document is sent as given: its keys are data
+            "baseUrlOverride": "https://api.example.com",
+            "description": "Orders and refunds",
+            "includeOperations": ["get_order"],
+            "authConnectionId": "YOUR_AUTH_CONNECTION_ID",
+            "operationEdits": [
+                {
+                    "name": "get_order",
+                    "description": "Find an order by its number.",
+                    "fieldValues": [
+                        {
+                            "target": "parameter",
+                            "name": "region",
+                            "location": "query",
+                            "valueType": "constant",
+                            "constantValue": "eu-west",
+                        },
+                        {"target": "parameter", "name": "X-Key", "valueType": "secret", "secretId": "YOUR_SECRET_ID"},
+                    ],
+                    "auth": {"mode": "connection", "connectionId": "YOUR_AUTH_CONNECTION_ID"},
+                },
+                {"name": "list_orders", "auth": {"mode": "none"}},
+            ],
+        },
+        result=types.Tool,
+    ),
+    Case(
+        "tools.preview_openapi from a url",
+        lambda c: c.tools.preview_openapi(url="https://api.example.com/openapi.json"),
+        "POST",
+        "/v1/tools/openapi/preview",
+        json={"url": "https://api.example.com/openapi.json"},
+        result=types.OpenApiPreview,
+    ),
+    Case(
+        "tools.preview_openapi inline spec",
+        lambda c: c.tools.preview_openapi(spec=OPENAPI_DOC, base_url_override="https://api.example.com"),
+        "POST",
+        "/v1/tools/openapi/preview",
+        json={"spec": OPENAPI_DOC, "baseUrlOverride": "https://api.example.com"},
+        result=types.OpenApiPreview,
+    ),
+    Case(
+        "secrets.list",
+        lambda c: c.secrets.list(offset=20, limit=10),
+        "GET",
+        "/v1/secrets",
+        query={"offset": "20", "limit": "10"},
+        result=Page,
+    ),
+    Case("secrets.list defaults", lambda c: c.secrets.list(), "GET", "/v1/secrets", result=Page),
+    Case(
+        "auth_connections.list",
+        lambda c: c.auth_connections.list(offset=20, limit=10),
+        "GET",
+        "/v1/auth-connections",
+        query={"offset": "20", "limit": "10"},
+        result=Page,
+    ),
+    Case(
+        "auth_connections.list defaults",
+        lambda c: c.auth_connections.list(),
+        "GET",
+        "/v1/auth-connections",
+        result=Page,
+    ),
+    Case(
+        "agents.workflow.get",
+        lambda c: c.agents.workflow.get(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/workflow",
+        result=types.Workflow,
+    ),
+    Case(
+        "agents.workflow.save_draft",
+        lambda c: c.agents.workflow.save_draft(AGENT_ID, {"workflow": {"nodes": {}, "edges": {}}}, revision=3),
+        "PUT",
+        f"/v1/agents/{AGENT_ID}/workflow/draft",
+        json={"document": '{"workflow":{"nodes":{},"edges":{}}}', "revision": 3},
+        result=types.Workflow,
+    ),
+    # The document is user data: its snake_case keys, nulls and Arabic text reach the API as written.
+    Case(
+        "agents.workflow.save_draft keeps the document as written",
+        lambda c: c.agents.workflow.save_draft(
+            AGENT_ID, {"dynamic_variables": {"customer_name": "أحمد", "order_id": None}}, revision=0
+        ),
+        "PUT",
+        f"/v1/agents/{AGENT_ID}/workflow/draft",
+        json={"document": '{"dynamic_variables":{"customer_name":"أحمد","order_id":null}}', "revision": 0},
+        result=types.Workflow,
+    ),
+    Case(
+        "agents.workflow.publish",
+        lambda c: c.agents.workflow.publish(AGENT_ID, revision=3),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/workflow/publish",
+        json={"revision": 3},
+        result=types.WorkflowPublishResult,
+    ),
+    Case(
+        "agents.workflow.discard",
+        lambda c: c.agents.workflow.discard(AGENT_ID),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/workflow/discard",
+        result=types.Workflow,
+    ),
+    Case(
+        "agents.workflow.remove",
+        lambda c: c.agents.workflow.remove(AGENT_ID),
+        "DELETE",
+        f"/v1/agents/{AGENT_ID}/workflow",
+        result=types.WorkflowRemoved,
+    ),
+    Case(
+        "agents.client_tools.list",
+        lambda c: c.agents.client_tools.list(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/client-tools",
+        result=list,
+    ),
+    Case(
+        "agents.client_tools.create",
+        lambda c: c.agents.client_tools.create(
+            AGENT_ID,
+            name="open_cart",
+            description="Opens the cart screen in the app",
+            parameters=[
+                {"name": "cart_id", "type": "string", "required": True},
+                {"name": "size", "type": "enum", "enum_values": ["small", "large"]},
+                {"name": "customer_name", "type": "string", "value": "{{ customer_name }}"},
+            ],
+            expects_response=True,
+            timeout_seconds=10,
+            assignments=[{"path": "cart.total", "variable": "cart_total"}],
+        ),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/client-tools",
+        json={
+            "name": "open_cart",
+            "description": "Opens the cart screen in the app",
+            "parameters": [
+                {"name": "cart_id", "type": "string", "required": True},
+                {"name": "size", "type": "enum", "enumValues": ["small", "large"]},
+                {"name": "customer_name", "type": "string", "value": "{{ customer_name }}"},
+            ],
+            "expectsResponse": True,
+            "timeoutSeconds": 10,
+            "assignments": [{"path": "cart.total", "variable": "cart_total"}],
+        },
+        result=list,
+    ),
+    Case(
+        "agents.client_tools.create minimal",
+        lambda c: c.agents.client_tools.create(AGENT_ID, name="close_cart", description="Closes it", parameters=[]),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/client-tools",
+        json={"name": "close_cart", "description": "Closes it", "parameters": []},
+        result=list,
+    ),
+    Case(
+        "agents.client_tools.update",
+        lambda c: c.agents.client_tools.update(
+            AGENT_ID, "open_cart", new_name="show_cart", expects_response=False, assignments=[]
+        ),
+        "PATCH",
+        f"/v1/agents/{AGENT_ID}/client-tools/open_cart",
+        json={"name": "show_cart", "expectsResponse": False, "assignments": []},
+        result=list,
+    ),
+    Case(
+        "agents.client_tools.update one field",
+        lambda c: c.agents.client_tools.update(AGENT_ID, "open_cart", timeout_seconds=30),
+        "PATCH",
+        f"/v1/agents/{AGENT_ID}/client-tools/open_cart",
+        json={"timeoutSeconds": 30},
+        result=list,
+    ),
+    Case(
+        "agents.client_tools.remove",
+        lambda c: c.agents.client_tools.remove(AGENT_ID, "open_cart"),
+        "DELETE",
+        f"/v1/agents/{AGENT_ID}/client-tools/open_cart",
+        result=list,
+    ),
+    Case(
+        "agents.greeting_presets.list",
+        lambda c: c.agents.greeting_presets.list(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/greeting-presets",
+        result=list,
+    ),
+    Case(
+        "agents.greeting_presets.put",
+        lambda c: c.agents.greeting_presets.put("agt_1", "returning", texts={"ar": "أهلا"}),
+        "PUT",
+        "/v1/agents/agt_1/greeting-presets/returning",
+        json={"texts": {"ar": "أهلا"}},
+        result=list,
+    ),
+    # texts is language -> text: its keys are data and reach the API as written.
+    Case(
+        "agents.greeting_presets.put keeps texts as written",
+        lambda c: c.agents.greeting_presets.put(
+            AGENT_ID, "vip", texts={"ar_eg": "أهلا {{ customer_name }}", "en": "Hi"}, is_default=True
+        ),
+        "PUT",
+        f"/v1/agents/{AGENT_ID}/greeting-presets/vip",
+        json={"texts": {"ar_eg": "أهلا {{ customer_name }}", "en": "Hi"}, "isDefault": True},
+        result=list,
+    ),
+    Case(
+        "agents.greeting_presets.remove",
+        lambda c: c.agents.greeting_presets.remove(AGENT_ID, "returning"),
+        "DELETE",
+        f"/v1/agents/{AGENT_ID}/greeting-presets/returning",
+        result=list,
+    ),
+    Case(
+        "agents.variables.usage",
+        lambda c: c.agents.variables.usage(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/variable-usage",
+        result=list,
+    ),
+    Case(
+        "agents.variables.rename",
+        lambda c: c.agents.variables.rename(AGENT_ID, "customer_name", to="caller_name"),
+        "POST",
+        f"/v1/agents/{AGENT_ID}/variables/customer_name/rename",
+        json={"to": "caller_name"},
+        result=types.Agent,
+    ),
+    Case(
+        "agents.widget.get",
+        lambda c: c.agents.widget.get(AGENT_ID),
+        "GET",
+        f"/v1/agents/{AGENT_ID}/widget",
+        result=types.AgentWidgetSettings,
+    ),
+    Case(
+        "agent_voices.list",
+        lambda c: c.agent_voices.list(offset=20, limit=10, dialect="eg", gender="female", q="hu"),
+        "GET",
+        "/v1/agent-voices",
+        query={"offset": "20", "limit": "10", "dialect": "eg", "gender": "female", "q": "hu"},
+        result=Page,
+    ),
+    Case(
+        "agent_voices.list dialect only",
+        lambda c: c.agent_voices.list(dialect="eg"),
+        "GET",
+        "/v1/agent-voices",
+        query={"dialect": "eg"},
+        result=Page,
+    ),
+    Case("llm.models", lambda c: c.llm.models(), "GET", "/v1/llm/models", result=list),
+    Case(
+        "llm.estimate",
+        lambda c: c.llm.estimate(model="gpt-4o"),
+        "GET",
+        "/v1/llm/estimate",
+        query={"model": "gpt-4o"},
+        result=types.LlmEstimate,
+    ),
 ]
 
 
-IDEMPOTENT_PATHS = {op.path for op in ops.ALL if op.idempotency_key}
+IDEMPOTENT_OPS = [
+    (op.method, re.compile("^" + re.sub(r"\{\w+\}", "[^/]+", op.path) + "$")) for op in ops.ALL if op.idempotency_key
+]
 
 
-def check(case: Case, request: httpx.Request, result: Any) -> None:
+def sends_key(method: str, path: str) -> bool:
+    return any(method == m and pattern.match(path) for m, pattern in IDEMPOTENT_OPS)
+
+
+def check(case: Case, request: httpx.Request, result: Any, *, asynchronous: bool = False) -> None:
     assert request.method == case.method
     assert request.url.path == case.path
     assert dict(request.url.params) == case.query
-    assert ("idempotency-key" in request.headers) is (case.path in IDEMPOTENT_PATHS)
+    assert ("idempotency-key" in request.headers) is sends_key(case.method, case.path)
     content_type = request.headers.get("content-type", "")
     if case.json is not None:
         assert content_type == "application/json"
@@ -328,7 +1105,8 @@ def check(case: Case, request: httpx.Request, result: Any) -> None:
     else:
         assert request.content == b""
     if case.result is not None:
-        assert isinstance(result, case.result)
+        expected = AsyncPage if asynchronous and case.result is Page else case.result  # await gives an AsyncPage
+        assert isinstance(result, expected)
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.name)
@@ -350,7 +1128,7 @@ def test_async_request_shape(case: Case) -> None:
 
     result = asyncio.run(run())
     assert len(recorder.requests) == 1
-    check(case, recorder.last, result)
+    check(case, recorder.last, result, asynchronous=True)
 
 
 def test_job_objects_are_accepted_wherever_an_id_is() -> None:
@@ -368,6 +1146,16 @@ def test_path_parameters_are_escaped() -> None:
     assert recorder.last.url.raw_path == b"/v1/text-to-speech/jobs/a%2Fb%3Fc"
     make_client(recorder).agents.sessions.end("../x", " s/1 ")
     assert recorder.last.url.raw_path == b"/v1/agents/..%2Fx/sessions/s%2F1/end"
+    make_client(recorder).tools.get(" a/b c ")
+    assert recorder.last.url.raw_path == b"/v1/tools/a%2Fb%20c"
+    make_client(recorder).agents.tools.set_assignments("../x", "t/1", [])
+    assert recorder.last.url.raw_path == b"/v1/agents/..%2Fx/tools/t%2F1/assignments"
+    make_client(recorder).agents.client_tools.remove("../x", " a/b c ")
+    assert recorder.last.url.raw_path == b"/v1/agents/..%2Fx/client-tools/a%2Fb%20c"
+    make_client(recorder).agents.greeting_presets.put("agt_1", "a/b?c", texts={"en": "Hi"})
+    assert recorder.last.url.raw_path == b"/v1/agents/agt_1/greeting-presets/a%2Fb%3Fc"
+    make_client(recorder).agents.variables.rename("agt_1", "x/../y", to="z")
+    assert recorder.last.url.raw_path == b"/v1/agents/agt_1/variables/x%2F..%2Fy/rename"
 
 
 @pytest.mark.parametrize("value", [".", ".."])
@@ -380,6 +1168,11 @@ def test_path_parameters_are_escaped() -> None:
         lambda c, v: c.widgets.create_ticket(v),
         lambda c, v: c.agents.sessions.get(AGENT_ID, v),
         lambda c, v: c.agents.sessions.end(v, JOB_ID),
+        lambda c, v: c.tools.get(v),
+        lambda c, v: c.agents.tools.set_assignments(AGENT_ID, v, []),
+        lambda c, v: c.agents.client_tools.update(AGENT_ID, v, description="x"),
+        lambda c, v: c.agents.greeting_presets.remove(AGENT_ID, v),
+        lambda c, v: c.agents.variables.rename(AGENT_ID, v, to="z"),
     ],
 )
 def test_dot_segment_ids_are_refused_before_sending(call: Callable[[Any, str], Any], value: str) -> None:
@@ -399,6 +1192,14 @@ def test_dot_segment_ids_are_refused_before_sending(call: Callable[[Any, str], A
         lambda c: c.agents.sessions.start(""),
         lambda c: c.agents.sessions.get(AGENT_ID, "  "),
         lambda c: c.agents.sessions.end(None, JOB_ID),
+        lambda c: c.agents.get(""),
+        lambda c: c.agents.update("  ", name="x"),
+        lambda c: c.agents.archive(None),
+        lambda c: c.tools.get(""),
+        lambda c: c.agents.tools.set_assignments(AGENT_ID, "  ", []),
+        lambda c: c.agents.client_tools.remove(AGENT_ID, ""),
+        lambda c: c.agents.greeting_presets.put(AGENT_ID, " ", texts={"en": "Hi"}),
+        lambda c: c.agents.variables.rename(AGENT_ID, None, to="z"),
     ],
 )
 def test_agent_and_session_ids_are_required(call: Callable[[Any], Any]) -> None:

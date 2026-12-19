@@ -19,6 +19,8 @@ DEFAULT_BASE_URL = "https://api.echonova.ai"
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_CONNECT_TIMEOUT = 10.0
 DEFAULT_STREAM_KEEPALIVE = 30.0  # seconds without sending before a stream sends a ping
+DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024 * 1024  # the largest 2xx body read into memory
+DEFAULT_DOWNLOAD_TIMEOUT = 600.0  # seconds a whole download may take, retries included
 API_KEY_ENV = "ECHONOVA_API_KEY"
 BASE_URL_ENV = "ECHONOVA_BASE_URL"
 

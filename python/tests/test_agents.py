@@ -126,6 +126,22 @@ def test_start_refusals_are_not_retried(message: str, status: int, error: type[E
     assert info.value.error_message == message  # type: ignore[attr-defined]
 
 
+def test_a_busy_agent_is_reported_at_once_with_its_retry_after() -> None:
+    time = FakeTime()
+    recorder = sequence(fail(429, "This agent is busy. Try again in a moment.", headers={"Retry-After": "30"}))
+    with pytest.raises(ConcurrencyLimitError) as info:
+        start(make_client(recorder, time=time))
+    assert len(recorder.requests) == 1
+    assert info.value.retry_after == 30
+    assert time.sleeps == []
+
+
+def test_get_says_what_the_session_started_with_and_why_it_ended() -> None:
+    detail = {**SESSION, "status": "ended", "language": "ar", "variables": {"name": "Sara"}, "endReason": "no_join"}
+    session = make_client(sequence(ok(detail))).agents.sessions.get(AGENT_ID, SESSION_ID)
+    assert (session.language, session.variables, session.end_reason) == ("ar", {"name": "Sara"}, "no_join")
+
+
 def test_get_is_retried_after_a_read_timeout() -> None:
     recorder = sequence(httpx.ReadTimeout, ok({**SESSION, "status": "ended", "endedAt": "2026-11-07T10:05:00Z"}))
     session = make_client(recorder).agents.sessions.get(AGENT_ID, SESSION_ID)

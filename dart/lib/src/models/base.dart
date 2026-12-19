@@ -174,3 +174,11 @@ List<T>? readModels<T>(
       if (readObject(item) case final object?) parse(object),
   ]);
 }
+
+/// A list of strings. Entries that aren't strings are skipped.
+List<String>? readStrings(Object? value) => value is List
+    ? List.unmodifiable([
+        for (final item in value)
+          if (item is String) item,
+      ])
+    : null;

@@ -183,7 +183,9 @@ class AgentCall {
     _room
       ..registerTextStreamHandler(eventsTopic, _onEventStream)
       ..registerTextStreamHandler(transcriptionTopic, _onTranscriptStream);
-    if (_tools.hasHandlers) {
+    // Registered before joining: a workflow step can call a tool before the
+    // agent speaks.
+    if (_tools.hasTools) {
       _room.registerRpcMethod(clientToolMethod, _onToolCall);
     }
     _signals = _room.signals.listen(_onSignal);
@@ -257,12 +259,12 @@ class AgentCall {
   }
 
   void _onTranscriptStream(IncomingTextStream stream) {
-    final sender = stream.senderIdentity;
+    // The agent publishes both sides of the call: the user's speech, as it transcribed it, comes
+    // from the agent too, naming the user's track. Anyone else in the room could name that track,
+    // so a transcript from any other participant is dropped, whoever it claims to be.
+    if (!_fromAgent(stream.senderIdentity)) return;
     final track = stream.attributes[transcribedTrackAttribute];
-    final fromUser =
-        sender == _room.localIdentity ||
-        (track != null && _room.localTrackIds.contains(track));
-    if (!fromUser && !_fromAgent(sender)) return;
+    final fromUser = track != null && _room.localTrackIds.contains(track);
     final segmentId = stream.attributes[segmentIdAttribute] ?? stream.id;
     final isFinal = parseFinalFlag(
       stream.attributes[transcriptionFinalAttribute],
@@ -301,7 +303,20 @@ class AgentCall {
       );
     }
     try {
-      return await _tools.handle(request.payload);
+      switch (await _tools.handle(request.payload)) {
+        case ToolAnswer(:final text):
+          return text;
+        case ToolEventCall(:final call):
+          _emit(
+            ToolCalled(
+              _clock(),
+              toolCallId: call.callId,
+              name: call.name,
+              parameters: call.arguments,
+            ),
+          );
+          return '';
+      }
     } on ToolCallFailure catch (f) {
       throw RoomRpcException(f.code, f.message);
     }

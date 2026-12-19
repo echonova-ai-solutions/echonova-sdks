@@ -4,7 +4,6 @@
 // proxy-examples/ in the repository. Run with
 //   flutter run --dart-define=PROXY_URL=https://your-proxy.example \
 //     --dart-define=AGENT_ID=agt_...
-import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 
 Future<AgentCall> startInterview({

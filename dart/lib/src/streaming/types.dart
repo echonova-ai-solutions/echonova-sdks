@@ -264,13 +264,25 @@ sealed class SttEvent {}
 /// Sealed, so a `switch` over it is exhaustive.
 sealed class TranscribeEvent {}
 
-/// The final transcript of one segment.
+/// An event on a live Speech to Text session.
+///
+/// Sealed, so a `switch` over it is exhaustive.
+sealed class SttLiveEvent {}
+
+/// An event from `transcribeLive`.
+///
+/// Sealed, so a `switch` over it is exhaustive.
+sealed class LiveTranscribeEvent {}
+
+/// The final transcript of one segment (on the live stream: of one
+/// sentence).
 ///
 /// [text] is passed through unchanged: it can be empty or carry surrounding
 /// whitespace. [index] counts transcripts in arrival order, from 0.
 /// [terminology] is the server's terminology report for this segment, when
 /// terms are set.
-final class Transcript implements SttEvent, TranscribeEvent {
+final class Transcript
+    implements SttEvent, TranscribeEvent, SttLiveEvent, LiveTranscribeEvent {
   /// Creates a transcript.
   const Transcript({
     required this.segmentId,
@@ -330,6 +342,47 @@ final class Transcript implements SttEvent, TranscribeEvent {
       'text: $text, durationSeconds: $durationSeconds)';
 }
 
+/// The sentence being spoken, on the live stream, sent about every half
+/// second.
+///
+/// Each partial replaces the previous one: [confirmed] holds the words that
+/// will not change, [tentative] the rest, which may change in the next
+/// partial (show it greyed). The finished sentence arrives as a
+/// [Transcript]. Partials are not charged and not saved.
+final class PartialTranscript implements SttLiveEvent, LiveTranscribeEvent {
+  /// Creates a partial transcript.
+  const PartialTranscript({
+    required this.confirmed,
+    required this.tentative,
+    this.language,
+    this.audioSeconds = 0,
+    this.sessionId,
+    this.raw = const {},
+  });
+
+  /// Words of the current sentence that will not change.
+  final String confirmed;
+
+  /// The rest of the current sentence. It may change in the next partial.
+  final String tentative;
+
+  /// `ar` or `en`, once the language is known.
+  final String? language;
+
+  /// Seconds of audio received for the current sentence. Not a timestamp.
+  final double audioSeconds;
+
+  /// The session it came from.
+  final String? sessionId;
+
+  /// The frame as received.
+  final Map<String, Object?> raw;
+
+  @override
+  String toString() => 'PartialTranscript(confirmed: $confirmed, tentative: '
+      '$tentative, audioSeconds: $audioSeconds)';
+}
+
 /// The server accepted a terminology frame. [active] is `false` when terms
 /// were cleared.
 final class TerminologySet implements SttEvent {
@@ -348,7 +401,8 @@ final class TerminologySet implements SttEvent {
 
 /// A non-fatal error on the stream, such as one segment failing. The
 /// session continues.
-final class StreamErrorEvent implements SttEvent, TranscribeEvent {
+final class StreamErrorEvent
+    implements SttEvent, TranscribeEvent, SttLiveEvent, LiveTranscribeEvent {
   /// Creates the event.
   const StreamErrorEvent({
     required this.code,
@@ -374,7 +428,7 @@ final class StreamErrorEvent implements SttEvent, TranscribeEvent {
 }
 
 /// The server ended the session. Only [SessionSaved] can follow it.
-final class SessionEnded implements SttEvent {
+final class SessionEnded implements SttEvent, SttLiveEvent {
   /// Creates the event.
   const SessionEnded({
     required this.reason,
@@ -402,7 +456,8 @@ final class SessionEnded implements SttEvent {
 
 /// Whether the session was kept as a job. It usually follows
 /// [SessionEnded].
-final class SessionSaved implements SttEvent, TranscribeEvent {
+final class SessionSaved
+    implements SttEvent, TranscribeEvent, SttLiveEvent, LiveTranscribeEvent {
   /// Creates the event.
   const SessionSaved({
     required this.jobId,
@@ -431,7 +486,8 @@ final class SessionSaved implements SttEvent, TranscribeEvent {
 
 /// An event type this SDK version doesn't know. Kept so nothing is lost
 /// silently.
-final class UnknownEvent implements SttEvent, TranscribeEvent {
+final class UnknownEvent
+    implements SttEvent, TranscribeEvent, SttLiveEvent, LiveTranscribeEvent {
   /// Wraps an event.
   const UnknownEvent(this.raw);
 
@@ -448,13 +504,13 @@ final class UnknownEvent implements SttEvent, TranscribeEvent {
 /// An unknown event on a Speech to Text session.
 typedef UnknownSttEvent = UnknownEvent;
 
-/// `transcribeStream` opened a new session.
+/// `transcribeStream` or `transcribeLive` opened a new session.
 ///
 /// [reason] is `rollover` for a planned handover before the session's time
 /// limit, or why the previous connection ended (`connection_lost`,
 /// `server_restarting`, `upstream_error`, `session_expired`, `max_duration`
 /// or `idle_timeout`).
-final class Reconnected implements TranscribeEvent {
+final class Reconnected implements TranscribeEvent, LiveTranscribeEvent {
   /// Creates the event.
   const Reconnected({
     required this.reason,
@@ -476,9 +532,13 @@ final class Reconnected implements TranscribeEvent {
       'attempt: $attempt)';
 }
 
-/// Segments that were cut but got no result before the connection dropped.
-/// Their audio was not transcribed and is not charged.
-final class AudioDropped implements TranscribeEvent {
+/// Audio lost to a dropped connection. It was not transcribed and is not
+/// charged.
+///
+/// From `transcribeStream`: segments that were cut but got no result. From
+/// `transcribeLive`: speech of a sentence still in progress that was older
+/// than the 30 s replayed after a reconnect.
+final class AudioDropped implements TranscribeEvent, LiveTranscribeEvent {
   /// Creates the event.
   const AudioDropped(this.segmentMarks);
 

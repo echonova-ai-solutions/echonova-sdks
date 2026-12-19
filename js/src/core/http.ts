@@ -6,8 +6,8 @@
  * unless it carries an `Idempotency-Key` (ADR 0014). Fetch can't tell
  * "connection refused" apart from "sent but no answer" in every runtime, so any
  * failure the SDK can't positively identify as a connection failure is treated
- * as "sent, no response" (rule R3): GET and DELETE are retried, POST is not and
- * its error carries `mayHaveExecuted: true`.
+ * as "sent, no response" (rule R3): GET and DELETE are retried; POST, PUT and
+ * PATCH are not, and their error carries `mayHaveExecuted: true`.
  */
 
 import {
@@ -56,7 +56,7 @@ export interface ResponseMeta {
 
 // `any` keeps a plain `RequestSpec` assignable to every `RequestSpec<T>`.
 export interface RequestSpec<T = any> {
-  method: 'GET' | 'POST' | 'DELETE' | (string & {});
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | (string & {});
   /** Path including the version prefix, e.g. `/v1/text-to-speech/voices`. */
   path: string;
   /** Rate-limit bucket: the API operation (the server counts per key per endpoint). */
@@ -160,6 +160,8 @@ export interface TransportOptions {
   policy: RetryPolicy;
   /** Client-wide total deadline per call, in milliseconds. */
   deadline?: number | null | undefined;
+  /** The largest success body read, in bytes. Default 64 MiB. */
+  maxResponseBytes?: number | undefined;
   onRequest?: OnRequestHook | undefined;
   onResponse?: OnResponseHook | undefined;
   /** Aborts in-flight requests and refuses new ones once the client is closed. */
@@ -173,6 +175,8 @@ export interface TransportOptions {
 }
 
 export const FALLBACK_TIMEOUT_MS = 60_000;
+/** The largest success body (or download into memory) the SDK reads, in bytes. */
+export const DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 /** How often a request whose first attempt is still running is sent again (ADR 0014). */
 export const IN_PROGRESS_RESEND_MS = 5000;
 
@@ -333,12 +337,62 @@ async function readCapped(response: Response, limit: number): Promise<Uint8Array
   return out;
 }
 
+/** A success body went past the size cap; the rest was cancelled, which closes the connection. */
+export class ResponseTooLarge extends Error {
+  constructor(
+    readonly response: Response,
+    readonly limit: number,
+  ) {
+    super(`the response body is larger than ${limit} bytes`);
+  }
+}
+
+/** True when the response declares a `Content-Length` past `limit`. */
+export function declaresMoreThan(response: Response, limit: number): boolean {
+  return Number(response.headers.get('content-length') ?? Number.NaN) > limit;
+}
+
+function concat(chunks: readonly Uint8Array[], size: number): Uint8Array {
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, at);
+    at += chunk.length;
+  }
+  return out;
+}
+
+/** Read a whole success body, or throw `ResponseTooLarge` (and cancel the rest) once it passes `limit` bytes. */
+async function readWithin(response: Response, limit: number): Promise<Uint8Array> {
+  if (declaresMoreThan(response, limit)) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new ResponseTooLarge(response, limit);
+  }
+  if (!response.body) return new Uint8Array(await response.arrayBuffer());
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      void reader.cancel().catch(() => undefined);
+      throw new ResponseTooLarge(response, limit);
+    }
+    chunks.push(value);
+  }
+  return concat(chunks, size);
+}
+
 export class HttpTransport {
   readonly baseURL: string;
   readonly maxRetries: number;
   readonly timeout: number | null;
   /** The client-wide total deadline per call, in milliseconds. */
   readonly deadline: number | null;
+  /** The largest success body read, in bytes. */
+  readonly maxResponseBytes: number;
   readonly tracker: RateLimitTracker;
   readonly policy: RetryPolicy;
   readonly #options: TransportOptions;
@@ -352,6 +406,7 @@ export class HttpTransport {
     this.maxRetries = options.maxRetries;
     this.timeout = options.timeout;
     this.deadline = options.deadline ?? null;
+    this.maxResponseBytes = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
     this.tracker = options.tracker;
     this.policy = options.policy;
     this.#sleep = options.sleep ?? defaultSleep;
@@ -499,10 +554,24 @@ export class HttpTransport {
       try {
         response = await abortable(this.#options.fetch(url, init), deadline.signal);
         bytes = isSuccess(response.status)
-          ? new Uint8Array(await abortable(response.arrayBuffer(), deadline.signal))
+          ? await abortable(readWithin(response, this.maxResponseBytes), deadline.signal)
           : await abortable(readCapped(response, ERROR_BODY_LIMIT), deadline.signal);
       } catch (error) {
         deadline.done();
+        if (error instanceof ResponseTooLarge) {
+          // Not retried: the same answer would be just as large. The body is never kept.
+          const big = error.response;
+          this.tracker.observe(spec.bucket, big.headers);
+          throw new ProtocolError({
+            statusCode: big.status,
+            errorMessage: `the response to ${what} is larger than maxResponseBytes (${error.limit} bytes)`,
+            requestId: header(big.headers, 'x-request-id'),
+            headers: headersToRecord(big.headers),
+            mayHaveExecuted: executedFlag('yes', method),
+            rule: 'response_too_large',
+            sentAt: firstSentAt,
+          });
+        }
         if (spec.signal?.aborted) throw spec.signal.reason ?? error;
         if (closeSignal?.aborted) {
           throw new APIConnectionError(`${what} was cancelled because the client was closed`, {
@@ -633,7 +702,9 @@ export class HttpTransport {
     if (mayHaveExecuted) {
       message += ctx.withKey
         ? '. It may have run: send it again with the same idempotencyKey to get its result without a second charge.'
-        : '. It may have run and been charged: check recent jobs before sending it again.';
+        : ['PUT', 'PATCH'].includes(method(what))
+          ? '. The change may have been applied: read it back before sending it again.'
+          : '. It may have run and been charged: check recent jobs before sending it again.';
     }
     const init = {
       mayHaveExecuted,

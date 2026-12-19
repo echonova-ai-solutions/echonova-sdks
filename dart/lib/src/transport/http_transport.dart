@@ -85,6 +85,13 @@ const Duration downloadHeadersTimeout = Duration(seconds: 80);
 /// A download fails when no bytes arrive for this long.
 const Duration downloadReadTimeout = Duration(seconds: 60);
 
+/// The largest successful response body, and download into memory, the SDK
+/// reads by default: 64 MiB.
+const int defaultMaxResponseBytes = 64 * 1024 * 1024;
+
+/// How long one download may take by default, retries included.
+const Duration defaultDownloadTimeout = Duration(minutes: 10);
+
 /// How often a synchronous call resends its request while the API says the
 /// first request with its `Idempotency-Key` is still running (ADR 0014).
 const Duration inProgressResendInterval = Duration(seconds: 5);
@@ -332,6 +339,8 @@ final class HttpTransport {
     this.deadline,
     this.maxRetries = 2,
     this.rateLimitPreflight = true,
+    this.maxResponseBytes = defaultMaxResponseBytes,
+    this.downloadTimeout = defaultDownloadTimeout,
     RateLimitTracker? rateLimits,
     RuleSet rules = errorRules,
     double Function()? random,
@@ -362,6 +371,14 @@ final class HttpTransport {
 
   /// Retries per call.
   final int maxRetries;
+
+  /// The largest successful response body read, in bytes. Past it the read
+  /// stops, the connection closes and the call throws [ProtocolException].
+  final int maxResponseBytes;
+
+  /// The total time for one [download], retries included, or `null` for no
+  /// limit.
+  final Duration? downloadTimeout;
 
   /// Whether to wait for a rate-limit window to reset when the last
   /// response said no requests remain, instead of sending and being
@@ -537,6 +554,24 @@ final class HttpTransport {
           (abort) => _build(method, uri, headers, request, abort),
           limit,
         );
+      } on _ResponseTooLarge catch (big) {
+        // Not retried: the same answer would be just as large. The body is
+        // never kept.
+        rateLimits.observe(bucket, big.headers);
+        final requestId = header(big.headers, 'x-request-id');
+        final message = '$serverName sent a response larger than '
+            'maxResponseBytes (${big.limit} bytes)';
+        throw ProtocolException(
+          message:
+              requestId == null ? message : '$message (request_id: $requestId)',
+          statusCode: big.statusCode,
+          requestId: requestId,
+          headers: big.headers,
+          mayHaveExecuted: executedFlag(Executed.yes, method),
+          rule: 'response_too_large',
+          sentAt: firstSentAt,
+          idempotencyKey: idempotencyKey,
+        );
       } on _TransportFailure catch (failure) {
         if (failure.phase == FailurePhase.noResponse) noResponseSeen = true;
         final decision = policy.decideTransport(
@@ -559,6 +594,7 @@ final class HttpTransport {
               ? 'body_not_replayable'
               : null,
           idempotencyKey: idempotencyKey,
+          method: method,
         );
       }
 
@@ -754,7 +790,7 @@ final class HttpTransport {
     try {
       final status = response.statusCode;
       final body = status >= 200 && status < 300
-          ? await response.stream.toBytes()
+          ? await _readWithin(response, maxResponseBytes)
           : await _readAtMost(response.stream, maxErrorBodyBytes);
       return _Attempt(
         statusCode: response.statusCode,
@@ -767,6 +803,26 @@ final class HttpTransport {
       // The server answered, so the request ran; only the body was lost.
       throw _TransportFailure.noResponse(error);
     }
+  }
+
+  /// The whole body of [response], or [_ResponseTooLarge] once it passes
+  /// [limit] bytes. Stops reading there, which closes the connection.
+  static Future<Uint8List> _readWithin(
+    http.StreamedResponse response,
+    int limit,
+  ) async {
+    Never tooLarge() =>
+        throw _ResponseTooLarge(response.statusCode, response.headers, limit);
+    if ((response.contentLength ?? 0) > limit) {
+      unawaited(response.stream.listen(null).cancel()); // closes the connection
+      tooLarge();
+    }
+    final builder = BytesBuilder(copy: false);
+    await for (final chunk in response.stream) {
+      if (builder.length + chunk.length > limit) tooLarge();
+      builder.add(chunk);
+    }
+    return builder.takeBytes();
   }
 
   /// The first [limit] bytes of [stream]. Stops reading there, which closes
@@ -814,23 +870,43 @@ final class HttpTransport {
   ///
   /// Signed links point at third-party storage, so neither the API key nor
   /// the default headers go there. Transient failures are retried; a 403
-  /// means the link expired and throws [DownloadExpiredException].
+  /// means the link expired and throws [DownloadExpiredException]. The whole
+  /// download must finish within [downloadTimeout], and a body past
+  /// [maxBytes] (when set) throws [ProtocolException].
   Future<void> download(
     Uri url,
     DownloadSink sink, {
     required http.Client client,
+    int? maxBytes,
   }) async {
     final shown = safeUrl(url);
+    final total = downloadTimeout;
+    final deadlineAt = total == null ? null : _clock() + total;
+    APITimeoutException expired() => APITimeoutException(
+          'The download of $shown did not finish within downloadTimeout '
+          '(${_TransportFailure._seconds(total!)})',
+          kind: TimeoutKind.total,
+        );
+    bool fits(Duration delay) =>
+        deadlineAt == null || _clock() + delay < deadlineAt;
     var retries = 0;
     while (true) {
+      Duration? remaining;
+      if (deadlineAt != null) {
+        remaining = deadlineAt - _clock();
+        if (remaining <= Duration.zero) throw expired();
+      }
       await sink.reset();
       final ({int status, Map<String, String> headers, String? reason}) got;
       try {
-        got = await _downloadAttempt(client, url, sink);
+        got = await _downloadAttempt(client, url, sink,
+            remaining: remaining, maxBytes: maxBytes, shown: shown);
+      } on _Overdue {
+        throw expired();
       } on _TransportFailure catch (failure) {
         final decision =
             _policy.decideTransport('GET', failure.phase, retriesDone: retries);
-        if (decision.retry) {
+        if (decision.retry && fits(decision.delay)) {
           retries++;
           await _sleep(decision.delay);
           continue;
@@ -854,7 +930,7 @@ final class HttpTransport {
         retriesDone: retries,
         retryAfter: retryAfter,
       );
-      if (decision.retry) {
+      if (decision.retry && fits(decision.delay)) {
         retries++;
         await _sleep(decision.delay);
         continue;
@@ -873,7 +949,14 @@ final class HttpTransport {
   }
 
   Future<({int status, Map<String, String> headers, String? reason})>
-      _downloadAttempt(http.Client client, Uri url, DownloadSink sink) async {
+      _downloadAttempt(
+    http.Client client,
+    Uri url,
+    DownloadSink sink, {
+    required Duration? remaining,
+    required int? maxBytes,
+    required String shown,
+  }) async {
     final abort = Completer<void>();
     final request =
         http.AbortableRequest('GET', url, abortTrigger: abort.future)
@@ -886,42 +969,82 @@ final class HttpTransport {
       if (!abort.isCompleted) abort.complete();
     }
 
-    final expired = Completer<http.StreamedResponse>();
-    final timer = Timer(downloadHeadersTimeout, () {
-      cancel();
-      expired.completeError(const _TransportFailure.timeout());
-    });
-    final http.StreamedResponse response;
+    // The download's total deadline: it ends this attempt wherever it is.
+    final overdue = Completer<Never>();
+    final deadline = remaining == null
+        ? null
+        : Timer(remaining, () {
+            overdue.completeError(const _Overdue());
+            cancel();
+          });
+    overdue.future.ignore();
     try {
-      response = await Future.any([_open(client, request), expired.future]);
-    } finally {
-      timer.cancel();
-    }
-    final status = response.statusCode;
-    final ok = status >= 200 && status < 300;
-    try {
-      final chunks = response.stream.timeout(
+      final expired = Completer<http.StreamedResponse>();
+      final timer = Timer(downloadHeadersTimeout, () {
+        cancel();
+        expired.completeError(const _TransportFailure.timeout());
+      });
+      final http.StreamedResponse response;
+      try {
+        response = await Future.any(
+            [_open(client, request), expired.future, overdue.future]);
+      } finally {
+        timer.cancel();
+      }
+      final status = response.statusCode;
+      final ok = status >= 200 && status < 300;
+      ProtocolException tooLarge() => ProtocolException(
+            message: 'The download of $shown is larger than maxResponseBytes '
+                '($maxBytes bytes); download it to a file with downloadTo, '
+                'or raise maxResponseBytes',
+            statusCode: status,
+            rule: 'response_too_large',
+          );
+      if (ok && maxBytes != null && (response.contentLength ?? 0) > maxBytes) {
+        unawaited(response.stream.listen(null).cancel()); // closes it unread
+        throw tooLarge();
+      }
+      final chunks = StreamIterator(response.stream.timeout(
         downloadReadTimeout,
         onTimeout: (events) {
           cancel();
           events.addError(const _TransportFailure.timeout());
           events.close();
         },
-      );
-      await for (final chunk in chunks) {
-        if (ok) await sink.add(chunk);
+      ));
+      try {
+        var size = 0;
+        while (await Future.any([chunks.moveNext(), overdue.future])) {
+          final chunk = chunks.current;
+          size += chunk.length;
+          if (!ok) {
+            // Only the status matters; the body can echo the signed link.
+            if (size >= maxErrorBodyBytes) break;
+            continue;
+          }
+          if (maxBytes != null && size > maxBytes) throw tooLarge();
+          await sink.add(chunk);
+        }
+      } on _TransportFailure {
+        rethrow;
+      } on Object catch (error) {
+        if (overdue.isCompleted) throw const _Overdue();
+        if (!_isNetworkError(error)) rethrow;
+        throw _TransportFailure.noResponse(error);
+      } finally {
+        unawaited(chunks.cancel()); // closes the connection when unfinished
       }
+      return (
+        status: status,
+        headers: response.headers,
+        reason: response.reasonPhrase
+      );
     } on _TransportFailure {
+      if (overdue.isCompleted) throw const _Overdue();
       rethrow;
-    } on Object catch (error) {
-      if (!_isNetworkError(error)) rethrow;
-      throw _TransportFailure.noResponse(error);
+    } finally {
+      deadline?.cancel();
     }
-    return (
-      status: status,
-      headers: response.headers,
-      reason: response.reasonPhrase
-    );
   }
 
   /// Closes the HTTP client, if the SDK created it.
@@ -992,6 +1115,20 @@ final class _Attempt {
   }
 }
 
+/// A successful response whose body passed the size cap. Internal.
+final class _ResponseTooLarge implements Exception {
+  const _ResponseTooLarge(this.statusCode, this.headers, this.limit);
+
+  final int statusCode;
+  final Map<String, String> headers;
+  final int limit;
+}
+
+/// A download ran past its total deadline. Internal.
+final class _Overdue implements Exception {
+  const _Overdue();
+}
+
 /// A failure without an HTTP status. Internal.
 final class _TransportFailure implements Exception {
   const _TransportFailure.connect(Object this.cause, {required this.timedOut})
@@ -1025,6 +1162,7 @@ final class _TransportFailure implements Exception {
     required DateTime? sentAt,
     required Duration deadline,
     String? retryDisabledReason,
+    required String method,
     String? idempotencyKey,
   }) {
     final suffix = _suffix;
@@ -1033,8 +1171,11 @@ final class _TransportFailure implements Exception {
         : idempotencyKey != null
             ? '. It may have run: sending it again with the same '
                 'idempotencyKey returns its result without a second charge'
-            : '. It may have run and been charged: check recent jobs before '
-                'sending it again';
+            : method == 'PUT' || method == 'PATCH'
+                ? '. The change may have been applied: read it back before '
+                    'sending it again'
+                : '. It may have run and been charged: check recent jobs '
+                    'before sending it again';
     if (phase == FailurePhase.connect) {
       return timedOut
           ? APITimeoutException(

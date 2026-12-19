@@ -289,6 +289,52 @@ async def test_a_co_owners_delete_leaves_the_job_for_the_other_owner(start_proxy
         assert (await h.client.get(url, headers=ALICE)).status_code == 404
 
 
+async def test_a_delete_in_flight_and_another_users_create_of_the_same_job_cant_cross(
+    start_proxy: StartProxy,
+) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        await h.jobs.record("text-to-speech", "tts-race-1", "alice")
+        delete_arrived, answer_delete = asyncio.Event(), asyncio.Event()
+
+        async def respond(scope, receive, send, recorded: Recorded) -> None:  # type: ignore[no-untyped-def]
+            if recorded.method == "DELETE":
+                delete_arrived.set()
+                await answer_delete.wait()
+                data: dict[str, object] = {"deleted": True}
+            else:
+                data = {"jobId": "tts-race-1", "status": "completed"}
+            body = {"data": data, "success": True, "statusCode": 200, "errorMessage": None}
+            await send(
+                {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]}
+            )
+            await send({"type": "http.response.body", "body": json.dumps(body).encode()})
+
+        h.fake.respond = respond
+        deleting = asyncio.ensure_future(h.client.delete(h.base + "/v1/text-to-speech/jobs/tts-race-1", headers=ALICE))
+        await asyncio.wait_for(delete_arrived.wait(), timeout=5)
+        # While Alice's delete is at the API, the API hands the same job to Bob for the same input.
+        # Bob must not be given a job that is about to disappear: he gets a 503 and retries.
+        bobs = await h.client.post(h.base + "/v1/text-to-speech", headers=BOB, json={"text": "x"})
+        assert bobs.status_code == 503
+        assert "temporarily unavailable" in bobs.json()["errorMessage"]
+        assert not await h.jobs.is_owner("text-to-speech", "tts-race-1", "bob")
+        answer_delete.set()
+        assert (await deleting).status_code == 200
+        assert not await h.jobs.is_owner("text-to-speech", "tts-race-1", "alice")
+
+
+async def test_a_delete_the_api_refuses_keeps_the_job(start_proxy: StartProxy) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        await h.jobs.record("text-to-speech", "tts-keep-1", "alice")
+        creates(h, {}, 500)
+        response = await h.client.delete(h.base + "/v1/text-to-speech/jobs/tts-keep-1", headers=ALICE)
+        assert response.status_code == 500
+        assert await h.jobs.is_owner("text-to-speech", "tts-keep-1", "alice")
+        # The delete is over, so the job can be handed out (and recorded) again.
+        assert await h.jobs.record("text-to-speech", "tts-keep-1", "bob") is not False
+        assert await h.jobs.is_owner("text-to-speech", "tts-keep-1", "bob")
+
+
 async def test_every_job_creating_route_records_its_job(start_proxy: StartProxy) -> None:
     async with start_proxy(authenticate=alice_or_bob) as h:
         creates(h, {"jobId": "tts-sync-1", "status": "completed", "audioUrl": "https://storage.example.com/a.wav"})
@@ -438,6 +484,22 @@ async def test_the_in_memory_job_store_is_bounded_and_fails_closed() -> None:
     assert await jobs.is_owner("text-to-speech", "a", "alice")
     assert await jobs.is_owner("text-to-speech", "a", "bob")
     assert not await jobs.is_owner("speech-to-text", "a", "alice")
+
+
+async def test_the_in_memory_job_store_checks_the_other_owners_and_starts_a_delete_in_one_step() -> None:
+    jobs = InMemoryJobOwners()
+    await jobs.record("text-to-speech", "a", "alice")
+    await jobs.record("text-to-speech", "a", "bob")
+    assert await jobs.begin_delete("text-to-speech", "a", "bob") is False  # Alice keeps it
+    assert not await jobs.is_owner("text-to-speech", "a", "bob")
+    assert await jobs.is_owner("text-to-speech", "a", "alice")
+    assert await jobs.begin_delete("text-to-speech", "a", "alice") is True  # the last owner: delete it
+    assert await jobs.record("text-to-speech", "a", "bob") is False  # not while the delete runs
+    assert not await jobs.is_owner("text-to-speech", "a", "bob")
+    await jobs.end_delete("text-to-speech", "a", "alice", deleted=True)
+    assert not await jobs.is_owner("text-to-speech", "a", "alice")
+    assert len(jobs.owners) == 0
+    assert await jobs.record("text-to-speech", "a", "bob") is not False
 
 
 async def chunks(total: int, size: int = 64 * 1024, gate: asyncio.Event | None = None) -> AsyncIterator[bytes]:
@@ -629,6 +691,23 @@ async def test_cors_for_listed_origins_only(harness: Harness) -> None:
     assert len(harness.fake.requests) == 1
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/%65chonova/stream-token",  # the router matches the decoded path
+        "/%65%63honova/v1/text-to-speech/sync",
+        "/ECHONOVA/stream-token",
+        "/EchoNova/v1/text-to-speech/sync",
+    ],
+)
+async def test_the_origin_check_covers_every_spelling_of_the_prefix(harness: Harness, path: str) -> None:
+    response = await harness.client.post(harness.proxy.url + path, headers={"origin": "https://evil.example.org"})
+    assert response.status_code == 403
+    assert response.json()["errorMessage"] == "Origin not allowed"
+    assert "access-control-allow-origin" not in response.headers
+    assert harness.fake.requests == []
+
+
 async def test_healthz(harness: Harness) -> None:
     async with httpx.AsyncClient() as anonymous:
         response = await anonymous.get(harness.proxy.url + "/healthz")
@@ -670,6 +749,24 @@ def test_config_refuses_unsafe_settings() -> None:
         create_app(Settings(api_key=API_KEY))  # no auth hook and no demo token: fail closed
     with pytest.raises(ConfigError, match="placeholder"):
         create_app(Settings(api_key=API_KEY, demo_token="change-me"))  # the docs' example value
+
+    class OldStore:  # the interface before begin_delete/end_delete: it fails at startup, not on every DELETE
+        async def record(self, product: str, job_id: str, user_id: str) -> None:
+            return None
+
+        async def is_owner(self, product: str, job_id: str, user_id: str) -> bool:
+            return True
+
+        async def has_other_owners(self, product: str, job_id: str, user_id: str) -> bool:
+            return False
+
+        async def release(self, product: str, job_id: str, user_id: str) -> None:
+            return None
+
+    demo = Settings(api_key=API_KEY, demo_token="a-long-test-token")
+    with pytest.raises(ConfigError, match="missing begin_delete, end_delete"):
+        create_app(demo, jobs=OldStore())  # type: ignore[arg-type]
+    create_app(demo, jobs=InMemoryJobOwners())
     assert API_KEY not in repr(Settings(api_key=API_KEY))
     env = {"ECHONOVA_API_KEY": API_KEY, "PROXY_ALLOWED_ORIGINS": "https://a.example.com/, https://b.example.com"}
     settings = Settings.from_env(env)

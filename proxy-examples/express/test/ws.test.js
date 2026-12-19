@@ -22,6 +22,7 @@ import {
 
 const TTS = '/v1/text-to-speech/stream';
 const STT = '/v1/speech-to-text/stream';
+const LIVE = '/v1/speech-to-text/stream/live';
 const SECRET = Buffer.from('test-secret');
 
 /**
@@ -178,6 +179,35 @@ describe('WebSocket relay', () => {
     assert.equal(await h.jobs.isOwner('speech-to-text', 'tts-stream-1', 'demo-user'), false);
   });
 
+  test('the live stream is relayed like the segment stream', async () => {
+    reset();
+    const ws = await openWs(`${h.wsUrl(LIVE)}?sample_rate=16000&language=ar&encoding=pcm_s16le&debug=1`);
+    const messages = inbox(ws);
+    assert.deepEqual(JSON.parse((await messages.next()).data.toString()), { type: 'session.started' });
+    ws.send(Buffer.alloc(320, 1));
+    assert.deepEqual((await messages.next()).data, Buffer.alloc(320, 1));
+    // Its session is a job too: recorded as the user's before the app sees the id.
+    ws.send(JSON.stringify({ type: 'session.saved', jobId: 'stt-live-1', status: 'saved' }));
+    assert.equal(JSON.parse((await messages.next()).data.toString()).jobId, 'stt-live-1');
+    assert.equal(await h.jobs.isOwner('speech-to-text', 'stt-live-1', 'demo-user'), true);
+    await closeWs(ws);
+    const seen = h.fake.wsHandshakes.at(-1);
+    assert.ok(seen);
+    assert.equal(seen.path, LIVE);
+    assert.equal(seen.query, 'sample_rate=16000&language=ar&encoding=pcm_s16le');
+    assert.equal(seen.headers.authorization, `Bearer ${API_KEY}`);
+  });
+
+  test('the live stream refuses other sites and used stream tokens', async () => {
+    reset();
+    const error = await refused(h.wsUrl(LIVE), { cookie: `session=${USER_TOKEN}`, origin: 'https://evil.example.org' });
+    assert.equal(error.status, 403);
+    const { token } = await (await fetch(`${h.base}/stream-token`, { method: 'POST', headers: AUTH })).json();
+    await closeWs(await openWs(`${h.wsUrl(LIVE)}?access_token=${token}`, {}));
+    assert.equal((await refused(`${h.wsUrl(LIVE)}?access_token=${token}`, {})).status, 401);
+    assert.equal(h.fake.wsHandshakes.length, 1);
+  });
+
   test('user auth on the upgrade', async () => {
     reset();
     for (const headers of [{}, { authorization: 'Bearer wrong-token' }, { authorization: `Bearer ${API_KEY}` }]) {
@@ -316,6 +346,106 @@ describe('WebSocket relay', () => {
     for (const secret of [token, 'bad-token-value', API_KEY, 'private words'])
       assert.ok(!text.includes(secret), secret);
   });
+});
+
+test('a stream token opens one stream only', async () => {
+  const h = await startProxy();
+  try {
+    const { token } = await (await fetch(`${h.base}/stream-token`, { method: 'POST', headers: AUTH })).json();
+    await closeWs(await openWs(`${h.wsUrl(TTS)}?access_token=${token}`, {}));
+    // Used once: a copy of the URL (from a log, a history, a shared screen) opens nothing.
+    const error = await refused(`${h.wsUrl(TTS)}?access_token=${token}`, {});
+    assert.equal(error.status, 401);
+    // Two tokens for the same user in the same second are still two different tokens.
+    const first = mintStreamToken('demo-user', SECRET, 60);
+    const second = mintStreamToken('demo-user', SECRET, 60);
+    assert.notEqual(first, second);
+    await closeWs(await openWs(`${h.wsUrl(TTS)}?access_token=${first}`, {}));
+    await closeWs(await openWs(`${h.wsUrl(TTS)}?access_token=${second}`, {}));
+    assert.equal(h.fake.wsHandshakes.length, 3);
+  } finally {
+    await h.close();
+  }
+});
+
+test('a stream token is refused once its user is signed out', async () => {
+  let active = true;
+  /** @type {string[]} */
+  const checked = [];
+  const isActive = async (/** @type {string} */ user) => {
+    checked.push(user);
+    return active;
+  };
+  const h = await startProxy({}, { isActive });
+  try {
+    const { token } = await (await fetch(`${h.base}/stream-token`, { method: 'POST', headers: AUTH })).json();
+    active = false; // signed out after the token was issued
+    const error = await refused(`${h.wsUrl(TTS)}?access_token=${token}`, {});
+    assert.equal(error.status, 401);
+    assert.deepEqual(checked, ['demo-user']);
+    assert.equal(h.fake.wsHandshakes.length, 0);
+  } finally {
+    await h.close();
+  }
+});
+
+test('an open stream is closed once its user is signed out', async () => {
+  let active = true;
+  // Open streams are re-checked as often as a new stream token would be needed.
+  const h = await startProxy({ streamTokenTtl: 1 }, { isActive: async () => active });
+  try {
+    const ws = await openWs(h.wsUrl(TTS));
+    const end = closed(ws);
+    const box = inbox(ws);
+    await sleep(1300); // one re-check has passed: the user is still active
+    ws.send('hello');
+    assert.equal((await box.next()).data.toString(), 'hello');
+    active = false;
+    const [code] = await end;
+    assert.equal(code, 1008);
+    await h.fake.wsClosed.promise; // the upstream side is closed too
+    assert.ok(h.logs.some((line) => line.includes('"event":"ws.revoked"')));
+  } finally {
+    await h.close();
+  }
+});
+
+test('an open live stream is closed once its user is signed out', async () => {
+  let active = true;
+  const h = await startProxy({ streamTokenTtl: 1 }, { isActive: async () => active });
+  try {
+    const ws = await openWs(h.wsUrl(LIVE));
+    const end = closed(ws);
+    const box = inbox(ws);
+    assert.equal(JSON.parse((await box.next()).data.toString()).type, 'session.started');
+    active = false;
+    const [code] = await end;
+    assert.equal(code, 1008);
+    await h.fake.wsClosed.promise; // the upstream side is closed too
+  } finally {
+    await h.close();
+  }
+});
+
+test('an open stream is closed with 1011 after 3 failed re-checks in a row', async () => {
+  let failing = false;
+  const isActive = async () => {
+    if (failing) throw new Error('user store down');
+    return true;
+  };
+  const h = await startProxy({ streamTokenTtl: 1 }, { isActive });
+  try {
+    const ws = await openWs(h.wsUrl(TTS));
+    const end = closed(ws);
+    failing = true;
+    const [code] = await end;
+    assert.equal(code, 1011);
+    await h.fake.wsClosed.promise; // the upstream side is closed too
+    assert.equal(h.logs.filter((line) => line.includes('"event":"ws.recheck_failed"')).length, 3);
+    assert.ok(h.logs.some((line) => line.includes('"event":"ws.recheck_gave_up"')));
+  } finally {
+    await h.close();
+  }
 });
 
 test('an unreachable upstream refuses with 503', async () => {

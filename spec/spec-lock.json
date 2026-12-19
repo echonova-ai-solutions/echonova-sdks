@@ -3,9 +3,9 @@
   "documents": {
     "openapi.json": {
       "url": "https://api.echonova.ai/openapi.json",
-      "sha256": "b76d3adaddc49a21a602a620b542e12eafabf7247142433cb7c962a94066ce5b",
+      "sha256": "9f75040543c975f1141b45435207ccd551a04282f313c62bfe0fe20d5d2f4823",
       "info_version": "1.0.0",
-      "fetched_at": "2026-12-16T15:20:57+00:00"
+      "fetched_at": "2026-12-16T20:12:44+00:00"
     },
     "asyncapi.json": {
       "url": "https://api.echonova.ai/asyncapi.json",

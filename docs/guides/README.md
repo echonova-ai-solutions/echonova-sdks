@@ -15,6 +15,7 @@ Task-oriented guides for the official EchoNova SDKs: Python, TypeScript / JavaSc
 - [Jobs](jobs.md): async jobs, `wait()`, listing, downloads and deleting.
 - [Streaming](streaming.md): low-latency speech and live transcription over WebSockets.
 - [Agents and widgets](agents-and-widgets.md): live agent sessions and website widget tickets, from your server.
+- [Managing agents](agent-management.md): create agents, and manage their knowledge, tools, workflow, client tools and conversations.
 
 ## Building for production
 
@@ -22,6 +23,7 @@ Task-oriented guides for the official EchoNova SDKs: Python, TypeScript / JavaSc
 - [Errors](errors.md): the error classes, what the SDK retries and why, recovering from lost responses, and request IDs.
 - [Webhooks](webhooks.md): verifying deliveries, handling each event once, and recipes for FastAPI, Flask, Express, Next.js and shelf.
 - [Migrating from raw HTTP](migrating.md): what changes when you replace direct API calls with an SDK.
+- [Moving from your own LiveKit code](flutter-from-livekit.md): replace a Flutter app's LiveKit room code with `echonova_ai_flutter`.
 - [Troubleshooting](troubleshooting.md): 401, 402, 403 and 429, garbled transcripts, file types, expired links, stream limits and corporate proxies.
 
 ## Conventions

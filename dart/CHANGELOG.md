@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.1.0 (unreleased)
+
+Agent management, for servers. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md).
+
+- `agents.list`, `listAll`, `get`, `create`, `update`, `compare`, `duplicate`, `archive` and `restore`.
+- `agents.conversations` (`list`, `listAll`, `get`, `transcript`, `recording`) and `agents.testRuns` (`list`, `get`).
+- `agents.knowledge` (`list`, `addText`, `addWeb`, `setRag`) and `agents.tools` (`list`, `attach`, `detach`, `setAssignments`).
+- `agents.workflow` (`get`, `saveDraft`, `publish`, `discard`, `remove`). The document is a plain map; `saveDraft` sends it as JSON text with the `revision` you read.
+- `agents.clientTools` (`list`, `create`, `update`, `remove`), `agents.greetingPresets` (`list`, `put`, `remove`), `agents.variables` (`usage`, `rename`) and `agents.widget.get`.
+- New services on the client: `tools` (`list`, `listAll`, `get`, `createWebhook`, `createOpenApi`, `previewOpenApi`), `secrets`, `authConnections`, `agentVoices` and `llm` (`models`, `estimate`).
+- Every method that takes an agent ID also takes an agent object.
+- `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` send an `Idempotency-Key`, so a lost response is retried without making a second agent or tool.
+- The new `PUT` and `PATCH` calls are not sent again after a lost response, and their errors report `mayHaveExecuted`.
+- `ConflictException`, a subclass of `InvalidRequestException`: a `409` "The workflow was changed elsewhere, reload and try again". It is never retried.
+- Webhooks: when a `job.*` or `spending.*` body names its event in `type` (the signed part), `verifyWebhook` refuses a delivery whose `X-Webhook-Event` names another event. Bodies without `type`, from before the API sent it, get the shape checks as before. At most 10 `v1` signatures are checked; a header with more is refused before any HMAC.
+- `download` and successful REST responses are limited to `maxResponseBytes` (64 MiB by default) and throw `ProtocolException` with rule `response_too_large` past it. Downloads have a total deadline, `downloadTimeout` (10 minutes by default; `null` turns it off), that deletes the partial file.
+- **Behaviour change:** `downloadTo` into a folder no longer replaces an existing file whose name comes from the link; pass `overwrite: true` to allow it. A file path you name is still replaced.
+- Live Speech to Text: `speechToText.transcribeLive(source, sampleRate: …)` and `speechToText.connectLive(…)` (an `SttLiveSession` with `finishSentence()`) stream `PartialTranscript` events (`confirmed`, `tentative`, `language`, `audioSeconds`) about every half second and a final `Transcript` per sentence. `partials: false` keeps only the finals. No terminology on this stream.
+- `agents.sessions.get` and `end` also return the session's language, variables and why it ended (`AgentSessionDetail`).
+- A busy agent throws `ConcurrencyLimitException` with `retryAfter`, and the start is not retried.
+
 ## 0.0.3
 
 Fixes webhook verification, which rejected every real delivery. Upgrade before you rely on `verifyWebhook`.

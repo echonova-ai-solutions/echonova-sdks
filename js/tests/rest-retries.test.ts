@@ -46,6 +46,15 @@ describe('a POST without an Idempotency-Key that may have run is never sent agai
     expect(requests).toHaveLength(1);
   });
 
+  it('a busy agent is a ConcurrencyLimitError with its Retry-After, not a silent 30 s wait', async () => {
+    const { client, requests, time } = makeClient(sequence(fail(429, 'This agent is busy. Try again in a moment.', { 'Retry-After': '30' })));
+    const error = (await caught(client.agents.sessions.start('agent-1'))) as errors.APIStatusError;
+    expect(error).toBeInstanceOf(errors.ConcurrencyLimitError);
+    expect(error.retryAfter).toBe(30);
+    expect(requests).toHaveLength(1);
+    expect(time.sleeps).toEqual([]);
+  });
+
   it('nor after a 500 or an ingress timeout', async () => {
     for (const reply of [fail(500, 'Something went wrong'), new Response('upstream request timeout', { status: 504 })]) {
       const { client, requests } = makeClient(sequence(reply));

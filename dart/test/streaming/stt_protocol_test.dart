@@ -24,6 +24,9 @@ const Duration at6 = Duration(seconds: 6);
 SttProtocol started([int sampleRate = 16000]) =>
     SttProtocol(sampleRate)..receiveEvent(startedFrame, at5);
 
+SttProtocol startedLive() => SttProtocol(16000, live: true)
+  ..receiveEvent({...startedFrame, 'mode': 'live'}, at5);
+
 Map<String, Object?> transcript([
   String text = 'hi',
   Map<String, Object?> extra = const {},
@@ -375,6 +378,191 @@ void main() {
       expect(plan.tailAnswered, isTrue);
       plan.newSession();
       expect(plan.tailAnswered, isFalse);
+    });
+  });
+
+  group('transcript.partial', () {
+    test('is parsed', () {
+      final p = startedLive()
+        ..receiveEvent({
+          'type': 'transcript.partial',
+          'confirmed': 'متى الاجتماع',
+          'tentative': 'بكرة',
+          'language': 'ar',
+          'audioSeconds': 1.5,
+        }, at6)
+        ..receiveEvent({
+          'type': 'transcript.partial',
+          'confirmed': '',
+          'tentative': 'hi',
+          'audioSeconds': 2, // an int is read as a double
+        }, at6);
+      final [first, second] = p.events.cast<PartialTranscript>().toList();
+      expect(first.confirmed, 'متى الاجتماع');
+      expect(first.tentative, 'بكرة');
+      expect(first.language, 'ar');
+      expect(first.audioSeconds, 1.5);
+      expect(first.sessionId, 's1');
+      expect(first.raw['type'], 'transcript.partial');
+      expect(second.language, isNull);
+      expect(second.audioSeconds, 2.0);
+      expect(p.transcripts, 0); // partials are not transcripts
+    });
+
+    test('a malformed partial is ignored', () {
+      final p = startedLive()
+        ..receiveEvent({'type': 'transcript.partial'}, at6)
+        ..receiveEvent({
+          'type': 'transcript.partial',
+          'confirmed': 3,
+          'tentative': null,
+          'audioSeconds': 'x',
+        }, at6)
+        // One text field is enough; a missing one reads as empty.
+        ..receiveEvent({
+          'type': 'transcript.partial',
+          'tentative': 'ok',
+          'audioSeconds': 'x',
+        }, at6);
+      final partial = p.events.single as PartialTranscript;
+      expect(partial.confirmed, '');
+      expect(partial.tentative, 'ok');
+      expect(partial.audioSeconds, 0);
+      expect(p.fatal, isNull);
+    });
+  });
+
+  test('each stream keeps to its own events', () {
+    const partial = {
+      'type': 'transcript.partial',
+      'confirmed': 'a',
+      'tentative': 'b',
+      'audioSeconds': 1,
+    };
+    const set = {'type': 'terminology.set', 'active': true};
+    final segment = started()
+      ..receiveEvent(partial, at6)
+      ..receiveEvent(set, at6);
+    expect(segment.events.map((e) => e.runtimeType),
+        [UnknownEvent, TerminologySet]);
+    final live = startedLive()
+      ..receiveEvent(partial, at6)
+      ..receiveEvent(set, at6)
+      ..receiveEvent(transcript(), at6);
+    expect(live.events.map((e) => e.runtimeType),
+        [PartialTranscript, UnknownEvent, Transcript]);
+    expect(live.events.every((e) => e is SttLiveEvent), isTrue);
+    expect(segment.events.every((e) => e is SttEvent), isTrue);
+  });
+
+  group('LivePlan', () {
+    PartialTranscript words() =>
+        const PartialTranscript(confirmed: 'a', tentative: 'b');
+
+    test('never cuts, and keeps samples aligned', () {
+      final plan = LivePlan(8000);
+      final pieces = [
+        ...plan.split(zeros(20001)),
+        ...plan.split([1]),
+        ...plan.split([2]),
+      ];
+      expect([
+        for (final p in pieces) (p.data.length, p.cut)
+      ], [
+        (20000, false),
+        (2, false),
+      ]);
+      expect(plan.finish(), 1); // the odd byte [2]
+    });
+
+    test('replays the audio sent since the last transcript', () {
+      final plan = LivePlan(8000)
+        ..delivered(Uint8List.fromList(List.filled(4000, 65)));
+      expect(plan.hasUncut, isTrue);
+      plan
+        ..result() // a transcript arrived
+        ..delivered(Uint8List.fromList(List.filled(3000, 66)))
+        ..delivered(Uint8List.fromList(List.filled(1000, 67)));
+      expect(
+          plan.replay(), [...List.filled(3000, 66), ...List.filled(1000, 67)]);
+      expect(plan.replay(), hasLength(4000)); // kept until a transcript
+      expect(plan.takeDropped(), isEmpty);
+      plan.newSession();
+      expect(plan.replay(), hasLength(4000));
+      plan.result();
+      expect(plan.hasUncut, isFalse);
+      expect(plan.replay(), isEmpty);
+    });
+
+    test('keeps at most 30 s, and reports trimmed speech as dropped', () {
+      final plan = LivePlan(8000);
+      const second = 8000 * 2;
+      // Silence before anyone speaks is trimmed without a report.
+      plan.delivered(Uint8List(31 * second));
+      expect(plan.replay(), hasLength(30 * second));
+      expect(plan.takeDropped(), isEmpty);
+      plan
+        ..partial(const PartialTranscript(confirmed: '', tentative: ''))
+        ..delivered(Uint8List(second));
+      expect(plan.speaking, isFalse); // a partial without words
+      expect(plan.takeDropped(), isEmpty);
+      plan
+        ..partial(words())
+        ..delivered(Uint8List(second ~/ 2))
+        ..delivered(Uint8List(second ~/ 2));
+      expect(plan.tailAnswered, isFalse);
+      expect(plan.replay(), hasLength(30 * second));
+      final dropped = plan.takeDropped().single;
+      expect(dropped.index, 0);
+      expect(dropped.duration, const Duration(seconds: 1));
+      // It ends where the kept audio starts: 33 s sent, 30 s kept.
+      expect(dropped.audioOffset, const Duration(seconds: 3));
+      expect(dropped.expectResult, isTrue);
+      expect(plan.takeDropped(), isEmpty);
+      plan.result();
+      expect(plan.tailAnswered, isTrue);
+      plan
+        ..partial(words())
+        ..delivered(Uint8List(31 * second));
+      expect(plan.takeDropped().single.index, 1);
+    });
+
+    test('a failed sentence keeps its audio for a replay', () {
+      final plan = LivePlan(8000)
+        ..partial(words())
+        ..delivered(Uint8List.fromList(List.filled(4000, 65)))
+        ..failed(); // upstream_error: the session goes on
+      expect(plan.tailAnswered, isTrue);
+      expect(plan.replay(), hasLength(4000));
+      expect(plan.takeDropped(), isEmpty);
+    });
+
+    test('a clean rollover clears the replay and the sentence', () {
+      final plan = LivePlan(8000)
+        ..partial(words())
+        ..delivered(Uint8List.fromList(List.filled(4000, 65)))
+        ..handedOver();
+      expect(plan.tailAnswered, isTrue);
+      expect(plan.hasUncut, isFalse);
+      expect(plan.replay(), isEmpty);
+    });
+
+    test('a new session keeps the sentence in progress', () {
+      final plan = LivePlan(8000)
+        ..partial(words())
+        ..newSession();
+      expect(plan.tailAnswered, isFalse);
+    });
+
+    test('a final transcript forgets speech trimmed before it', () {
+      final plan = LivePlan(8000);
+      const second = 8000 * 2;
+      plan.delivered(Uint8List(25 * second)); // silence
+      plan
+        ..partial(words())
+        ..delivered(Uint8List(8 * second)) // about 3 s trimmed mid-sentence
+        ..result();
+      expect(plan.takeDropped(), isEmpty);
     });
   });
 }

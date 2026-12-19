@@ -19,6 +19,7 @@ __all__ = [
     "AuthenticationError",
     "BillingError",
     "ConcurrencyLimitError",
+    "ConflictError",
     "DownloadExpiredError",
     "EchoNovaError",
     "FeatureNotEnabledError",
@@ -91,12 +92,14 @@ class UnsupportedEnvironmentError(EchoNovaError):
 class APIConnectionError(EchoNovaError):
     """No response was received from EchoNova.
 
-    ``may_have_executed`` matters for POST requests. ``True`` means the request was
-    fully sent, so it may have run and been charged: list recent jobs before sending
-    it again. ``False`` means it definitely did not run. ``None`` means unknown.
+    ``may_have_executed`` matters for POST, PUT and PATCH requests (it is always ``False``
+    for GET and DELETE). ``True`` means the request was fully sent, so it may have run and
+    been charged: list recent jobs, or read a changed resource back, before sending it
+    again. ``False`` means it definitely did not run. ``None`` means unknown.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean`` and both ``jobs.create``): sending the call again with
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create``, ``agents.create``,
+    ``agents.duplicate``, ``tools.create_webhook`` and ``tools.create_openapi``): sending the call again with
     ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
     """
 
@@ -139,7 +142,8 @@ class APIStatusError(EchoNovaError):
     commas, because single messages can contain them.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean`` and both ``jobs.create``): sending the call again with
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create``, ``agents.create``,
+    ``agents.duplicate``, ``tools.create_webhook`` and ``tools.create_openapi``): sending the call again with
     ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
     """
 
@@ -212,6 +216,14 @@ class InvalidRequestError(APIStatusError):
     """
 
 
+class ConflictError(InvalidRequestError):
+    """409: the workflow was changed elsewhere since it was read.
+
+    Read it again (``agents.workflow.get``), apply your change to the new revision and save again.
+    It is never retried. A ``except InvalidRequestError`` still catches it.
+    """
+
+
 class AuthenticationError(APIStatusError):
     """401: the API key is missing, wrong, disabled or deleted."""
 
@@ -261,7 +273,10 @@ class RateLimitError(APIStatusError):
 
 
 class ConcurrencyLimitError(APIStatusError):
-    """429 ``Too many concurrent streams``: the workspace has no free stream slot."""
+    """The limit on what runs at once is reached: no free stream slot, or a busy agent.
+
+    For a busy agent, ``retry_after`` says when to try again.
+    """
 
 
 class RequestInProgressError(APIStatusError):

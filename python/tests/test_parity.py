@@ -47,6 +47,53 @@ def test_same_resources_methods_and_parameters() -> None:
         "client.widgets.create_ticket",
         "client.agents.sessions.start",
         "client.agents.sessions.end",
+        "client.agents.list",
+        "client.agents.get",
+        "client.agents.create",
+        "client.agents.update",
+        "client.agents.compare",
+        "client.agents.duplicate",
+        "client.agents.archive",
+        "client.agents.restore",
+        "client.agents.conversations.list",
+        "client.agents.conversations.get",
+        "client.agents.conversations.transcript",
+        "client.agents.conversations.recording",
+        "client.agents.test_runs.list",
+        "client.agents.test_runs.get",
+        "client.agents.knowledge.list",
+        "client.agents.knowledge.add_text",
+        "client.agents.knowledge.add_web",
+        "client.agents.knowledge.set_rag",
+        "client.agents.tools.list",
+        "client.agents.tools.attach",
+        "client.agents.tools.detach",
+        "client.agents.tools.set_assignments",
+        "client.tools.list",
+        "client.tools.get",
+        "client.tools.create_webhook",
+        "client.tools.create_openapi",
+        "client.tools.preview_openapi",
+        "client.secrets.list",
+        "client.auth_connections.list",
+        "client.agents.workflow.get",
+        "client.agents.workflow.save_draft",
+        "client.agents.workflow.publish",
+        "client.agents.workflow.discard",
+        "client.agents.workflow.remove",
+        "client.agents.client_tools.list",
+        "client.agents.client_tools.create",
+        "client.agents.client_tools.update",
+        "client.agents.client_tools.remove",
+        "client.agents.greeting_presets.list",
+        "client.agents.greeting_presets.put",
+        "client.agents.greeting_presets.remove",
+        "client.agents.variables.usage",
+        "client.agents.variables.rename",
+        "client.agents.widget.get",
+        "client.agent_voices.list",
+        "client.llm.models",
+        "client.llm.estimate",
         "client.download",
         "client.with_options",
     ]:
@@ -67,7 +114,22 @@ def test_same_raw_response_surface() -> None:
 
     assert names(sync_raw) == names(async_raw)
     assert "text_to_speech.jobs.list" in names(sync_raw)
-    assert {"agents.sessions.start", "agents.sessions.get", "agents.sessions.end"} <= names(sync_raw)
+    assert {f"agents.sessions.{name}" for name in ("start", "get", "end")} <= names(sync_raw)
+    assert {f"agents.conversations.{n}" for n in ("list", "get", "transcript", "recording")} <= names(sync_raw)
+    assert {f"agents.test_runs.{n}" for n in ("list", "get")} <= names(sync_raw)
+    management = ("list", "get", "create", "update", "compare", "duplicate", "archive", "restore")
+    assert {f"agents.{name}" for name in management} <= names(sync_raw)
+    assert {f"agents.knowledge.{n}" for n in ("list", "add_text", "add_web", "set_rag")} <= names(sync_raw)
+    assert {f"agents.tools.{n}" for n in ("list", "attach", "detach", "set_assignments")} <= names(sync_raw)
+    workspace_tools = ("list", "get", "create_webhook", "create_openapi", "preview_openapi")
+    assert {f"tools.{n}" for n in workspace_tools} <= names(sync_raw)
+    assert {"secrets.list", "auth_connections.list"} <= names(sync_raw)
+    workflow = ("get", "save_draft", "publish", "discard", "remove")
+    assert {f"agents.workflow.{n}" for n in workflow} <= names(sync_raw)
+    assert {f"agents.client_tools.{n}" for n in ("list", "create", "update", "remove")} <= names(sync_raw)
+    assert {f"agents.greeting_presets.{n}" for n in ("list", "put", "remove")} <= names(sync_raw)
+    assert {"agents.variables.usage", "agents.variables.rename"} <= names(sync_raw)
+    assert {"agents.widget.get", "agent_voices.list", "llm.models", "llm.estimate"} <= names(sync_raw)
 
 
 @pytest.mark.parametrize("name", ["_ws_base_url", "_user_agent", "_auth_headers", "_async_auth_headers"])

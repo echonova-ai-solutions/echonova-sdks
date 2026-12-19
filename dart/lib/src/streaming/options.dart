@@ -13,6 +13,9 @@ const String ttsStreamPath = '/v1/text-to-speech/stream';
 /// The Speech to Text stream's path.
 const String sttStreamPath = '/v1/speech-to-text/stream';
 
+/// The live Speech to Text stream's path.
+const String sttLiveStreamPath = '/v1/speech-to-text/stream/live';
+
 /// The EchoNova streaming endpoint.
 final Uri defaultWsBaseUri = Uri.parse('wss://api.echonova.ai');
 
@@ -30,7 +33,8 @@ Map<String, String> _noHeaders() => const {};
 
 Future<void> _delay(Duration duration) => Future<void>.delayed(duration);
 
-/// How `transcribeStream` reconnects after a dropped connection.
+/// How `transcribeStream` and `transcribeLive` reconnect after a dropped
+/// connection.
 final class ReconnectPolicy {
   /// Creates a policy. [maxAttempts] counts reconnects in a row without a
   /// transcript in between.

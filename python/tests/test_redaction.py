@@ -158,7 +158,8 @@ def test_model_reprs_hide_signed_link_signatures() -> None:
 
 
 def test_every_url_field_is_redacted_in_repr() -> None:
-    """A new ``*_url`` field must be declared ``link=True``, on a model that uses ``Model.__repr__``.
+    """A new ``url`` or ``*_url`` field must be declared ``link=True`` (or ``secret=True``, left out of
+    ``repr()``), on a model that uses ``Model.__repr__``.
 
     ``ws_url`` is the room a started agent session joins; its secret is the separate ``token`` field.
     """
@@ -172,6 +173,8 @@ def test_every_url_field_is_redacted_in_repr() -> None:
         if not (isinstance(model, type) and issubclass(model, Model)):
             continue
         for f in dataclasses.fields(model):
-            if f.name.endswith("_url") and f"{name}.{f.name}" != "StartedAgentSession.ws_url":
+            if not f.repr:  # a secret field never reaches repr()
+                continue
+            if (f.name == "url" or f.name.endswith("_url")) and f"{name}.{f.name}" != "StartedAgentSession.ws_url":
                 assert f.metadata.get("link"), f"{name}.{f.name}"
                 assert model.__repr__ is Model.__repr__, name

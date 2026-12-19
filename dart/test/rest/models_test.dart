@@ -237,16 +237,6 @@ final widgetTicket =
   Field('expiresAt', (m) => m.expiresAt),
 ]);
 
-final agentSession =
-    Shape<AgentSession>('AgentSession', AgentSession.fromJson, [
-  Field('id', (m) => m.id),
-  Field('agentId', (m) => m.agentId),
-  Field('channel', (m) => m.channel),
-  Field('status', (m) => m.status),
-  Field('startedAt', (m) => m.startedAt),
-  Field('endedAt', (m) => m.endedAt),
-]);
-
 final startedAgentSession = Shape<StartedAgentSession>(
     'StartedAgentSession', StartedAgentSession.fromJson, [
   Field('id', (m) => m.id),
@@ -258,6 +248,593 @@ final startedAgentSession = Shape<StartedAgentSession>(
   Field('token', (m) => m.token),
   Field('wsUrl', (m) => m.wsUrl),
   Field('greeting', (m) => m.greeting),
+  Field('callType', (m) => m.callType),
+  Field('avatarUnavailable', (m) => m.avatarUnavailable),
+]);
+
+final agentSessionDetail = Shape<AgentSessionDetail>(
+    'AgentSessionDetail', AgentSessionDetail.fromJson, [
+  Field('id', (m) => m.id),
+  Field('agentId', (m) => m.agentId),
+  Field('channel', (m) => m.channel),
+  Field('status', (m) => m.status),
+  Field('startedAt', (m) => m.startedAt),
+  Field('endedAt', (m) => m.endedAt),
+  Field('language', (m) => m.language),
+  Field('variables', (m) => m.variables),
+  Field('endReason', (m) => m.endReason),
+]);
+
+final agentVoiceRef =
+    Shape<AgentVoiceRef>('AgentVoiceRef', AgentVoiceRef.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+]);
+
+final agentLlm = Shape<AgentLlm>('AgentLlm', AgentLlm.fromJson, [
+  Field('provider', (m) => m.provider),
+  Field('model', (m) => m.model),
+  Field('temperature', (m) => m.temperature),
+  Field('reasoningEffort', (m) => m.reasoningEffort),
+]);
+
+final agentOpening =
+    Shape<AgentOpening>('AgentOpening', AgentOpening.fromJson, [
+  Field('firstSpeaker', (m) => m.firstSpeaker),
+  Field('speakAfterSeconds', (m) => m.speakAfterSeconds),
+  Field('instructions', (m) => m.instructions),
+  Field('interruptible', (m) => m.interruptible),
+]);
+
+final greetingPreset =
+    Shape<GreetingPreset>('GreetingPreset', GreetingPreset.fromJson, [
+  Field('key', (m) => m.key),
+  Field('texts', (m) => m.texts),
+  Field('isDefault', (m) => m.isDefault),
+]);
+
+final agentVariable =
+    Shape<AgentVariable>('AgentVariable', AgentVariable.fromJson, [
+  Field('name', (m) => m.name),
+  Field('kind', (m) => m.kind),
+  Field('type', (m) => m.type),
+  Field('enumValues', (m) => m.enumValues),
+  Field('required', (m) => m.required),
+  Field('default', (m) => m.defaultValue),
+  Field('description', (m) => m.description),
+]);
+
+final variableWarning =
+    Shape<VariableWarning>('VariableWarning', VariableWarning.fromJson, [
+  Field('code', (m) => m.code),
+  Field('variable', (m) => m.variable),
+  Field('where', (m) => m.where),
+]);
+
+final agentVoiceSettings = Shape<AgentVoiceSettings>(
+    'AgentVoiceSettings', AgentVoiceSettings.fromJson, [
+  Field('voiceId', (m) => m.voiceId),
+  Field('language', (m) => m.language),
+  Field('isDefault', (m) => m.isDefault),
+  Field('speed', (m) => m.speed),
+  Field('cfg', (m) => m.cfg),
+  Field('numSteps', (m) => m.numSteps),
+  Field('tashkeel', (m) => m.tashkeel),
+  Field('expressiveness', (m) => m.expressiveness),
+]);
+
+final workingHours =
+    Shape<WorkingHours>('WorkingHours', WorkingHours.fromJson, [
+  Field('enabled', (m) => m.enabled),
+  Field('startMinute', (m) => m.startMinute),
+  Field('endMinute', (m) => m.endMinute),
+]);
+
+final callLimits = Shape<CallLimits>('CallLimits', CallLimits.fromJson, [
+  Field('maxDurationSeconds', (m) => m.maxDurationSeconds),
+  Field('idleTimeoutSeconds', (m) => m.idleTimeoutSeconds),
+  Field('concurrencyLimit', (m) => m.concurrencyLimit),
+  Field('dailyLimit', (m) => m.dailyLimit),
+]);
+
+final chatLimits = Shape<ChatLimits>('ChatLimits', ChatLimits.fromJson, [
+  Field('maxDurationSeconds', (m) => m.maxDurationSeconds),
+  Field('maxMessages', (m) => m.maxMessages),
+  Field('concurrencyLimit', (m) => m.concurrencyLimit),
+  Field('dailyLimit', (m) => m.dailyLimit),
+]);
+
+final agentSettings =
+    Shape<AgentSettings>('AgentSettings', AgentSettings.fromJson, [
+  Field('recordCalls', (m) => m.recordCalls),
+  Field('normalizeNumbers', (m) => m.normalizeNumbers),
+  Field('timeZone', (m) => m.timeZone),
+  Field('workingHours', (m) => m.workingHours, erase(workingHours)),
+  Field('limits', (m) => m.limits, erase(callLimits)),
+  Field('chatLimits', (m) => m.chatLimits, erase(chatLimits)),
+]);
+
+final agentRag = Shape<AgentRag>('AgentRag', AgentRag.fromJson, [
+  Field('enabled', (m) => m.enabled),
+  Field('topK', (m) => m.topK),
+  Field('minSimilarity', (m) => m.minSimilarity),
+]);
+
+final agentDbTools =
+    Shape<AgentDbTools>('AgentDbTools', AgentDbTools.fromJson, [
+  Field('enabled', (m) => m.enabled),
+  Field('topK', (m) => m.topK),
+  Field('scoreThreshold', (m) => m.scoreThreshold),
+  Field('resourceIds', (m) => m.resourceIds),
+]);
+
+final agentFillers =
+    Shape<AgentFillers>('AgentFillers', AgentFillers.fromJson, [
+  Field('enabled', (m) => m.enabled),
+  Field('ack', (m) => m.ack),
+  Field('hold', (m) => m.hold),
+  Field('think', (m) => m.think),
+  Field('thinkSympathy', (m) => m.thinkSympathy),
+]);
+
+final agentInterruption =
+    Shape<AgentInterruption>('AgentInterruption', AgentInterruption.fromJson, [
+  Field('mode', (m) => m.mode),
+  Field('minWords', (m) => m.minWords),
+  Field('minSpeechSeconds', (m) => m.minSpeechSeconds),
+  Field('resumeAfterSeconds', (m) => m.resumeAfterSeconds),
+  Field('ignoreBackchannels', (m) => m.ignoreBackchannels),
+  Field('extraIgnoreWords', (m) => m.extraIgnoreWords),
+]);
+
+final agentAvatar = Shape<AgentAvatar>('AgentAvatar', AgentAvatar.fromJson, [
+  Field('provider', (m) => m.provider),
+  Field('avatarId', (m) => m.avatarId),
+  Field('avatarModel', (m) => m.avatarModel),
+  Field('videoQuality', (m) => m.videoQuality),
+]);
+
+final agentWorkflowSummary = Shape<AgentWorkflowSummary>(
+    'AgentWorkflowSummary', AgentWorkflowSummary.fromJson, [
+  Field('published', (m) => m.published),
+  Field('needsAttention', (m) => m.needsAttention),
+]);
+
+final userRef = Shape<UserRef>('UserRef', UserRef.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+]);
+
+List<Field<T>> agentSummaryFields<T extends AgentSummary>() => [
+      Field('id', (m) => m.id),
+      Field('name', (m) => m.name),
+      Field('description', (m) => m.description),
+      Field('status', (m) => m.status),
+      Field('voice', (m) => m.voice, erase(agentVoiceRef)),
+      Field('dialect', (m) => m.dialect),
+      Field('llm', (m) => m.llm, erase(agentLlm)),
+      Field('channelsCount', (m) => m.channelsCount),
+      Field('sessionsCount', (m) => m.sessionsCount),
+      Field('updatedAt', (m) => m.updatedAt),
+    ];
+
+final agentSummary = Shape<AgentSummary>(
+    'AgentSummary', AgentSummary.fromJson, agentSummaryFields());
+
+final agent = Shape<Agent>('Agent', Agent.fromJson, [
+  ...agentSummaryFields<Agent>(),
+  Field('firstMessage', (m) => m.firstMessage),
+  Field('greetingMode', (m) => m.greetingMode),
+  Field('opening', (m) => m.opening, erase(agentOpening)),
+  Field('greetingPresets', (m) => m.greetingPresets, erase(greetingPreset)),
+  Field('systemPrompt', (m) => m.systemPrompt),
+  Field('variables', (m) => m.variables, erase(agentVariable)),
+  Field('variablesOnMissing', (m) => m.variablesOnMissing),
+  Field('variableWarnings', (m) => m.variableWarnings, erase(variableWarning)),
+  Field('voices', (m) => m.voices, erase(agentVoiceSettings)),
+  Field('settings', (m) => m.settings, erase(agentSettings)),
+  Field('rag', (m) => m.rag, erase(agentRag)),
+  Field('dbTools', (m) => m.dbTools, erase(agentDbTools)),
+  Field('soundTags', (m) => m.soundTags),
+  Field('fillers', (m) => m.fillers, erase(agentFillers)),
+  Field('interruption', (m) => m.interruption, erase(agentInterruption)),
+  Field('callsOffered', (m) => m.callsOffered),
+  Field('avatar', (m) => m.avatar, erase(agentAvatar)),
+  Field('workflow', (m) => m.workflow, erase(agentWorkflowSummary)),
+  Field('knowledgeCount', (m) => m.knowledgeCount),
+  Field('toolsCount', (m) => m.toolsCount),
+  Field('createdBy', (m) => m.createdBy, erase(userRef)),
+  Field('lastModifiedBy', (m) => m.lastModifiedBy, erase(userRef)),
+  Field('createdAt', (m) => m.createdAt),
+]);
+
+final agentOverview =
+    Shape<AgentOverview>('AgentOverview', AgentOverview.fromJson, [
+  Field('voiceCalls', (m) => m.voiceCalls),
+  Field('textConversations', (m) => m.textConversations),
+  Field('uniqueCustomers', (m) => m.uniqueCustomers),
+  Field('resolvedPct', (m) => m.resolvedPct),
+  Field('avgCallDurationSeconds', (m) => m.avgCallDurationSeconds),
+  Field('creditsUsedThisMonth', (m) => m.creditsUsedThisMonth),
+  Field('replyP50Ms', (m) => m.replyP50Ms),
+  Field('replyP95Ms', (m) => m.replyP95Ms),
+]);
+
+final agentComparison =
+    Shape<AgentComparison>('AgentComparison', AgentComparison.fromJson, [
+  Field('agents', (m) => m.agents, erase(agent)),
+  Field('overview', (m) => m.overview),
+]);
+
+final conversationTag =
+    Shape<ConversationTag>('ConversationTag', ConversationTag.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+]);
+
+final conversationWorkflow = Shape<ConversationWorkflow>(
+    'ConversationWorkflow', ConversationWorkflow.fromJson, [
+  Field('version', (m) => m.version),
+  Field('draft', (m) => m.draft),
+  Field('summary', (m) => m.summary),
+]);
+
+List<Field<T>> conversationFields<T extends Conversation>() => [
+      Field('id', (m) => m.id),
+      Field('channel', (m) => m.channel),
+      Field('status', (m) => m.status),
+      Field('startedAt', (m) => m.startedAt),
+      Field('durationMs', (m) => m.durationMs),
+      Field('rating', (m) => m.rating),
+      Field('summary', (m) => m.summary),
+    ];
+
+final conversation = Shape<Conversation>(
+    'Conversation', Conversation.fromJson, conversationFields());
+
+final conversationDetail = Shape<ConversationDetail>(
+    'ConversationDetail', ConversationDetail.fromJson, [
+  ...conversationFields<ConversationDetail>(),
+  Field('startVariables', (m) => m.startVariables),
+  Field('finalVariables', (m) => m.finalVariables),
+  Field('closeReason', (m) => m.closeReason),
+  Field('turns', (m) => m.turns),
+  Field('toolsUsed', (m) => m.toolsUsed),
+  Field('credits', (m) => m.credits),
+  Field('endedAt', (m) => m.endedAt),
+  Field('endReason', (m) => m.endReason),
+  Field('messageCount', (m) => m.messageCount),
+  Field('avgResponseMs', (m) => m.avgResponseMs),
+  Field('toolCalls', (m) => m.toolCalls),
+  Field('llmCredits', (m) => m.llmCredits),
+  Field('language', (m) => m.language),
+  Field('dialect', (m) => m.dialect),
+  Field('tags', (m) => m.tags, erase(conversationTag)),
+  Field('workflow', (m) => m.workflow, erase(conversationWorkflow)),
+  Field('ratingComment', (m) => m.ratingComment),
+  Field('widgetOrigin', (m) => m.widgetOrigin),
+  Field('customerName', (m) => m.customerName),
+  Field('contactId', (m) => m.contactId),
+]);
+
+final messageAudio =
+    Shape<MessageAudio>('MessageAudio', MessageAudio.fromJson, [
+  Field('startMs', (m) => m.startMs),
+  Field('endMs', (m) => m.endMs),
+]);
+
+final clientToolCall =
+    Shape<ClientToolCall>('ClientToolCall', ClientToolCall.fromJson, [
+  Field('name', (m) => m.name),
+  Field('outcome', (m) => m.outcome),
+  Field('durationMs', (m) => m.durationMs),
+  Field('arguments', (m) => m.arguments),
+  Field('result', (m) => m.result),
+]);
+
+final message = Shape<Message>('Message', Message.fromJson, [
+  Field('id', (m) => m.id),
+  Field('direction', (m) => m.direction),
+  Field('sender', (m) => m.sender),
+  Field('text', (m) => m.text),
+  Field('createdAt', (m) => m.createdAt),
+  Field('type', (m) => m.type),
+  Field('status', (m) => m.status),
+  Field('latencyMs', (m) => m.latencyMs),
+  Field('brainMs', (m) => m.brainMs),
+  Field('credits', (m) => m.credits),
+  Field('llmCredits', (m) => m.llmCredits),
+  Field('tag', (m) => m.tag),
+  Field('audio', (m) => m.audio, erase(messageAudio)),
+  Field('workflow', (m) => m.workflow),
+  Field('variables', (m) => m.variables),
+  Field('clientTools', (m) => m.clientTools, erase(clientToolCall)),
+]);
+
+final recordingLink =
+    Shape<RecordingLink>('RecordingLink', RecordingLink.fromJson, [
+  Field('url', (m) => m.url),
+  Field('expiresAt', (m) => m.expiresAt),
+  Field('format', (m) => m.format),
+  Field('durationMs', (m) => m.durationMs),
+]);
+
+List<Field<T>> testRunFields<T extends TestRun>() => [
+      Field('id', (m) => m.id),
+      Field('kind', (m) => m.kind),
+      Field('status', (m) => m.status),
+      Field('startedAt', (m) => m.startedAt),
+      Field('endedAt', (m) => m.endedAt),
+      Field('latencyMs', (m) => m.latencyMs),
+      Field('replyP50Ms', (m) => m.replyP50Ms),
+      Field('replyP95Ms', (m) => m.replyP95Ms),
+      Field('turns', (m) => m.turns),
+      Field('toolsTriggered', (m) => m.toolsTriggered),
+      Field('toolsTotal', (m) => m.toolsTotal),
+      Field('plannedTurns', (m) => m.plannedTurns),
+    ];
+
+final testRun = Shape<TestRun>('TestRun', TestRun.fromJson, testRunFields());
+
+final testRunDetail =
+    Shape<TestRunDetail>('TestRunDetail', TestRunDetail.fromJson, [
+  ...testRunFields<TestRunDetail>(),
+  Field('messages', (m) => m.messages, erase(message)),
+]);
+
+final knowledgeItem =
+    Shape<KnowledgeItem>('KnowledgeItem', KnowledgeItem.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+  Field('kind', (m) => m.kind),
+  Field('status', (m) => m.status),
+]);
+
+final ragSettings = Shape<RagSettings>('RagSettings', RagSettings.fromJson, [
+  Field('enabled', (m) => m.enabled),
+  Field('topK', (m) => m.topK),
+  Field('minSimilarity', (m) => m.minSimilarity),
+]);
+
+final systemTool = Shape<SystemTool>('SystemTool', SystemTool.fromJson, [
+  Field('key', (m) => m.key),
+  Field('name', (m) => m.name),
+  Field('enabled', (m) => m.enabled),
+]);
+
+final toolAssignment =
+    Shape<ToolAssignment>('ToolAssignment', ToolAssignment.fromJson, [
+  Field('path', (m) => m.path),
+  Field('variable', (m) => m.variable),
+]);
+
+final attachedTool =
+    Shape<AttachedTool>('AttachedTool', AttachedTool.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+  Field('type', (m) => m.type),
+  Field('description', (m) => m.description),
+  Field('assignments', (m) => m.assignments, erase(toolAssignment)),
+]);
+
+final agentToolList =
+    Shape<AgentToolList>('AgentToolList', AgentToolList.fromJson, [
+  Field('system', (m) => m.system, erase(systemTool)),
+  Field('attached', (m) => m.attached, erase(attachedTool)),
+]);
+
+final toolWebhookParam =
+    Shape<ToolWebhookParam>('ToolWebhookParam', ToolWebhookParam.fromJson, [
+  Field('location', (m) => m.location),
+  Field('name', (m) => m.name),
+  Field('dataType', (m) => m.dataType),
+  Field('required', (m) => m.required),
+  Field('description', (m) => m.description),
+  Field('valueType', (m) => m.valueType),
+  Field('secretId', (m) => m.secretId),
+]);
+
+final toolWebhook = Shape<ToolWebhook>('ToolWebhook', ToolWebhook.fromJson, [
+  Field('url', (m) => m.url),
+  Field('method', (m) => m.method),
+  Field('timeoutMs', (m) => m.timeoutMs),
+  Field('connectionId', (m) => m.connectionId),
+  Field('parameters', (m) => m.parameters, erase(toolWebhookParam)),
+]);
+
+final toolOpenApi = Shape<ToolOpenApi>('ToolOpenApi', ToolOpenApi.fromJson, [
+  Field('apiTitle', (m) => m.apiTitle),
+  Field('operationCount', (m) => m.operationCount),
+  Field('status', (m) => m.status),
+  Field('baseUrl', (m) => m.baseUrl),
+  Field('includeOperations', (m) => m.includeOperations),
+  Field('authConnectionId', (m) => m.authConnectionId),
+  Field('error', (m) => m.error),
+]);
+
+final toolIntegration =
+    Shape<ToolIntegration>('ToolIntegration', ToolIntegration.fromJson, [
+  Field('provider', (m) => m.provider),
+  Field('key', (m) => m.key),
+]);
+
+final tool = Shape<Tool>('Tool', Tool.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+  Field('type', (m) => m.type),
+  Field('description', (m) => m.description),
+  Field('createdAt', (m) => m.createdAt),
+  Field('updatedAt', (m) => m.updatedAt),
+  Field('webhook', (m) => m.webhook, erase(toolWebhook)),
+  Field('openapi', (m) => m.openapi, erase(toolOpenApi)),
+  Field('integration', (m) => m.integration, erase(toolIntegration)),
+]);
+
+final previewParameter = Shape<OpenApiPreviewParameter>(
+    'OpenApiPreviewParameter', OpenApiPreviewParameter.fromJson, [
+  Field('name', (m) => m.name),
+  Field('location', (m) => m.location),
+  Field('required', (m) => m.required),
+  Field('type', (m) => m.type),
+]);
+
+final previewBodyField = Shape<OpenApiPreviewBodyField>(
+    'OpenApiPreviewBodyField', OpenApiPreviewBodyField.fromJson, [
+  Field('name', (m) => m.name),
+  Field('type', (m) => m.type),
+  Field('required', (m) => m.required),
+]);
+
+final previewOperation = Shape<OpenApiPreviewOperation>(
+    'OpenApiPreviewOperation', OpenApiPreviewOperation.fromJson, [
+  Field('name', (m) => m.name),
+  Field('method', (m) => m.method),
+  Field('path', (m) => m.path),
+  Field('description', (m) => m.description),
+  Field('mutating', (m) => m.mutating),
+  Field('parameters', (m) => m.parameters, erase(previewParameter)),
+  Field('bodyFields', (m) => m.bodyFields, erase(previewBodyField)),
+]);
+
+final openApiPreview =
+    Shape<OpenApiPreview>('OpenApiPreview', OpenApiPreview.fromJson, [
+  Field('apiTitle', (m) => m.apiTitle),
+  Field('operationCount', (m) => m.operationCount),
+  Field('warnings', (m) => m.warnings),
+  Field('baseUrl', (m) => m.baseUrl),
+  Field('operations', (m) => m.operations, erase(previewOperation)),
+]);
+
+final secret = Shape<Secret>('Secret', Secret.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+  Field('createdAt', (m) => m.createdAt),
+]);
+
+final authConnection =
+    Shape<AuthConnection>('AuthConnection', AuthConnection.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+  Field('type', (m) => m.type),
+  Field('createdAt', (m) => m.createdAt),
+]);
+
+final workflowNeedsAttention = Shape<WorkflowNeedsAttention>(
+    'WorkflowNeedsAttention', WorkflowNeedsAttention.fromJson, [
+  Field('reason', (m) => m.reason),
+  Field('at', (m) => m.at),
+]);
+
+final workflow = Shape<Workflow>('Workflow', Workflow.fromJson, [
+  Field('document', (m) => m.document),
+  Field('revision', (m) => m.revision),
+  Field('updatedAt', (m) => m.updatedAt),
+  Field('publishedVersion', (m) => m.publishedVersion),
+  Field('publishedAt', (m) => m.publishedAt),
+  Field('hasUnpublishedChanges', (m) => m.hasUnpublishedChanges),
+  Field(
+      'needsAttention', (m) => m.needsAttention, erase(workflowNeedsAttention)),
+]);
+
+final workflowFinding =
+    Shape<WorkflowFinding>('WorkflowFinding', WorkflowFinding.fromJson, [
+  Field('level', (m) => m.level),
+  Field('code', (m) => m.code),
+  Field('message', (m) => m.message),
+  Field('nodeId', (m) => m.nodeId),
+  Field('edgeId', (m) => m.edgeId),
+]);
+
+final workflowPublishResult = Shape<WorkflowPublishResult>(
+    'WorkflowPublishResult', WorkflowPublishResult.fromJson, [
+  Field('published', (m) => m.published),
+  Field('version', (m) => m.version),
+  Field('publishedAt', (m) => m.publishedAt),
+  Field('findings', (m) => m.findings, erase(workflowFinding)),
+]);
+
+final workflowRemoved =
+    Shape<WorkflowRemoved>('WorkflowRemoved', WorkflowRemoved.fromJson, [
+  Field('removed', (m) => m.removed),
+]);
+
+final clientToolParameter = Shape<ClientToolDefinitionParameter>(
+    'ClientToolDefinitionParameter', ClientToolDefinitionParameter.fromJson, [
+  Field('name', (m) => m.name),
+  Field('type', (m) => m.type),
+  Field('description', (m) => m.description),
+  Field('required', (m) => m.required),
+  Field('enumValues', (m) => m.enumValues),
+  Field('value', (m) => m.value),
+]);
+
+final clientTool = Shape<ClientToolDefinition>(
+    'ClientToolDefinition', ClientToolDefinition.fromJson, [
+  Field('name', (m) => m.name),
+  Field('description', (m) => m.description),
+  Field('parameters', (m) => m.parameters, erase(clientToolParameter)),
+  Field('expectsResponse', (m) => m.expectsResponse),
+  Field('timeoutSeconds', (m) => m.timeoutSeconds),
+  Field('assignments', (m) => m.assignments, erase(toolAssignment)),
+]);
+
+final variableUsage =
+    Shape<VariableUsage>('VariableUsage', VariableUsage.fromJson, [
+  Field('name', (m) => m.name),
+  Field('usedIn', (m) => m.usedIn),
+]);
+
+final widgetLook = Shape<WidgetLook>('WidgetLook', WidgetLook.fromJson, [
+  Field('theme', (m) => m.theme),
+  Field('position', (m) => m.position),
+]);
+
+final agentWidgetSettings = Shape<AgentWidgetSettings>(
+    'AgentWidgetSettings', AgentWidgetSettings.fromJson, [
+  Field('publicId', (m) => m.publicId),
+  Field('enabled', (m) => m.enabled),
+  Field('mode', (m) => m.mode),
+  Field('allowedOrigins', (m) => m.allowedOrigins),
+  Field('look', (m) => m.look, erase(widgetLook)),
+]);
+
+final voiceDisplayName =
+    Shape<VoiceDisplayName>('VoiceDisplayName', VoiceDisplayName.fromJson, [
+  Field('en', (m) => m.en),
+  Field('ar', (m) => m.ar),
+]);
+
+final agentVoice = Shape<AgentVoice>('AgentVoice', AgentVoice.fromJson, [
+  Field('id', (m) => m.id),
+  Field('name', (m) => m.name),
+  Field('displayName', (m) => m.displayName, erase(voiceDisplayName)),
+  Field('dialect', (m) => m.dialect),
+  Field('gender', (m) => m.gender),
+  Field('language', (m) => m.language),
+  Field('type', (m) => m.type),
+]);
+
+final llmModel = Shape<LlmModel>('LlmModel', LlmModel.fromJson, [
+  Field('provider', (m) => m.provider),
+  Field('model', (m) => m.model),
+  Field('label', (m) => m.label),
+  Field('deprecatesAt', (m) => m.deprecatesAt),
+]);
+
+final tokenPrices = Shape<TokenPrices>('TokenPrices', TokenPrices.fromJson, [
+  Field('input', (m) => m.input),
+  Field('output', (m) => m.output),
+  Field('cachedInput', (m) => m.cachedInput),
+  Field('cacheWrite', (m) => m.cacheWrite),
+]);
+
+final llmEstimate = Shape<LlmEstimate>('LlmEstimate', LlmEstimate.fromJson, [
+  Field('model', (m) => m.model),
+  Field('creditsPerMinute', (m) => m.creditsPerMinute),
+  Field('creditsPerMillionOnYourPlan', (m) => m.creditsPerMillionOnYourPlan,
+      erase(tokenPrices)),
+  Field('creditsPerMillionAtCurrentRate',
+      (m) => m.creditsPerMillionAtCurrentRate, erase(tokenPrices)),
 ]);
 
 /// Each 200 response's `data`, and the model the SDK parses it into.
@@ -276,18 +853,97 @@ final responses = <(String, String, Shape<Object>)>[
   ('/v1/sound-cleaning/jobs/{jobId}', 'delete', erase(deleteResult)),
   ('/v1/widgets/{publicId}/tickets', 'post', erase(widgetTicket)),
   ('/v1/agents/{agentId}/sessions', 'post', erase(startedAgentSession)),
-  ('/v1/agents/{agentId}/sessions/{sessionId}', 'get', erase(agentSession)),
+  (
+    '/v1/agents/{agentId}/sessions/{sessionId}',
+    'get',
+    erase(agentSessionDetail)
+  ),
   (
     '/v1/agents/{agentId}/sessions/{sessionId}/end',
     'post',
-    erase(agentSession)
+    erase(agentSessionDetail)
   ),
+  ('/v1/agents', 'post', erase(agent)),
+  ('/v1/agents/compare', 'get', erase(agentComparison)),
+  ('/v1/agents/{agentId}', 'get', erase(agent)),
+  ('/v1/agents/{agentId}', 'patch', erase(agent)),
+  ('/v1/agents/{agentId}/duplicate', 'post', erase(agent)),
+  ('/v1/agents/{agentId}/archive', 'post', erase(agent)),
+  ('/v1/agents/{agentId}/restore', 'post', erase(agent)),
+  (
+    '/v1/agents/{agentId}/conversations/{sessionId}',
+    'get',
+    erase(conversationDetail)
+  ),
+  (
+    '/v1/agents/{agentId}/conversations/{sessionId}/recording',
+    'get',
+    erase(recordingLink)
+  ),
+  ('/v1/agents/{agentId}/test-runs/{testRunId}', 'get', erase(testRunDetail)),
+  ('/v1/agents/{agentId}/knowledge/text', 'post', erase(knowledgeItem)),
+  ('/v1/agents/{agentId}/knowledge/web', 'post', erase(knowledgeItem)),
+  ('/v1/agents/{agentId}/rag', 'patch', erase(ragSettings)),
+  ('/v1/agents/{agentId}/tools', 'get', erase(agentToolList)),
+  ('/v1/agents/{agentId}/tools/attach', 'post', erase(agentToolList)),
+  ('/v1/agents/{agentId}/tools/detach', 'post', erase(agentToolList)),
+  (
+    '/v1/agents/{agentId}/tools/{toolId}/assignments',
+    'put',
+    erase(agentToolList)
+  ),
+  ('/v1/tools/{toolId}', 'get', erase(tool)),
+  ('/v1/tools/webhook', 'post', erase(tool)),
+  ('/v1/tools/openapi', 'post', erase(tool)),
+  ('/v1/tools/openapi/preview', 'post', erase(openApiPreview)),
+  ('/v1/agents/{agentId}/workflow', 'get', erase(workflow)),
+  ('/v1/agents/{agentId}/workflow', 'delete', erase(workflowRemoved)),
+  ('/v1/agents/{agentId}/workflow/draft', 'put', erase(workflow)),
+  (
+    '/v1/agents/{agentId}/workflow/publish',
+    'post',
+    erase(workflowPublishResult)
+  ),
+  ('/v1/agents/{agentId}/workflow/discard', 'post', erase(workflow)),
+  ('/v1/agents/{agentId}/variables/{name}/rename', 'post', erase(agent)),
+  ('/v1/agents/{agentId}/widget', 'get', erase(agentWidgetSettings)),
+  ('/v1/llm/estimate', 'get', erase(llmEstimate)),
 ];
 
 final lists = <(String, Shape<Object>)>[
   ('/v1/text-to-speech/jobs', erase(ttsJob)),
   ('/v1/speech-to-text/jobs', erase(sttJob)),
   ('/v1/sound-cleaning/jobs', erase(cleanJob)),
+  ('/v1/agents', erase(agentSummary)),
+  ('/v1/agents/{agentId}/conversations', erase(conversation)),
+  ('/v1/tools', erase(tool)),
+  ('/v1/secrets', erase(secret)),
+  ('/v1/auth-connections', erase(authConnection)),
+  ('/v1/agent-voices', erase(agentVoice)),
+];
+
+/// Each JSON-array response's `data`, and the model of its items.
+final arrays = <(String, Shape<Object>)>[
+  ('/v1/agents/{agentId}/conversations/{sessionId}/transcript', erase(message)),
+  ('/v1/agents/{agentId}/test-runs', erase(testRun)),
+  ('/v1/agents/{agentId}/knowledge', erase(knowledgeItem)),
+  ('/v1/agents/{agentId}/client-tools', erase(clientTool)),
+  ('/v1/agents/{agentId}/greeting-presets', erase(greetingPreset)),
+  ('/v1/agents/{agentId}/variable-usage', erase(variableUsage)),
+  ('/v1/llm/models', erase(llmModel)),
+];
+
+/// Changes that answer with the whole list, as their GET does.
+final arrayChanges = <(String, String, Shape<Object>)>[
+  ('/v1/agents/{agentId}/client-tools', 'post', erase(clientTool)),
+  ('/v1/agents/{agentId}/client-tools/{name}', 'patch', erase(clientTool)),
+  ('/v1/agents/{agentId}/client-tools/{name}', 'delete', erase(clientTool)),
+  ('/v1/agents/{agentId}/greeting-presets/{key}', 'put', erase(greetingPreset)),
+  (
+    '/v1/agents/{agentId}/greeting-presets/{key}',
+    'delete',
+    erase(greetingPreset)
+  ),
 ];
 
 void main() {
@@ -305,6 +961,40 @@ void main() {
         shape.verify((props['items']!['items']! as Map).cast());
       });
     }
+  });
+
+  group('every documented array item is modelled and parsed', () {
+    for (final (path, shape) in arrays) {
+      test('GET $path items → ${shape.name}', () {
+        final schema = dataSchema(path, 'get');
+        expect(schema['type'], 'array');
+        shape.verify((schema['items']! as Map).cast());
+      });
+    }
+    for (final (path, method, shape) in arrayChanges) {
+      test('${method.toUpperCase()} $path items → ${shape.name}', () {
+        final schema = dataSchema(path, method);
+        expect(schema['type'], 'array');
+        shape.verify((schema['items']! as Map).cast());
+      });
+    }
+  });
+
+  test('GET /v1/agents/compare overview values → AgentOverview', () {
+    final overview =
+        schemaProperties(dataSchema('/v1/agents/compare', 'get'))['overview']!;
+    agentOverview.verify((overview['additionalProperties']! as Map).cast());
+  });
+
+  test('a nested agent is an Agent, and a list item an AgentSummary', () {
+    final comparison = AgentComparison.fromJson(
+        exampleData('/v1/agents/compare', 'get')! as Map<String, Object?>,
+        requestId: 'req-c');
+    expect(comparison.requestId, 'req-c');
+    expect(comparison.agents!.first, isA<Agent>());
+    expect(Agent.fromJson({'id': 'a1'}), isA<AgentSummary>());
+    expect(() => Agent.fromJson({'name': 'x'}), throwsFormatException);
+    expect(() => AgentSummary.fromJson({}), throwsFormatException);
   });
 
   test('results carry the request ID', () {
@@ -435,6 +1125,12 @@ void main() {
       expect(
           () => StartedAgentSession.fromJson({'id': 's', 'status': 'active'}),
           throwsFormatException);
+      expect(() => ConversationDetail.fromJson({'status': 'open'}),
+          throwsFormatException);
+      expect(() => Message.fromJson({'text': 'x'}), throwsFormatException);
+      expect(() => RecordingLink.fromJson({'format': 'wav'}),
+          throwsFormatException);
+      expect(() => TestRunDetail.fromJson({}), throwsFormatException);
     });
 
     test('numbers', () {
@@ -534,5 +1230,17 @@ void main() {
     });
     expect(job.toString(), isNot(contains('private words')));
     expect(job.toString(), isNot(contains('sig=')));
+    final link = RecordingLink.fromJson({
+      'url': 'https://storage.example.com/r.wav?sig=do-not-print',
+      'expiresAt': '2026-11-02T10:15:00Z',
+    });
+    expect(link.toString(), isNot(contains('do-not-print')));
+    final message = Message.fromJson(
+        {'id': 'm1', 'text': 'private words', 'sender': 'bot'});
+    expect(message.toString(), isNot(contains('private words')));
+    final conversation = ConversationDetail.fromJson(
+        {'id': 'c1', 'summary': 'private words', 'contactId': '+971500000000'});
+    expect(conversation.toString(), isNot(contains('private words')));
+    expect(conversation.toString(), isNot(contains('+971')));
   });
 }

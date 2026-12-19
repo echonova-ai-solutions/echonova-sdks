@@ -7,10 +7,12 @@ Two parts of the API let your own product reach your EchoNova agents:
 
 Both hand out a secret that opens a session for one person, and starting a session spends your workspace's credits. So both belong on your server, behind your own sign-in.
 
+To create agents and change their knowledge, tools and workflow from code, see [Managing agents](agent-management.md).
+
 ## Call them from your server only
 
 - **Never call these from a browser or an app.** The API key must stay on your server (see [Authentication](authentication.md)). Your backend decides which of your users may open a widget or start a session, makes the call, and passes the result to that user's client over your own authenticated connection.
-- The [reference proxies](../../proxy-examples/README.md) leave these routes out on purpose: forwarding them would let any signed-in user start sessions at will. Call them from your own backend code instead.
+- For voice calls in a Flutter app, the [reference proxies](../../proxy-examples/README.md) can forward agent sessions for the agents you list. They never forward widget tickets.
 - **The key needs the right access.** Widget tickets need access to Agents on the key; agent sessions need the "Talk to agents" (`agents:talk`) scope. Without it the API answers with `PermissionDeniedError` (`PermissionDeniedException` in Dart).
 
 ## Widget tickets
@@ -87,7 +89,7 @@ A widget that doesn't exist (or belongs to another workspace) raises `NotFoundEr
 A live session is the same session the Test button on an agent runs in the portal. You start it from your server, your user's app joins the room, and you end it when the user is done. How the app joins (the public docs use the `livekit-client` package) is on [Live sessions with an agent](https://echonova.ai/docs/developers/live-sessions).
 
 - `agents.sessions.start(agent_id, channel=...)` starts a `voice` session (the API's default) or a `chat` session. The result has the session `id`, its `status`, the room address `ws_url` (`wsUrl`) and the room `token`. A chat session's first agent message is in `greeting`.
-- `agents.sessions.get(agent_id, session_id)` returns the status: `active` while it is open, then `ended`, or `failed` or `out_of_credits` when it stopped early. Treat any other value as not active.
+- `agents.sessions.get(agent_id, session_id)` returns the status: `active` while it is open, then `ended`, or `failed` or `out_of_credits` when it stopped early. Treat any other value as not active. It also has the `language` and `variables` the session started with (`variables` is empty unless the key also has the `agents:read` scope), and why it ended (`end_reason`, `endReason`).
 - `agents.sessions.end(agent_id, session_id)` ends the session and closes its room. Ending a session that already ended returns its final status, so it is safe to call twice.
 
 **Python**
@@ -162,8 +164,8 @@ agent_id = "..."  # the agent's ID
 try:
     session = client.agents.sessions.start(agent_id, channel="chat")
     print(session.greeting)  # show it before the user types
-except ConcurrencyLimitError:
-    print("The agent is busy. Try again in a moment.")  # at its chat limit
+except ConcurrencyLimitError as e:
+    print(f"The agent is busy. Try again in {e.retry_after} seconds.")
 except APIConnectionError as e:
     if not e.may_have_executed:
         raise
@@ -182,7 +184,7 @@ try {
   const session = await client.agents.sessions.start(agentId, { channel: 'chat' });
   console.log(session.greeting); // show it before the user types
 } catch (err) {
-  if (err instanceof ConcurrencyLimitError) console.log('The agent is busy. Try again in a moment.'); // at its chat limit
+  if (err instanceof ConcurrencyLimitError) console.log(`The agent is busy. Try again in ${err.retryAfter} seconds.`);
   else if (err instanceof APIConnectionError && err.mayHaveExecuted) {
     console.log("The session may have started: don't start another one blindly.");
   } else throw err;
@@ -200,8 +202,8 @@ const agentId = '...'; // the agent's ID
 try {
   final session = await client.agents.sessions.start(agentId, channel: AgentChannel.chat);
   print(session.greeting); // show it before the user types
-} on ConcurrencyLimitException {
-  print('The agent is busy. Try again in a moment.'); // at its chat limit
+} on ConcurrencyLimitException catch (e) {
+  print('The agent is busy. Try again in ${e.retryAfter?.inSeconds} seconds.');
 } on APIConnectionException catch (e) {
   if (e.mayHaveExecuted != true) rethrow;
   print("The session may have started: don't start another one blindly.");
@@ -214,12 +216,13 @@ client.close();
 What the API docs say about live sessions (see [Live sessions with an agent](https://echonova.ai/docs/developers/live-sessions) for the current values):
 
 - A session uses workspace credits, as a test in the portal does. They don't count against the key's Credit Limit. A workspace with no credits is refused before the session starts (`InsufficientBalanceError`), and nothing is charged.
-- The agent's own call and chat limits apply. An agent at its limit raises `ConcurrencyLimitError`.
+- The agent's own call and chat limits apply. A busy agent, or one that reached its limit for today, raises `ConcurrencyLimitError`, and `retry_after` (`retryAfter`) says when to try again. It isn't retried.
 - Starts are rate-limited per key. The SDK waits and retries when the API says how long to wait, then raises `RateLimitError`.
 - An archived agent can't start sessions: restore it first.
 
 ## See also
 
+- [Managing agents](agent-management.md): create agents, and manage their knowledge, tools, workflow and conversations.
 - [Live sessions with an agent](https://echonova.ai/docs/developers/live-sessions): joining a voice or chat room from your app.
 - API reference: [start](https://echonova.ai/docs/reference/agents-start-session), [get](https://echonova.ai/docs/reference/agents-get-session) and [end](https://echonova.ai/docs/reference/agents-end-session) a session.
 - [Errors](errors.md): what each error means and what to do.

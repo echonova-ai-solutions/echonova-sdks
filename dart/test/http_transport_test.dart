@@ -436,12 +436,19 @@ void main() {
       return (client: client, read: () => read, cancelled: () => cancelled);
     }
 
-    HttpTransport transportWith(http.Client client) => HttpTransport(
+    HttpTransport transportWith(
+      http.Client client, {
+      int maxResponseBytes = defaultMaxResponseBytes,
+      int maxRetries = 0,
+    }) =>
+        HttpTransport(
           baseUrl: Uri.parse('https://api.example.com'),
           authHeaders: () => const {},
           client: client,
           ownsClient: true,
-          maxRetries: 0,
+          maxRetries: maxRetries,
+          maxResponseBytes: maxResponseBytes,
+          sleep: (_) async {},
         );
 
     test('an error body is read up to 64 KiB, then the read stops', () async {
@@ -458,7 +465,67 @@ void main() {
       expect(server.read(), lessThan(maxErrorBodyBytes + 4000));
     });
 
-    test('a success body is read whole, however large', () async {
+    test('a success body past maxResponseBytes stops the read, unretried',
+        () async {
+      var requests = 0;
+      final server = streaming(200);
+      final counting = MockClient.streaming((request, body) async {
+        requests++;
+        return server.client.send(http.Request(request.method, request.url));
+      });
+      await expectLater(
+        transportWith(counting, maxResponseBytes: 10000, maxRetries: 2)
+            .send(const ApiRequest(method: 'GET', path: '/v1/x')),
+        throwsA(isA<ProtocolException>()
+            .having((e) => e.rule, 'rule', 'response_too_large')
+            .having((e) => e.statusCode, 'statusCode', 200)
+            .having((e) => e.rawBody, 'rawBody', isNull)
+            .having((e) => e.mayHaveExecuted, 'mayHaveExecuted', isFalse)
+            .having((e) => e.message, 'message', contains('maxResponseBytes'))),
+      );
+      expect(server.cancelled(), isTrue);
+      expect(server.read(), lessThanOrEqualTo(10000 + 4000));
+      expect(requests, 1);
+    });
+
+    test('a declared length past maxResponseBytes is not read', () async {
+      var cancelled = false;
+      final client = MockClient.streaming((request, _) async {
+        late final StreamController<List<int>> body;
+        body = StreamController<List<int>>(onCancel: () {
+          cancelled = true;
+          unawaited(body.close());
+        });
+        return http.StreamedResponse(body.stream, 200,
+            contentLength: 1024 * 1024);
+      });
+      await expectLater(
+        transportWith(client, maxResponseBytes: 10000)
+            .send(const ApiRequest(method: 'GET', path: '/v1/x')),
+        throwsA(isA<ProtocolException>()),
+      );
+      expect(cancelled, isTrue); // nothing read, the connection closed
+    });
+
+    test('a POST whose answer is too large may have run', () async {
+      final server = streaming(200);
+      await expectLater(
+        transportWith(server.client, maxResponseBytes: 10000)
+            .send(const ApiRequest(method: 'POST', path: '/v1/x')),
+        throwsA(isA<ProtocolException>()
+            .having((e) => e.mayHaveExecuted, 'mayHaveExecuted', isTrue)),
+      );
+    });
+
+    test('the default cap is 64 MiB', () {
+      expect(defaultMaxResponseBytes, 64 * 1024 * 1024);
+      expect(
+          transportWith(MockClient((_) async => http.Response('', 200)))
+              .maxResponseBytes,
+          defaultMaxResponseBytes);
+    });
+
+    test('a success body under maxResponseBytes is read whole', () async {
       const size = 3 * maxErrorBodyBytes + 123;
       final server = streaming(200, total: size);
       final response = await transportWith(server.client).send(const ApiRequest(

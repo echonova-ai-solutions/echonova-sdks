@@ -11,8 +11,8 @@ from ._rules import Executed, Rule, RuleSet, load_rules
 
 
 def executed_flag(value: Executed, method: str) -> bool | None:
-    """``may_have_executed`` for an error: only a POST can have run and been charged."""
-    if method.upper() != "POST":
+    """``may_have_executed``: only a POST, PUT or PATCH can have run (PUT and PATCH act like a POST without a key)."""
+    if method.upper() not in {"POST", "PUT", "PATCH"}:
         return False
     return {"no": False, "yes": True, "unknown": None}[value]
 

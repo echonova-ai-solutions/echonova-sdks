@@ -8,12 +8,14 @@ import json
 import re
 import uuid
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import unquote
 
 import httpx
 
 from .config import Settings
-from .hooks import Authenticate, JobOwners, Quota
+from .hooks import Authenticate, IsActive, JobOwners, Quota, always_active
+from .tokens import StreamTokenLedger
 
 PROXY_USER_AGENT = "echonova-proxy/0.1 (fastapi)"
 
@@ -50,6 +52,8 @@ class Proxy:
     quota: Quota
     jobs: JobOwners
     client: httpx.AsyncClient
+    is_active: IsActive = always_active
+    stream_tokens: StreamTokenLedger = field(default_factory=StreamTokenLedger)  # the tokens already used
 
 
 def request_id(incoming: str | None) -> str:
@@ -81,6 +85,18 @@ def strip_prefix(raw_path: str, prefix: str) -> str | None:
     if raw_path.startswith(prefix + "/"):
         return raw_path[len(prefix) :]
     return None
+
+
+def under_prefix(raw_path: str, path: str, prefix: str) -> bool:
+    """Is the request under the prefix, in any spelling a router may match it as?
+
+    Starlette routes on the percent-decoded path (path), other routers ignore case, so the
+    cross-site Origin check compares the raw path as-is, and both paths decoded and lower-cased.
+    """
+    if strip_prefix(raw_path, prefix) is not None:
+        return True
+    lowered = prefix.lower()
+    return any(strip_prefix(candidate.lower(), lowered) is not None for candidate in (unquote(raw_path), path))
 
 
 def is_safe_response_header(name: str) -> bool:

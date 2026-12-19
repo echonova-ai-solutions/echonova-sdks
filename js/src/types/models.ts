@@ -263,6 +263,8 @@ export interface WidgetTicket extends APIResult {
 // --- Agents ---------------------------------------------------------------------------------
 
 export type AgentChannel = 'voice' | 'chat' | (string & {});
+export type AgentCallType = 'voice' | 'avatar' | (string & {});
+
 /** active while open; ended after you end it or it finishes; failed or out_of_credits when it stopped early. */
 export type AgentSessionStatus = 'active' | 'ended' | 'failed' | 'out_of_credits' | (string & {});
 
@@ -279,6 +281,28 @@ export interface AgentSession extends APIResult {
   endedAt: string | null;
 }
 
+/** A session from `agents.sessions.get()` or `end()`: what it started with and why it ended. */
+export interface AgentSessionDetail extends AgentSession {
+  /** The language of the voice that speaks the call; null when it isn't known. */
+  language: string | null;
+  /** The values the session started with. Empty unless the key also has the `agents:read` scope. `secret__` values are never in them. */
+  variables: Record<string, string | number | boolean>;
+  /** Null while the session is open. Expect values added later. */
+  endReason: AgentSessionEndReason | null;
+}
+
+export type AgentSessionEndReason =
+  | 'end_call'
+  | 'user_left'
+  | 'idle_timeout'
+  | 'max_duration'
+  | 'pause_timeout'
+  | 'no_join'
+  | 'out_of_credits'
+  | 'session_deleted'
+  | 'error'
+  | (string & {});
+
 /**
  * A session `agents.sessions.start()` just opened.
  *
@@ -293,4 +317,8 @@ export interface StartedAgentSession extends AgentSession {
   wsUrl: string;
   /** A chat session's first agent message; null for voice. */
   greeting: string | null;
+  /** The call type that started, when the API says. */
+  callType?: AgentCallType;
+  /** Why an avatar call started as voice instead. */
+  avatarUnavailable?: string;
 }

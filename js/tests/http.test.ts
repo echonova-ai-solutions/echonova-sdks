@@ -14,7 +14,7 @@ function systemError(code: string): TypeError {
   return new TypeError('fetch failed', { cause });
 }
 
-function setup(replies: Reply[], options: { maxRetries?: number; preflight?: boolean } = {}) {
+function setup(replies: Reply[], options: { maxRetries?: number; preflight?: boolean; maxResponseBytes?: number } = {}) {
   const queue = [...replies];
   const sent: Array<{ url: string; init: RequestInit }> = [];
   const sleeps: number[] = [];
@@ -39,6 +39,7 @@ function setup(replies: Reply[], options: { maxRetries?: number; preflight?: boo
     userAgent: 'echonova-js/test',
     logger: makeLogger('off'),
     rateLimitPreflight: options.preflight ?? true,
+    maxResponseBytes: options.maxResponseBytes,
     tracker,
     policy: new RetryPolicy({ maxRetries: options.maxRetries ?? 2, random: () => 0.5 }),
     sleep: async (ms) => {
@@ -388,11 +389,68 @@ describe('DELETE', () => {
     expect(error.errorMessage).toBe(message);
   });
 
-  it('reads a success body in full, whatever its size', async () => {
+  it('reads a success body under maxResponseBytes in full', async () => {
     const big = new Uint8Array(1024 * 1024).fill(7);
     const { transport } = setup([new Response(big, { status: 200 })]);
     const result = await transport.request({ ...GET, responseType: 'bytes' });
     expect(result.data).toEqual(big);
+  });
+
+  /** An endless body of 1 KiB chunks, counting what the transport pulls and whether it cancelled the rest. */
+  function endlessBody() {
+    const seen = { pulled: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          seen.pulled += 1;
+          controller.enqueue(new Uint8Array(1024).fill(0x61));
+        },
+        cancel() {
+          seen.cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    return { body, seen };
+  }
+
+  it('stops reading a success body past maxResponseBytes and does not retry', async () => {
+    const { body, seen } = endlessBody();
+    const { transport, sent } = setup([new Response(body, { status: 200, headers: { 'X-Request-Id': 'r9' } })], {
+      maxResponseBytes: 10_000,
+    });
+    const error = (await caught(transport.request(GET))) as errors.ProtocolError;
+    expect(error).toBeInstanceOf(errors.ProtocolError);
+    expect(error.rule).toBe('response_too_large');
+    expect(error.statusCode).toBe(200);
+    expect(error.requestId).toBe('r9');
+    expect(error.rawBody).toBeNull();
+    expect(error.message).toContain('maxResponseBytes');
+    expect(seen.pulled).toBeLessThanOrEqual(11);
+    expect(seen.cancelled).toBe(true);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('refuses a declared Content-Length past maxResponseBytes without reading the body', async () => {
+    const { body, seen } = endlessBody();
+    const headers = { 'Content-Length': String(1024 * 1024) };
+    const { transport } = setup([new Response(body, { status: 200, headers })], { maxResponseBytes: 10_000 });
+    expect(await caught(transport.request(GET))).toBeInstanceOf(errors.ProtocolError);
+    expect(seen.pulled).toBe(0);
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it('a POST whose answer is too large may have run', async () => {
+    const { body } = endlessBody();
+    const { transport } = setup([new Response(body, { status: 200 })], { maxResponseBytes: 10_000 });
+    const error = (await caught(transport.request(POST))) as errors.ProtocolError;
+    expect(error.mayHaveExecuted).toBe(true);
+  });
+
+  it('caps raw byte responses too', async () => {
+    const big = new Uint8Array(20_000).fill(7);
+    const { transport } = setup([new Response(big, { status: 200 })], { maxResponseBytes: 10_000 });
+    expect(await caught(transport.request({ ...GET, responseType: 'bytes' }))).toBeInstanceOf(errors.ProtocolError);
   });
 
   it('retries a failed storage delete', async () => {

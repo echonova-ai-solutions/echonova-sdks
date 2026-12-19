@@ -1,4 +1,4 @@
-// WebSocket pass-through for the two EchoNova streams.
+// WebSocket pass-through for the EchoNova streams (Text to Speech, and both Speech to Text streams).
 //
 // The app's upgrade is held until EchoNova has accepted (or refused) the proxy's own upgrade, so:
 // - a refused upstream handshake is answered with the same HTTP status, JSON body and safe headers;
@@ -9,6 +9,9 @@
 //   no code (1005) is repeated as 1000, as the FastAPI proxy does.
 // - the job id a Speech to Text session announces is recorded as the user's (JobOwners in hooks.js)
 //   before the message carrying it reaches the app.
+// - a stream token opens one stream, and only while isActive (hooks.js) says its user may stream.
+//   Every open stream is re-checked with isActive once per stream token lifetime; a user who
+//   is no longer active has the stream closed with 1008 (and the upstream side with 1000).
 
 import { STATUS_CODES } from 'node:http';
 
@@ -27,14 +30,14 @@ import {
 } from './common.js';
 import { upstreamWsUrl } from './config.js';
 import { errorName, levelFor } from './log.js';
-import { JOB_CREATING_STREAM, STREAM_ROUTES, isStreamRoute, sessionJobId } from './routes.js';
-import { verifyStreamToken } from './tokens.js';
+import { JOB_CREATING_STREAMS, STREAM_ROUTES, isStreamRoute, sessionJobId } from './routes.js';
 
 const MAX_APP_FRAME = 1024 * 1024; // the API's own frame limit
 const MAX_UPSTREAM_FRAME = 16 * 1024 * 1024;
 const MAX_REJECTION_BODY = 64 * 1024;
 const HIGH_WATER = 1024 * 1024; // pause the sending side when this much is waiting to be written
 const PING_INTERVAL_MS = 20_000;
+const MAX_RECHECK_FAILURES = 3; // isActive errors in a row before an open stream is closed with 1011
 
 /**
  * @typedef {import('./app.js').ProxyContext} ProxyContext
@@ -132,6 +135,12 @@ export function createUpgradeHandler(ctx) {
 
   return { handleUpgrade, shutdown };
 
+  /** The stream token's user, once, and only while isActive says so. @param {string} token */
+  async function redeem(token) {
+    const user = ctx.streamTokens.redeem(token, settings.streamTokenSecret);
+    return user !== null && (await ctx.isActive(user)) ? user : null;
+  }
+
   /**
    * @param {IncomingMessage} req
    * @param {Duplex} socket
@@ -169,8 +178,9 @@ export function createUpgradeHandler(ctx) {
     }
     fields.route = path;
 
-    const user =
-      token !== undefined ? verifyStreamToken(token, settings.streamTokenSecret) : await ctx.authenticate(req);
+    // A stream token stands in for credentials the upgrade can't carry: it is used up here, and its
+    // user is checked again, since the session behind it may have ended after it was issued.
+    const user = token !== undefined ? await redeem(token) : await ctx.authenticate(req);
     if (!user) {
       denyError(socket, 401, rid);
       return logEnd('ws.rejected', { status: 401 });
@@ -276,18 +286,40 @@ export function createUpgradeHandler(ctx) {
       wss.handleUpgrade(req, socket, head, (app) => {
         connected = true;
         log('ws.open', fields);
+        // A long stream outlives the session it was opened with: check the user again from time to time.
+        let recheckFailures = 0;
+        const recheck = setInterval(() => {
+          ctx.isActive(user).then(
+            (active) => {
+              recheckFailures = 0;
+              if (active || app.readyState !== WebSocket.OPEN) return;
+              log('ws.revoked', fields);
+              app.close(1008, 'Unauthorized');
+              upstream.close(1000);
+            },
+            (err) => {
+              log('ws.recheck_failed', { ...fields, error: errorName(err) }, 'error');
+              recheckFailures += 1;
+              // A hook that keeps failing can't confirm the user any more: don't stream on unchecked.
+              if (recheckFailures < MAX_RECHECK_FAILURES || app.readyState !== WebSocket.OPEN) return;
+              log('ws.recheck_gave_up', fields, 'error');
+              app.close(1011, 'User check failed');
+              upstream.close(1000);
+            },
+          );
+        }, settings.streamTokenTtl * 1000);
         /** @type {((frame: Buffer) => Promise<void> | null) | null} */
-        const watch =
-          path === JOB_CREATING_STREAM
-            ? (frame) => {
-                const jobId = sessionJobId(frame);
-                return jobId === null ? null : ctx.jobs.record('speech-to-text', jobId, user);
-              }
-            : null;
+        const watch = JOB_CREATING_STREAMS.has(path)
+          ? (frame) => {
+              const jobId = sessionJobId(frame);
+              return jobId === null ? null : ctx.jobs.record('speech-to-text', jobId, user).then(() => {});
+            }
+          : null;
         relay(
           app,
           upstream,
           (closedBy, code, counts) => {
+            clearInterval(recheck);
             release();
             logEnd('ws.close', { closed_by: closedBy, code, ...counts });
           },

@@ -31,20 +31,29 @@ const transcribedTrackAttribute = 'lk.transcribed_track_id';
 /// The payload version this SDK speaks.
 const protocolVersion = 1;
 
-/// The largest RPC payload, either way, in UTF-8 bytes.
-const maxRpcPayloadBytes = 15360;
+/// The largest client-tool answer, in UTF-8 bytes (12 KiB). The agent keeps
+/// its own part of a request under it too.
+const maxRpcPayloadBytes = 12288;
 
-/// RPC error codes, as LiveKit defines them.
+/// The largest client-tool request, in UTF-8 bytes: LiveKit's limit. The
+/// agent adds the first format's names whenever they still fit under it.
+const maxRpcRequestBytes = 15360;
+
+/// The error codes the SDK answers a client-tool call with. The agent reads
+/// 1404, 1500 and 1501; 1402 is LiveKit's code for a request that is too
+/// large.
 abstract final class RpcCodes {
-  /// No handler for the method (or, here, for the tool).
-  static const unsupportedMethod = 1400;
-
-  /// The request was larger than [maxRpcPayloadBytes].
+  /// The request was larger than [maxRpcRequestBytes].
   static const requestTooLarge = 1402;
 
-  /// The handler failed.
+  /// The app has no tool with that name: the agent carries on without it.
+  static const unknownTool = 1404;
+
+  /// The handler failed: the agent passes the message to the model.
   static const applicationError = 1500;
 
-  /// The response was larger than [maxRpcPayloadBytes].
-  static const responseTooLarge = 1504;
+  /// The answer was larger than [maxRpcPayloadBytes]: the agent carries on
+  /// without it. Never send it with the message "Connection timeout", which
+  /// is LiveKit's use of the same code.
+  static const responseTooLarge = 1501;
 }

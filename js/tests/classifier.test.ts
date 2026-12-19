@@ -39,7 +39,8 @@ const FAMILY: Record<number, Array<abstract new (...args: never[]) => unknown>> 
   413: [errors.InvalidRequestError],
   415: [errors.InvalidRequestError],
   // "Your plan does not include …" is a FeatureNotEnabledError, never retried.
-  429: [errors.RateLimitError, errors.SpendingLimitError, errors.FeatureNotEnabledError],
+  // A busy agent is a capacity limit.
+  429: [errors.RateLimitError, errors.SpendingLimitError, errors.FeatureNotEnabledError, errors.ConcurrencyLimitError],
   500: [errors.ServerError],
   503: [errors.ServiceUnavailableError],
   504: [errors.GatewayError],
@@ -173,11 +174,28 @@ describe('buildStatusError', () => {
 });
 
 describe('executedFlag', () => {
-  it('maps yes/no/unknown for POST and is false for anything else', () => {
+  it('maps yes/no/unknown for POST, PUT and PATCH and is false for anything else', () => {
     expect(executedFlag('yes', 'post')).toBe(true);
     expect(executedFlag('no', 'POST')).toBe(false);
     expect(executedFlag('unknown', 'POST')).toBeNull();
+    expect(executedFlag('unknown', 'PUT')).toBeNull();
+    expect(executedFlag('yes', 'patch')).toBe(true);
     expect(executedFlag('yes', 'GET')).toBe(false);
+    expect(executedFlag('yes', 'DELETE')).toBe(false);
     expect(executedFlag('yes', 'WS')).toBe(false);
+  });
+});
+
+describe('ConflictError', () => {
+  it('conflict_is_its_own_class_under_invalid_request', () => {
+    const message = 'The workflow was changed elsewhere, reload and try again';
+    const error = buildStatusError(409, {}, envelope(409, message), { method: 'PUT' });
+    expect(error).toBeInstanceOf(errors.ConflictError);
+    expect(error).toBeInstanceOf(errors.InvalidRequestError);
+    expect(error.rule).toBe('workflow_revision_conflict');
+    const other = buildStatusError(409, {}, envelope(409, 'This agent is archived. Restore it before changing it.'), {
+      method: 'PUT',
+    });
+    expect(other.constructor).toBe(errors.InvalidRequestError);
   });
 });

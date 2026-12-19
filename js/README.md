@@ -60,8 +60,10 @@ Create one client and reuse it: it keeps the rate-limit state that all calls sha
 | `onRequest`, `onResponse` | none | Called for each attempt of an API call (not downloads). `onRequest` may add headers. |
 | `logLevel`, `logger` | `ECHONOVA_LOG`, else off; `console` | See [Logging](#logging). |
 | `dangerouslyAllowBrowser` | `false` | See [Proxy mode and browsers](#proxy-mode-and-browsers). |
+| `maxResponseBytes` | 64 MiB | The largest successful response, or download into memory, the SDK reads. Past it: `ProtocolError`, connection closed. Downloads to a file are not capped. |
+| `downloadTimeout` | `600000` | Milliseconds one download may take, retries included. Past it: `APITimeoutError` (`kind: 'total'`), no file left. `null` for no limit. |
 
-Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean` and both `jobs.create()` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
+Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create()`, `agents.create()`, `agents.duplicate()`, `tools.createWebhook()` and `tools.createOpenApi()` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
 
 ```ts
 import EchoNova from '@echonova/ai';
@@ -196,6 +198,33 @@ for await (const event of client.speechToText.transcribeStream(chunks, { sampleR
 
 Sessions never reconnect on their own; `transcribeStream()` does, replaying only audio that was never cut into a segment. Each session is saved as a Speech to Text job: `summary.jobId`, or a `session.saved` event. Streaming code loads on first use, so it costs nothing until you open a stream; its helpers (`Audio`, `pcmToWav`, `connectTts`, ...) are importable from `@echonova/ai/streaming`.
 
+#### Live: see the words while the speaker talks
+
+The live stream (`/v1/speech-to-text/stream/live`) takes the same audio. While someone speaks you get a `transcript.partial` event about every half second: `confirmed` words will not change, `tentative` ones may (show them greyed, and replace the previous partial with each new one). Partials are not charged or saved. When the speaker pauses for about a second, the sentence is final and arrives as a `transcript`, charged at the Live Speech to Text rate. There is no terminology on this stream.
+
+```ts
+import EchoNova from '@echonova/ai';
+
+declare function microphone(): AsyncIterable<Uint8Array>; // your audio: PCM16LE mono at 16 kHz
+
+const client = new EchoNova();
+
+for await (const event of client.speechToText.transcribeLive(microphone(), { sampleRate: 16_000, language: 'ar' })) {
+  if (event.type === 'transcript.partial') console.log('…', event.confirmed, event.tentative);
+  if (event.type === 'transcript') console.log(event.text); // final
+}
+
+// Lower level: one session, and finish a sentence without waiting for a pause
+await using live = await client.speechToText.connectLive({ sampleRate: 16_000, language: 'ar' });
+const feeding = live.feedFrom(microphone());
+for await (const event of live) {
+  if (event.type === 'transcript') console.log(event.text);
+}
+console.log((await feeding).jobId);
+```
+
+`live.finishSentence()` sends `end_segment`: the sentence in progress is transcribed now. You never need it, because the server finds the pauses. `transcribeLive()` takes the options of `transcribeStream()` except `terminology` and `segmentSeconds`, plus `partials: false` to get only final sentences. It rolls over before the session limit and reconnects after a dropped connection, re-sending the audio sent since the last final sentence (at most 30 s), so no sentence is charged twice.
+
 In browsers, streams only work in proxy mode: set `stream: { query: async () => ({ access_token: await getStreamToken() }) }`, because a browser can't send headers on a WebSocket.
 
 ## Sound Cleaning
@@ -232,9 +261,31 @@ await client.agents.sessions.end(agentId, session.id); // ending one that alread
 
 The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. The SDK never logs it or copies it into an error, and `console.log(session)` in Node.js shows it as `[secret]`; `JSON.stringify(session)` keeps it. A chat session's first agent message is in `session.greeting`.
 
-`start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws an error with `mayHaveExecuted: true`. An agent at its call or chat limit throws `ConcurrencyLimitError`.
+`start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws an error with `mayHaveExecuted: true`. A busy agent throws `ConcurrencyLimitError` at once; `retryAfter` says when to try again.
 
 Widget tickets for one visitor: `await client.widgets.createTicket(publicId, { user: { id, name }, channel: 'chat', ttlSeconds: 300 })`.
+
+## Manage agents
+
+Create agents and manage their knowledge, tools, workflow and conversations from your server. Reads need the `agents:read` scope and changes `agents:write`; workspace tools, secrets and auth connections need `tools:write`.
+
+```ts
+import EchoNova from '@echonova/ai';
+
+const client = new EchoNova();
+
+const agent = await client.agents.create({
+  name: 'Order help',
+  systemPrompt: 'You help callers with their orders. Keep answers short.',
+  voices: [{ voiceId: '...', language: 'ar' }], // an id from client.agentVoices.list()
+  llmModel: '...', // a model from client.llm.models()
+});
+await client.agents.knowledge.addText(agent, { name: 'Delivery times', content: 'Orders ship within two working days.' });
+await client.agents.update(agent, { firstMessage: 'Hello, how can I help?' }); // only the fields you set are sent
+for await (const conversation of client.agents.conversations.list(agent)) console.log(conversation.id, conversation.status);
+```
+
+Workspace tools, the workflow (with `ConflictError` when someone saved it after you read it), client tools, greeting presets and transcripts are in [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md).
 
 ## Jobs, pages and downloads
 
@@ -242,6 +293,7 @@ Widget tickets for one visitor: `await client.widgets.createTicket(publicId, { u
 - `jobs.list({ offset, limit })` gives a `Page` with `items`, `total`, `hasNextPage()` and `nextPage()`. `for await (const job of client.textToSpeech.jobs.list({ limit: 100 }))` walks every page and skips jobs it has already returned (a new job shifts later pages by one).
 - `jobs.wait(job, { pollInterval, timeoutMs, raiseOnFailure, signal })` throws `JobFailedError` for a failed job and `JobWaitTimeoutError` when it gives up; calling it again is safe. All `wait()` calls on one client share a budget of 80 polls a minute per endpoint.
 - Download links are signed and expire. `client.download(url, { to })` sends no API key, streams to a file (Node.js, Bun, Deno) or resolves to a `Uint8Array`, and throws `DownloadExpiredError` for an expired link. `jobs.download()` gets the job again for a fresh link.
+- A download into a directory never replaces an existing file with the link's name unless you pass `{ overwrite: true }`; otherwise it throws `UsageError` before anything is sent. A file path you name is always replaced. A failed download leaves no file. Bytes in memory are capped by `maxResponseBytes`, and every download by `downloadTimeout`.
 
 ## Errors and retries
 
@@ -274,8 +326,8 @@ Every error class is also exported by name (`import { RateLimitError } from '@ec
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff, and **never runs a paid request twice**:
 
-- `textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create` and `soundCleaning.clean` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
-- The other requests that may have run, such as `agents.sessions.start()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`. To recover a job without its key, `jobs.findCandidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
+- `textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
+- The other requests that may have run, such as `agents.sessions.start()` and `agents.sessions.end()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`. That includes agent-management changes, such as `agents.update()`, `agents.archive()` and `restore()`, `agents.tools.attach()` and `detach()`, and the `PUT` and `PATCH` calls (`agents.workflow.saveDraft()`, `agents.knowledge.setRag()`, ...). `DELETE` calls such as `agents.clientTools.remove()` are retried, so a retry can throw `NotFoundError` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries). To recover a job without its key, `jobs.findCandidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
 
 These calls also wait for a request that is still running, for up to `waitTimeout` milliseconds per call (default 20 minutes, within any `deadline`), counted from the first time they have to wait:
 

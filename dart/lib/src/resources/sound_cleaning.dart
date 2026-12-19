@@ -234,9 +234,14 @@ final class CleanJobs {
 
   /// Gets the job for a fresh link, then downloads the cleaned WAV to
   /// [path] (a file, or a folder to keep the link's file name). Returns the
-  /// file's path. Not available on the web.
-  Future<String> downloadTo(String jobId, String path) async =>
-      _context.downloadTo(await _outputUrl(jobId), path);
+  /// file's path. In a folder, an existing file with the link's name is
+  /// replaced only with [overwrite]. Not available on the web.
+  Future<String> downloadTo(
+    String jobId,
+    String path, {
+    bool overwrite = false,
+  }) async =>
+      _context.downloadTo(await _outputUrl(jobId), path, overwrite: overwrite);
 
   Future<String> _outputUrl(String jobId) async {
     final job = await get(jobId);

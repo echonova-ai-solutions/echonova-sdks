@@ -6,6 +6,8 @@ Date: 2026-11-09
 
 Accepted
 
+Amended 2026-12-17: added `ConflictError` (Dart `ConflictException`) under `InvalidRequestError`, for the 409 "The workflow was changed elsewhere, reload and try again". A caller who edits a workflow needs to tell this case apart: they read the workflow again, apply the change to the new revision and save again, while every other 409 or 400 needs a different fix. Existing `except InvalidRequestError` code keeps working, because the new class is a subclass. Adding a subclass under an existing class is compatible (see Consequences).
+
 ## Context
 
 The same problem can reach an SDK in several ways. Running out of credits can be:
@@ -32,6 +34,7 @@ EchoNovaError
 │  └─ StreamConnectionLostError     stream dropped without a close frame
 ├─ APIStatusError                   the server answered: REST status, handshake, stream error or close
 │  ├─ InvalidRequestError           400, 405, 409, 413, 415, 422; stream validation_failed
+│  │  └─ ConflictError              409 "The workflow was changed elsewhere, reload and try again"
 │  ├─ AuthenticationError           401
 │  ├─ PermissionDeniedError         403
 │  │  └─ FeatureNotEnabledError

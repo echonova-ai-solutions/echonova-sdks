@@ -39,7 +39,16 @@ from ._base import (
 
 if TYPE_CHECKING:
     from .._client import AsyncEchoNova, EchoNova
-    from .._streaming import AsyncConnecting, AsyncSttSession, ReconnectPolicy, SttSession, TranscribeEvent
+    from .._streaming import (
+        AsyncConnecting,
+        AsyncSttLiveSession,
+        AsyncSttSession,
+        LiveTranscribeEvent,
+        ReconnectPolicy,
+        SttLiveSession,
+        SttSession,
+        TranscribeEvent,
+    )
 
 __all__ = ["AsyncSpeechToText", "AsyncSttJobs", "SpeechToText", "SttJobs"]
 
@@ -314,6 +323,66 @@ class SpeechToText(SyncResource):
             **extra,
         )
 
+    def connect_live(
+        self,
+        *,
+        sample_rate: int,
+        language: Language | None = None,
+        encoding: str = "pcm_s16le",
+        wait_for_slot: float | None = None,
+    ) -> SttLiveSession:
+        """Open a live Speech to Text stream for PCM16LE mono audio at ``sample_rate`` Hz.
+
+        Events include ``PartialTranscript`` while someone speaks and a ``Transcript``
+        for each finished sentence. Returns once the session has started. Use it as a
+        context manager; sessions never reconnect on their own. Without ``language``
+        the server detects Arabic or English (``auto``). Terminology is not available
+        on this stream.
+        """
+        from .._streaming import connect_stt_live_sync
+
+        return connect_stt_live_sync(
+            self._client._stream_options(asynchronous=False),
+            sample_rate=sample_rate,
+            language=language,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+        )
+
+    def transcribe_live(
+        self,
+        source: Iterable[bytes] | bytes,
+        *,
+        sample_rate: int,
+        language: Language | None = None,
+        reconnect: ReconnectPolicy | None = None,
+        realtime: bool = False,
+        encoding: str = "pcm_s16le",
+        wait_for_slot: float | None = None,
+        partials: bool = True,
+    ) -> Iterator[LiveTranscribeEvent]:
+        """Transcribe a PCM16LE source over the live stream, rolling over to new sessions past the session limit.
+
+        Yields ``PartialTranscript`` events (the sentence being spoken; ``partials=False``
+        leaves them out) and a ``Transcript`` for each finished sentence, plus
+        ``StreamErrorEvent``, ``SessionSaved`` (one per session), ``Reconnected`` and
+        ``AudioDropped``.
+        """
+        from .._streaming import transcribe_live_sync
+
+        extra = {"reconnect": reconnect} if reconnect is not None else {}
+        return transcribe_live_sync(
+            self._client._stream_options(asynchronous=False),
+            source,
+            sample_rate=sample_rate,
+            language=language,
+            realtime=realtime,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+            partials=partials,
+            **extra,
+        )
+
     def transcribe(
         self,
         file: FileInput,
@@ -551,6 +620,66 @@ class AsyncSpeechToText(AsyncResource):
             realtime=realtime,
             encoding=encoding,
             wait_for_slot=wait_for_slot,
+            **extra,
+        )
+
+    def connect_live(
+        self,
+        *,
+        sample_rate: int,
+        language: Language | None = None,
+        encoding: str = "pcm_s16le",
+        wait_for_slot: float | None = None,
+    ) -> AsyncConnecting[AsyncSttLiveSession]:
+        """Open a live Speech to Text stream: ``async with client.speech_to_text.connect_live(...) as stt``.
+
+        Events include ``PartialTranscript`` while someone speaks and a ``Transcript``
+        for each finished sentence. Ready once the session has started. Sessions never
+        reconnect on their own. Without ``language`` the server detects Arabic or
+        English (``auto``). Terminology is not available on this stream.
+        """
+        from .._streaming import connect_stt_live
+
+        return connect_stt_live(
+            self._client._stream_options(asynchronous=True),
+            sample_rate=sample_rate,
+            language=language,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+        )
+
+    def transcribe_live(
+        self,
+        source: AsyncIterable[bytes] | Iterable[bytes] | bytes,
+        *,
+        sample_rate: int,
+        language: Language | None = None,
+        reconnect: ReconnectPolicy | None = None,
+        realtime: bool = False,
+        encoding: str = "pcm_s16le",
+        wait_for_slot: float | None = None,
+        partials: bool = True,
+    ) -> AsyncIterator[LiveTranscribeEvent]:
+        """Transcribe a PCM16LE source over the live stream, rolling over to new sessions past the session limit.
+
+        Yields ``PartialTranscript`` events (the sentence being spoken; ``partials=False``
+        leaves them out) and a ``Transcript`` for each finished sentence, plus
+        ``StreamErrorEvent``, ``SessionSaved`` (one per session), ``Reconnected`` and
+        ``AudioDropped``. A blocking iterable is read on the event loop: use the sync
+        client for those.
+        """
+        from .._streaming import transcribe_live
+
+        extra = {"reconnect": reconnect} if reconnect is not None else {}
+        return transcribe_live(
+            self._client._stream_options(asynchronous=True),
+            source,
+            sample_rate=sample_rate,
+            language=language,
+            realtime=realtime,
+            encoding=encoding,
+            wait_for_slot=wait_for_slot,
+            partials=partials,
             **extra,
         )
 

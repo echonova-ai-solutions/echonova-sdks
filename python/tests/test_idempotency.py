@@ -52,6 +52,10 @@ IDEMPOTENT: dict[str, Call] = {
     "sound_cleaning.clean": lambda c, **kw: c.sound_cleaning.clean(("noisy.wav", WAV), **kw),
     "text_to_speech.jobs.create": lambda c, **kw: c.text_to_speech.jobs.create("hello", voice_id="v1", **kw),
     "speech_to_text.jobs.create": lambda c, **kw: c.speech_to_text.jobs.create(WAV, language="ar", **kw),
+    "agents.create": lambda c, **kw: c.agents.create(
+        name="Sales", system_prompt="Be brief.", voices=[{"voice_id": "v1", "language": "ar"}], llm_model="m1", **kw
+    ),
+    "agents.duplicate": lambda c, **kw: c.agents.duplicate("agt_1", **kw),
 }
 
 

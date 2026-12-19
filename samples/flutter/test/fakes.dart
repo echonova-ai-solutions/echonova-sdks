@@ -5,7 +5,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 import 'package:echonova_sample/src/audio/microphone.dart';
 import 'package:echonova_sample/src/audio/pcm_player.dart';

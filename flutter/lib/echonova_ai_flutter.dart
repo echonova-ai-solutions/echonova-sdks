@@ -6,6 +6,8 @@
 /// and does, and answer its client tools with your handlers.
 library;
 
+// The core SDK comes with this package: an app imports only this one.
+export 'package:echonova_ai/echonova_ai.dart';
 export 'src/call.dart' show AgentCall;
 export 'src/config.dart';
 export 'src/connect.dart' show AgentCalls;

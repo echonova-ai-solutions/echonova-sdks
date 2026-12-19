@@ -19,7 +19,7 @@ import '../polling.dart';
 import '../response.dart';
 import '../streaming/api.dart' as streaming;
 import '../streaming/options.dart' show ReconnectPolicy;
-import '../streaming/stt_session.dart' show SttSession;
+import '../streaming/stt_session.dart' show SttLiveSession, SttSession;
 import '../streaming/types.dart';
 import '../transport/http_transport.dart' show ApiRequest, ApiResponse;
 import 'context.dart';
@@ -135,6 +135,56 @@ final class SpeechToText {
         realtime: realtime,
         encoding: encoding,
         waitForSlot: waitForSlot,
+      );
+
+  /// Opens a live Speech to Text session for PCM16LE mono audio at
+  /// [sampleRate] Hz: [PartialTranscript] events while the user speaks, and
+  /// a [Transcript] for each sentence once the speaker pauses. Completes
+  /// once the session has started. Sessions never reconnect on their own.
+  ///
+  /// [language] is as for [connect]. Terminology is not available on the
+  /// live stream.
+  Future<SttLiveSession> connectLive({
+    required int sampleRate,
+    String? language,
+    String encoding = 'pcm_s16le',
+    Duration? waitForSlot,
+  }) =>
+      streaming.connectSttLive(
+        _context.client.streamOptions(),
+        sampleRate: sampleRate,
+        language: language,
+        encoding: encoding,
+        waitForSlot: waitForSlot,
+      );
+
+  /// Transcribes a PCM16LE [source] over the live stream, reconnecting
+  /// after a dropped connection and rolling over to new sessions past the
+  /// session limit. Emits [PartialTranscript] events (unless [partials] is
+  /// `false`) and a [Transcript] per sentence, plus [StreamErrorEvent],
+  /// [Reconnected], [AudioDropped] and [SessionSaved].
+  ///
+  /// [language] is as for [connect]; every session uses the same one.
+  Stream<LiveTranscribeEvent> transcribeLive(
+    Stream<List<int>> source, {
+    required int sampleRate,
+    String? language,
+    ReconnectPolicy reconnect = const ReconnectPolicy(),
+    bool realtime = false,
+    String encoding = 'pcm_s16le',
+    Duration? waitForSlot,
+    bool partials = true,
+  }) =>
+      streaming.transcribeLive(
+        _context.client.streamOptions(),
+        source,
+        sampleRate: sampleRate,
+        language: language,
+        reconnect: reconnect,
+        realtime: realtime,
+        encoding: encoding,
+        waitForSlot: waitForSlot,
+        partials: partials,
       );
 
   /// The client this belongs to. Internal: for the streaming layer.

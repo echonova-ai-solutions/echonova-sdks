@@ -89,6 +89,40 @@ final class AgentChannel {
   String toString() => value;
 }
 
+/// What kind of call a voice session is.
+final class AgentCallType {
+  const AgentCallType._(this.value);
+
+  /// The call type for [value], one of the constants when it is documented.
+  factory AgentCallType(String value) => switch (value) {
+        'voice' => voice,
+        'avatar' => avatar,
+        _ => AgentCallType._(value),
+      };
+
+  /// Voice only.
+  static const voice = AgentCallType._('voice');
+
+  /// A video call with a talking face.
+  static const avatar = AgentCallType._('avatar');
+
+  /// The documented call types.
+  static const values = [voice, avatar];
+
+  /// The call type as the API sends it.
+  final String value;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AgentCallType && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => value;
+}
+
 /// The state of an agent session.
 final class AgentSessionStatus {
   const AgentSessionStatus._(this.value);

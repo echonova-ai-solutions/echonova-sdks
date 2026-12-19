@@ -97,6 +97,9 @@ final class SttScript {
   Duration? idleTimeout;
   bool upstreamUnreachable = false;
   double autoCutSeconds = 15;
+
+  /// Live stream: a `transcript.partial` per this much audio of a sentence.
+  double partialEverySeconds = 0.5;
   Set<int> segmentErrors = {};
 
   /// (n, insufficient_balance | spending_limit | upstream_error)
@@ -121,6 +124,8 @@ final class TtsConnRecord {
 }
 
 final class SttConnRecord {
+  /// Whether it came in on the live stream.
+  bool live = false;
   Map<String, String> query = {};
   final BytesBuilder audio = BytesBuilder();
   final List<Map<String, Object?>> received = [];
@@ -242,6 +247,10 @@ final class MockServer {
         await _TtsConn(this, ws, socket).run();
       } else if (path.endsWith('/speech-to-text/stream')) {
         await _SttConn(this, ws, socket, request.uri.queryParameters).run();
+      } else if (path.endsWith('/speech-to-text/stream/live')) {
+        await _SttConn(this, ws, socket, request.uri.queryParameters,
+                live: true)
+            .run();
       } else {
         await ws.close(1008, 'unknown path');
       }
@@ -528,8 +537,15 @@ final class _TtsConn {
 }
 
 final class _SttConn {
-  _SttConn(this.server, this.ws, this.socket, Map<String, String> query) {
+  _SttConn(
+    this.server,
+    this.ws,
+    this.socket,
+    Map<String, String> query, {
+    this.live = false,
+  }) {
     record
+      ..live = live
       ..query = Map.of(query)
       ..sessionId = _hex(32)
       ..jobId = _hex(24);
@@ -541,7 +557,9 @@ final class _SttConn {
   final MockServer server;
   final WebSocket ws;
   final Socket socket;
+  final bool live;
   final SttConnRecord record = SttConnRecord();
+  int partials = 0;
   SttAction? action;
   late final int sampleRate;
   final BytesBuilder segment = BytesBuilder();
@@ -581,6 +599,7 @@ final class _SttConn {
         'sampleRate': sampleRate,
         'maxSessionSeconds': script.maxSessionSeconds,
         'jobId': record.jobId,
+        if (live) 'mode': 'live',
       });
     });
     try {
@@ -672,13 +691,30 @@ final class _SttConn {
           return;
       }
     }
+    if (live) _partials();
     if (segment.length >= script.autoCutSeconds * sampleRate * 2) {
       await _cut();
     }
   }
 
+  /// Live stream: the sentence so far, every [SttScript.partialEverySeconds].
+  void _partials() {
+    final every = (script.partialEverySeconds * sampleRate).round() * 2;
+    while (segment.length >= (partials + 1) * every) {
+      partials += 1;
+      send({
+        'type': 'transcript.partial',
+        'confirmed': 'sentence ${segments + 1}',
+        'tentative': 'part $partials',
+        'language': record.query['language'] ?? 'ar',
+        'audioSeconds': partials * script.partialEverySeconds,
+      });
+    }
+  }
+
   Future<void> _cut() async {
     final audio = segment.takeBytes();
+    partials = 0;
     if (audio.length < 0.05 * sampleRate * 2) return; // too short: nothing
     segments += 1;
     final seconds = audio.length / (sampleRate * 2);
@@ -696,7 +732,7 @@ final class _SttConn {
       send({
         'type': 'transcript',
         'segmentId': _hex(24),
-        'text': 'segment $segments',
+        'text': live ? 'sentence $segments' : 'segment $segments',
         'language': record.query['language'] ?? 'ar',
         'durationSeconds': seconds,
         'creditsConsumed': cost,

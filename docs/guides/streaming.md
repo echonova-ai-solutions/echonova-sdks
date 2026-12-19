@@ -1,12 +1,12 @@
 # Streaming
 
-EchoNova has two WebSocket streams: Text to Speech sends audio while the speech is still being generated, and Speech to Text returns a transcript for each piece of speech while the audio is still flowing. Use them when someone is speaking or listening right now: a voice agent, a phone call, live captions. For recordings and for audio you keep, the REST calls in [Text to Speech](text-to-speech.md) and [Speech to Text](speech-to-text.md) are simpler, and for Speech to Text cheaper.
+EchoNova has WebSocket streams for both directions: Text to Speech sends audio while the speech is still being generated, and Speech to Text returns a transcript for each piece of speech while the audio is still flowing. Speech to Text has two streams: the segment stream, where you decide where each piece ends, and the [live stream](#live-speech-to-text), which also shows the words while they are spoken and ends each sentence itself. Use them when someone is speaking or listening right now: a voice agent, a phone call, live captions. For recordings and for audio you keep, the REST calls in [Text to Speech](text-to-speech.md) and [Speech to Text](speech-to-text.md) are simpler, and for Speech to Text cheaper.
 
-Every message and field is in the API reference: [Text to Speech stream](https://echonova.ai/docs/reference/tts-stream), [Speech to Text stream](https://echonova.ai/docs/reference/stt-stream).
+Every message and field is in the API reference: [Text to Speech stream](https://echonova.ai/docs/reference/tts-stream), [Speech to Text stream](https://echonova.ai/docs/reference/stt-stream), [live Speech to Text stream](https://echonova.ai/docs/reference/stt-live-stream).
 
 - **Open streams from your server.** A browser can't send the API key on a WebSocket, and the key must never reach a page or an app anyway. Browsers and Flutter apps stream through your own proxy, with the same SDK calls (see [Browser](#browser-through-your-proxy-with-an-audioworklet) and [Flutter](#flutter)).
 - **Python** has blocking sessions on `EchoNova` and asyncio sessions on `AsyncEchoNova`, with the same methods. On the async client, the methods that talk to the server are awaited (`await tts.interrupt()`, `await stt.send_audio(pcm)`); `synthesize()` and `enqueue()` return their synthesis at once.
-- Both streams count toward one limit of concurrent streams per workspace (see [Limits](#limits)). `connect()` raises `ConcurrencyLimitError` when no slot is free; pass `wait_for_slot` (seconds in Python, milliseconds in TypeScript, a `Duration` in Dart) to keep trying for that long.
+- All streams count toward the workspace's limits of concurrent streams (see [Limits](#limits)). `connect()` raises `ConcurrencyLimitError` when no slot is free; pass `wait_for_slot` (seconds in Python, milliseconds in TypeScript, a `Duration` in Dart) to keep trying for that long.
 
 ## Text to Speech
 
@@ -543,21 +543,169 @@ client.close();
 
 As the [API docs](https://echonova.ai/docs/developers/stt-streaming#billing) describe it: the stream is charged at the Live Speech to Text rate, per second of audio. Each segment is charged when its transcript is sent, rounded to a whole credit. A segment with no speech comes back with empty text and isn't charged. The key's Credit Limit applies to every segment. Each `Transcript` carries its `credits_consumed` (`creditsConsumed`), and the summary carries the session's total.
 
+## Live Speech to Text
+
+The live stream (`/v1/speech-to-text/stream/live`) takes the same audio as the segment stream, but you don't cut it. While someone speaks, it sends a `PartialTranscript` about every half second; when the speaker pauses for about a second, that sentence is final and arrives as a `Transcript`. Use it for live captions and for anything that shows the words as they are said.
+
+- `speech_to_text.connect_live()` (`connectLive`) opens a session, with the same `sample_rate`, `language`, `encoding` and `wait_for_slot` as `connect()`. Send audio with `send_audio()` or `feed_from()`, read the events, and call `stop()` at the end, as on the segment stream.
+- A `PartialTranscript` has `confirmed`, the words of the current sentence that will not change, and `tentative`, the rest, which may still change: show it greyed. Each partial replaces the one before it. `language` is `ar` or `en` once it is known, and `audio_seconds` (`audioSeconds`) is the audio received for the sentence so far, not a timestamp.
+- You don't need to end sentences. `finish_sentence()` (`finishSentence`) ends the current one at once, for example when your app knows the speaker is done; its `Transcript` follows.
+- The events are those of the segment stream, plus `PartialTranscript`, without `TerminologySet`: terminology is not available on this stream, and neither is `segment_seconds`.
+- `transcribe_live()` (`transcribeLive`) is the live `transcribe_stream()`: it rolls over past the session limit and reconnects after a dropped connection in the same way. Since the server ends the sentences, nothing is cut: after a reconnect it sends again the audio sent since the last `Transcript` (at most 30 seconds), which was not charged. It yields `PartialTranscript` events too; pass `partials=False` (`partials: false`) for final sentences only.
+
+**Python**
+
+```python
+from echonova import EchoNova
+from echonova.audio import iter_wav_pcm
+from echonova.types.streaming import PartialTranscript, Reconnected, Transcript
+
+client = EchoNova()
+
+events = client.speech_to_text.transcribe_live(
+    iter_wav_pcm("meeting-16k.wav"),  # 16 kHz, 16-bit mono PCM, of any length
+    sample_rate=16_000,
+    language="ar",
+    realtime=True,  # paced like a live source
+)
+for event in events:
+    if isinstance(event, PartialTranscript):
+        print("...", event.confirmed, f"[{event.tentative}]")  # replace the line you showed last
+    elif isinstance(event, Transcript):
+        print(event.text)  # the finished sentence
+    elif isinstance(event, Reconnected):
+        print("new session:", event.reason)
+```
+
+**TypeScript**
+
+```ts
+import { readFile } from 'node:fs/promises';
+import EchoNova from '@echonova/ai';
+import { iterFrames, parseWav } from '@echonova/ai/streaming';
+
+const client = new EchoNova();
+const wav = parseWav(await readFile('meeting.wav')); // 16-bit mono PCM, of any length
+
+const events = client.speechToText.transcribeLive(iterFrames(wav.pcm, wav.sampleRate), {
+  sampleRate: wav.sampleRate,
+  language: 'ar',
+  realtime: true, // paced like a live source
+});
+for await (const event of events) {
+  if (event.type === 'transcript.partial') console.log('...', event.confirmed, `[${event.tentative}]`); // replace the line you showed last
+  else if (event.type === 'transcript') console.log(event.text); // the finished sentence
+  else if (event.type === 'reconnected') console.log('new session:', event.reason);
+}
+```
+
+**Dart**
+
+```dart
+import 'dart:io';
+
+import 'package:echonova_ai/echonova_ai.dart';
+
+final client = EchoNova();
+final wav = parseWav(await File('meeting.wav').readAsBytes()); // 16-bit mono PCM, of any length
+
+final events = client.speechToText.transcribeLive(
+  Stream.fromIterable(pcmFrames(wav.pcm, wav.sampleRate)),
+  sampleRate: wav.sampleRate,
+  language: 'ar',
+  realtime: true, // paced like a live source
+);
+await for (final event in events) {
+  switch (event) {
+    case PartialTranscript(:final confirmed, :final tentative):
+      print('... $confirmed [$tentative]'); // replace the line you showed last
+    case Transcript(:final text):
+      print(text); // the finished sentence
+    case Reconnected(:final reason):
+      print('new session: $reason');
+    case AudioDropped() || SessionSaved() || StreamErrorEvent() || UnknownEvent():
+      break;
+  }
+}
+client.close();
+```
+
+With a session of your own:
+
+```python
+from echonova import EchoNova
+from echonova.audio import iter_wav_pcm
+from echonova.types.streaming import PartialTranscript, Transcript
+
+client = EchoNova()
+
+with client.speech_to_text.connect_live(sample_rate=16_000) as stt:
+    done = stt.feed_from(iter_wav_pcm("question-16k.wav"))  # sends, then stops
+    for event in stt:
+        if isinstance(event, PartialTranscript):
+            print("...", event.confirmed, event.tentative)
+        elif isinstance(event, Transcript):
+            print(event.text, event.credits_consumed)
+    print("saved as job", done.result().job_id)
+```
+
+**TypeScript**
+
+```ts
+import { readFile } from 'node:fs/promises';
+import EchoNova from '@echonova/ai';
+import { iterFrames, parseWav } from '@echonova/ai/streaming';
+
+const client = new EchoNova();
+const wav = parseWav(await readFile('question.wav')); // 16-bit mono PCM
+
+await using stt = await client.speechToText.connectLive({ sampleRate: wav.sampleRate });
+const done = stt.feedFrom(iterFrames(wav.pcm, wav.sampleRate)); // sends, then stops
+for await (const event of stt) {
+  if (event.type === 'transcript.partial') console.log('...', event.confirmed, event.tentative);
+  else if (event.type === 'transcript') console.log(event.text, event.creditsConsumed);
+}
+console.log('saved as job', (await done).jobId);
+```
+
+**Dart**
+
+```dart
+import 'dart:io';
+
+import 'package:echonova_ai/echonova_ai.dart';
+
+final client = EchoNova();
+final wav = parseWav(await File('question.wav').readAsBytes()); // 16-bit mono PCM
+
+final stt = await client.speechToText.connectLive(sampleRate: wav.sampleRate);
+final done = stt.feedFrom(Stream.fromIterable(pcmFrames(wav.pcm, wav.sampleRate))); // sends, then stops
+await for (final event in stt.events) {
+  if (event is PartialTranscript) print('... ${event.confirmed} ${event.tentative}');
+  if (event is Transcript) print('${event.text} ${event.creditsConsumed}');
+}
+print('saved as job ${(await done).jobId}');
+client.close();
+```
+
+Billing is as on the segment stream: each sentence is charged at the Live Speech to Text rate when its `Transcript` is sent. Partials are not charged and not saved; the job keeps the final sentences.
+
 ## Limits
 
 The API docs list these stream limits at the time of writing; check [Rate limits](https://echonova.ai/docs/developers/rate-limits#streams), [Stream speech as it is generated](https://echonova.ai/docs/developers/tts-streaming#limits) and [Transcribe live audio](https://echonova.ai/docs/developers/stt-streaming#limits) for the current values.
 
 | Limit | Value |
 |---|---|
-| Concurrent streams | 10 open at once per workspace, Text to Speech and Speech to Text together |
+| Concurrent streams | Each kind has its own limit, set by the workspace's plan: `concurrentTtsStreams` for Text to Speech and `concurrentSttStreams` for Speech to Text, 10 each when the plan sets none |
 | Connection attempts | 100 a minute per key, on each stream |
 | Session length | 30 minutes for Text to Speech, 25 minutes for Speech to Text |
 | Idle timeout | 120 seconds without any frame; a Speech to Text session also ends after 5 minutes without audio, pings or not |
 | Speech to Text segment | 15 seconds; longer speech is cut and transcribed in parts |
+| Live Speech to Text sentence | Ends after about 1 second of silence, or after 28 seconds of non-stop speech |
 | Text to Speech | One synthesis at a time per socket; the per-request character limit applies to each text |
 
 - A stream holds its slot until its socket closes. Close sessions you no longer use, and send many texts over one Text to Speech session rather than opening one per text.
-- The SDK handles the session limits for you where it can: Text to Speech sessions rotate their socket, and `transcribe_stream()` rolls over to a new session. An `SttSession` used directly ends at its limit with `SessionExpiredError`.
+- The SDK handles the session limits for you where it can: Text to Speech sessions rotate their socket, and `transcribe_stream()` and `transcribe_live()` roll over to a new session. An `SttSession` or `SttLiveSession` used directly ends at its limit with `SessionExpiredError`.
 
 ## Recipes
 

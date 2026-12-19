@@ -3,9 +3,10 @@
 /// helpers.
 ///
 /// `lib/echonova.dart` exports this. The factories (`connectTts`,
-/// `connectStt`, `speak`, `transcribeStream`) take a `StreamOptions` the
-/// client builds from its own configuration; apps reach them through
-/// `client.textToSpeech` and `client.speechToText`.
+/// `connectStt`, `connectSttLive`, `speak`, `transcribeStream`,
+/// `transcribeLive`) take a `StreamOptions` the client builds from its own
+/// configuration; apps reach them through `client.textToSpeech` and
+/// `client.speechToText`.
 library;
 
 export '../audio.dart'
@@ -18,7 +19,14 @@ export '../audio.dart'
         unknownWavSize,
         wavHeader,
         wavStream;
-export 'api.dart' show connectStt, connectTts, speak, transcribeStream;
+export 'api.dart'
+    show
+        connectStt,
+        connectSttLive,
+        connectTts,
+        speak,
+        transcribeLive,
+        transcribeStream;
 export 'options.dart'
     show
         ReconnectPolicy,
@@ -26,10 +34,11 @@ export 'options.dart'
         StreamOptions,
         StreamParameters,
         defaultWsBaseUri,
+        sttLiveStreamPath,
         sttStreamPath,
         ttsStreamPath;
 export 'stream_errors.dart' show chargeStateOf, creditsConsumedOf;
 export 'stt_protocol.dart' show SttState;
-export 'stt_session.dart' show SttSession;
+export 'stt_session.dart' show SttLiveSession, SttSession;
 export 'tts_session.dart' show Synthesis, TtsSession;
 export 'types.dart';

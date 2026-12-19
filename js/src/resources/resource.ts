@@ -44,6 +44,15 @@ export function jobIdOf(job: JobRef): string {
   return value.trim();
 }
 
+/** An agent ID, or any agent object: `Agent`, `AgentSummary`, ... */
+export type AgentRef = string | { readonly id: string };
+
+export function agentIdOf(agent: AgentRef): string {
+  const value = typeof agent === 'string' ? agent : (agent as { id?: unknown } | null)?.id;
+  if (typeof value !== 'string' || !value.trim()) throw new UsageError('expected an agent ID or an agent object');
+  return value.trim();
+}
+
 /**
  * Turn response data into a result: check the fields the SDK relies on, and add
  * `requestId`. Everything else is kept exactly as the API sent it.
@@ -57,6 +66,14 @@ export function model<T>(what: string, required: readonly string[] = [], withReq
       if ((data as Record<string, unknown>)[field] == null) throw new MalformedEnvelopeError(`${what} is missing '${field}'`);
     }
     return (withRequestId ? { ...data, requestId: meta.requestId } : data) as T;
+  };
+}
+
+/** A parser for a JSON-array result: each item is a `what` object, parsed with `item`. */
+export function listOf<T>(what: string, item: (data: unknown, meta: ResponseMeta) => T) {
+  return (data: unknown, meta: ResponseMeta): T[] => {
+    if (!Array.isArray(data)) throw new MalformedEnvelopeError(`expected a list of ${what}`);
+    return data.map((value) => item(value, meta));
   };
 }
 
@@ -123,8 +140,8 @@ function withoutKey(headers: HeaderValues | undefined): HeaderValues | undefined
 }
 
 export interface Call<T> {
-  /** Path parameters. `jobId` also accepts a job object. Checked when the call runs, so misuse rejects the promise. */
-  path?: Record<string, string | JobRef>;
+  /** Path parameters. `jobId` and `agentId` also accept an object with the ID. Checked when the call runs, so misuse rejects the promise. */
+  path?: Record<string, string | JobRef | AgentRef>;
   query?: Record<string, string | number | boolean | null | undefined>;
   json?: unknown;
   upload?: () => Promise<PreparedUpload>;
@@ -151,7 +168,8 @@ export abstract class APIResource {
   ): Promise<APIResponse<T>> {
     const path: Record<string, string> = {};
     for (const [name, value] of Object.entries(call.path ?? {})) {
-      if (name === 'jobId') path[name] = jobIdOf(value);
+      if (name === 'jobId') path[name] = jobIdOf(value as JobRef);
+      else if (name === 'agentId') path[name] = agentIdOf(value as AgentRef);
       else if (typeof value !== 'string' || !value.trim()) throw new UsageError(`${name} must be a non-empty string`);
       else path[name] = value.trim();
     }
@@ -263,12 +281,17 @@ export abstract class APIResource {
     return { ...response, data: { ...done, jobId: done.id } as unknown as T };
   }
 
-  /** One page of a job list; the page fetches the following ones with the same options. */
+  /**
+   * One page of a list; the page fetches the following ones with the same path parameters
+   * (`path`), filters (`query`) and options.
+   */
   protected _list<T extends { readonly id: string }>(
     operation: Operation,
     item: (data: unknown, meta: ResponseMeta) => T,
     params: ListParams = {},
     options?: RequestOptions,
+    query: Call<T>['query'] = {},
+    path: Call<T>['path'] = {},
   ): PagePromise<T> {
     const parse = (data: unknown, meta: ResponseMeta): Page<T> =>
       new Page({
@@ -276,9 +299,10 @@ export abstract class APIResource {
         offset: params.offset ?? 0,
         limit: params.limit ?? null,
         requestId: meta.requestId,
-        fetch: (offset) => this._list(operation, item, { ...params, offset }, options),
+        fetch: (offset) => this._list(operation, item, { ...params, offset }, options, query, path),
       });
-    return new PagePromise(this._send(operation, { query: { offset: params.offset, limit: params.limit }, parse }, options));
+    const pageQuery = { offset: params.offset, limit: params.limit, ...query };
+    return new PagePromise(this._send(operation, { path, query: pageQuery, parse }, options));
   }
 }
 

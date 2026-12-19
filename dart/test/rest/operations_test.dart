@@ -17,6 +17,10 @@ const pathValues = {
   'publicId': 'wdg_1',
   'agentId': 'agent-1',
   'sessionId': 'session-1',
+  'testRunId': 'run-1',
+  'toolId': 'tool-1',
+  'name': 'customer_name',
+  'key': 'returning',
 };
 
 /// The `Idempotency-Key` passed to the operations that accept one.
@@ -106,6 +110,195 @@ final calls = <String, Future<Object?> Function(EchoNova client)>{
       c.agents.sessions.start('agent-1', channel: AgentChannel.chat),
   'agents.sessions.get': (c) => c.agents.sessions.get('agent-1', 'session-1'),
   'agents.sessions.end': (c) => c.agents.sessions.end('agent-1', 'session-1'),
+  'agents.list': (c) =>
+      c.agents.list(offset: 5, limit: 10, status: 'active', q: 'sales'),
+  'agents.create': (c) => c.agents.create(
+        const CreateAgentParams(
+          name: 'Sales assistant',
+          description: 'Answers questions about plans and prices.',
+          systemPrompt: 'You are a friendly sales assistant.',
+          firstMessage: 'Hello {{ name }}',
+          variables: [
+            {'name': 'name', 'kind': 'input', 'type': 'string'},
+          ],
+          voices: [
+            {'voiceId': 'v1', 'language': 'ar'},
+          ],
+          llmModel: 'model-1',
+        ),
+        options: key,
+      ),
+  'agents.compare': (c) => c.agents.compare(['agent-1', 'agent-2']),
+  'agents.get': (c) => c.agents.get('agent-1'),
+  'agents.update': (c) => c.agents.update(
+        'agent-1',
+        const UpdateAgentParams(
+          name: 'Support',
+          description: '',
+          systemPrompt: 'Help {{ name }}.',
+          firstMessage: 'Hi',
+          greetingMode: 'generated',
+          variables: [],
+          voices: [
+            {'voiceId': 'v1', 'language': 'ar', 'isDefault': true},
+          ],
+          llmModel: 'model-1',
+          llmTemperature: 0.4,
+          llmReasoningEffort: 'low',
+          settings: {
+            'recordCalls': true,
+            'limits': {'concurrencyLimit': null},
+          },
+          rag: {'enabled': true, 'topK': 4},
+          dbTools: {'enabled': false, 'resourceIds': <String>[]},
+          soundTags: true,
+          fillers: {'enabled': true},
+          interruption: {'mode': 'fast'},
+          opening: {'firstSpeaker': 'caller'},
+          variablesOnMissing: 'reject',
+          callsOffered: 'both',
+          avatar: {'provider': 'anam', 'avatarId': 'face-1'},
+        ),
+      ),
+  'agents.duplicate': (c) =>
+      c.agents.duplicate('agent-1', name: 'Support (Arabic)', options: key),
+  'agents.archive': (c) => c.agents.archive('agent-1'),
+  'agents.restore': (c) => c.agents.restore('agent-1'),
+  'agents.conversations.list': (c) =>
+      c.agents.conversations.list('agent-1', offset: 5, limit: 10),
+  'agents.conversations.get': (c) =>
+      c.agents.conversations.get('agent-1', 'session-1'),
+  'agents.conversations.transcript': (c) => c.agents.conversations.transcript(
+      'agent-1', 'session-1',
+      limit: 20, before: '2026-11-02T10:00:00.000Z'),
+  'agents.conversations.recording': (c) =>
+      c.agents.conversations.recording('agent-1', 'session-1'),
+  'agents.testRuns.list': (c) => c.agents.testRuns.list('agent-1', limit: 2),
+  'agents.testRuns.get': (c) => c.agents.testRuns.get('agent-1', 'run-1'),
+  'agents.knowledge.list': (c) => c.agents.knowledge.list('agent-1'),
+  'agents.knowledge.addText': (c) => c.agents.knowledge.addText('agent-1',
+      name: 'Prices', content: 'Plan A costs 10 credits a minute.'),
+  'agents.knowledge.addWeb': (c) => c.agents.knowledge.addWeb(
+        'agent-1',
+        url: 'https://example.com/docs',
+        name: 'Docs',
+        type: 'website',
+        depth: 2,
+        maxUrls: 10,
+      ),
+  'agents.knowledge.setRag': (c) => c.agents.knowledge
+      .setRag('agent-1', enabled: false, topK: 4, minSimilarity: 0.35),
+  'agents.tools.list': (c) => c.agents.tools.list('agent-1'),
+  'agents.tools.attach': (c) =>
+      c.agents.tools.attach('agent-1', ['tool-1', 'tool-2']),
+  'agents.tools.detach': (c) => c.agents.tools.detach('agent-1', ['tool-1']),
+  'agents.tools.setAssignments': (c) =>
+      c.agents.tools.setAssignments('agent-1', 'tool-1', [
+        {'path': 'order.status', 'variable': 'order_status'},
+      ]),
+  'agents.workflow.get': (c) => c.agents.workflow.get('agent-1'),
+  'agents.workflow.saveDraft': (c) => c.agents.workflow.saveDraft(
+        'agent-1',
+        {
+          'workflow': {
+            'nodes': <String, Object?>{},
+            'edges': <String, Object?>{},
+          },
+          'dynamic_variables': {'customer_name': 'أحمد'},
+        },
+        revision: 4,
+      ),
+  'agents.workflow.publish': (c) =>
+      c.agents.workflow.publish('agent-1', revision: 4),
+  'agents.workflow.discard': (c) => c.agents.workflow.discard('agent-1'),
+  'agents.workflow.remove': (c) => c.agents.workflow.remove('agent-1'),
+  'agents.clientTools.list': (c) => c.agents.clientTools.list('agent-1'),
+  'agents.clientTools.create': (c) => c.agents.clientTools.create(
+        'agent-1',
+        name: 'open_cart',
+        description: 'Opens the cart screen in the app',
+        parameters: [
+          {'name': 'cart_id', 'type': 'string', 'required': true},
+        ],
+        expectsResponse: true,
+        timeoutSeconds: 10,
+        assignments: [
+          {'path': 'cart.total', 'variable': 'cart_total'},
+        ],
+      ),
+  'agents.clientTools.update': (c) => c.agents.clientTools.update(
+        'agent-1',
+        'customer_name',
+        newName: 'show_cart',
+        description: 'Shows the cart',
+        parameters: [],
+        expectsResponse: false,
+        timeoutSeconds: 20,
+        assignments: [],
+      ),
+  'agents.clientTools.remove': (c) =>
+      c.agents.clientTools.remove('agent-1', 'customer_name'),
+  'agents.greetingPresets.list': (c) =>
+      c.agents.greetingPresets.list('agent-1'),
+  'agents.greetingPresets.put': (c) => c.agents.greetingPresets.put(
+        'agent-1',
+        'returning',
+        texts: {'ar': 'أهلا {{ customer_name }}'},
+        isDefault: true,
+      ),
+  'agents.greetingPresets.remove': (c) =>
+      c.agents.greetingPresets.remove('agent-1', 'returning'),
+  'agents.variables.usage': (c) => c.agents.variables.usage('agent-1'),
+  'agents.variables.rename': (c) =>
+      c.agents.variables.rename('agent-1', 'customer_name', to: 'caller_name'),
+  'tools.list': (c) => c.tools.list(offset: 5, limit: 10),
+  'tools.get': (c) => c.tools.get('tool-1'),
+  'tools.createWebhook': (c) => c.tools.createWebhook(
+        name: 'Order lookup',
+        description: 'Finds an order by its number.',
+        webhook: {
+          'target': {
+            'url': 'https://api.example.com/orders/{orderId}',
+            'method': 'GET',
+          },
+          'parameters': [
+            {
+              'location': 'path',
+              'name': 'orderId',
+              'dataType': 'string',
+              'required': true,
+              'valueType': 'llm',
+            },
+          ],
+        },
+        options: key,
+      ),
+  'tools.createOpenApi': (c) => c.tools.createOpenApi(
+        name: 'Orders',
+        baseUrlOverride: 'https://api.example.com',
+        spec: {'openapi': '3.0.3', 'paths': <String, Object?>{}},
+        url: 'https://api.example.com/openapi.json',
+        description: 'Orders and refunds',
+        includeOperations: ['get_order'],
+        authConnectionId: 'YOUR_AUTH_CONNECTION_ID',
+        operationEdits: [
+          {'name': 'get_order', 'description': 'Find an order.'},
+        ],
+        options: key,
+      ),
+  'tools.previewOpenApi': (c) => c.tools.previewOpenApi(
+        spec: {'openapi': '3.0.3'},
+        url: 'https://api.example.com/openapi.json',
+        baseUrlOverride: 'https://api.example.com',
+      ),
+  'secrets.list': (c) => c.secrets.list(offset: 5, limit: 10),
+  'authConnections.list': (c) => c.authConnections.list(offset: 5, limit: 10),
+  'agents.widget.get': (c) => c.agents.widget.get('agent-1'),
+  // Any dialect the API knows: the SDK keeps no list of them.
+  'agentVoices.list': (c) => c.agentVoices.list(
+      offset: 5, limit: 10, dialect: 'emirati', gender: 'female', q: 'huda'),
+  'llm.models': (c) => c.llm.models(),
+  'llm.estimate': (c) => c.llm.estimate(model: 'gpt-4o'),
 };
 
 http.Response responseFor(String path, String method) {
@@ -148,13 +341,17 @@ void main() {
         op.name: (op.method, op.path, op.acceptsIdempotencyKey),
     };
     expect(fromSdk, fromSpec);
-    expect(allOperations, hasLength(20));
+    expect(allOperations, hasLength(operations.length));
     expect(allOperations.where((op) => op.acceptsIdempotencyKey), [
       ttsJobsCreate,
       ttsGenerate,
       sttJobsCreate,
       sttTranscribe,
       cleanClean,
+      agentsCreate,
+      agentsDuplicate,
+      toolsCreateWebhook,
+      toolsCreateOpenApi,
     ]);
   });
 

@@ -1,6 +1,6 @@
 /**
  * Official JavaScript and TypeScript SDK for the EchoNova speech API: Text to
- * Speech, Speech to Text, Sound Cleaning, agent sessions and webhooks.
+ * Speech, Speech to Text, Sound Cleaning, agents and their sessions, and webhooks.
  *
  * @module @echonova/ai
  */
@@ -29,16 +29,26 @@ export { toFile } from './core/files.js';
 export type { FileContent, FileUpload, Uploadable } from './core/files.js';
 export type { DownloadOptions } from './core/download.js';
 export type { WaitOptions } from './core/polling.js';
-export type { JobRef } from './resources/resource.js';
+export type { AgentRef, JobRef } from './resources/resource.js';
 export type { TextToSpeech, TtsJobs, Voices } from './resources/text-to-speech.js';
 export type { SpeechToText, SttJobs } from './resources/speech-to-text.js';
 export type { SoundCleaning, CleanJobs } from './resources/sound-cleaning.js';
 export type { Widgets } from './resources/widgets.js';
 export type { Agents, AgentSessions } from './resources/agents.js';
+export type { AgentConversations, AgentTestRuns } from './resources/agent-conversations.js';
+export type { AgentKnowledge } from './resources/agent-knowledge.js';
+export type { AgentTools } from './resources/agent-tools.js';
+export type { AgentWorkflow } from './resources/agent-workflow.js';
+export type { AgentClientTools, AgentGreetingPresets, AgentVariablesResource, AgentWidget } from './resources/agent-settings.js';
+export type { AgentVoices, Llm } from './resources/catalog.js';
+export type { AuthConnections, Secrets, Tools } from './resources/tools.js';
 
 export type {
   AgentChannel,
+  AgentCallType,
   AgentSession,
+  AgentSessionDetail,
+  AgentSessionEndReason,
   AgentSessionStatus,
   APIResult,
   CleanJob,
@@ -84,6 +94,119 @@ export type {
   TranscribeParams,
   WidgetUser,
 } from './types/params.js';
+export type {
+  Agent,
+  AgentAvatar,
+  AgentComparison,
+  AgentDbTools,
+  AgentFillers,
+  AgentInterruption,
+  AgentLlm,
+  AgentOpening,
+  AgentOverview,
+  AgentRag,
+  AgentSettings,
+  AgentStatus,
+  AgentSummary,
+  AgentToolList,
+  AgentVariable,
+  AgentVoice,
+  AgentVoiceRef,
+  AgentVoiceSettings,
+  AgentWidgetSettings,
+  AgentWorkflowSummary,
+  AttachedTool,
+  AuthConnection,
+  CallLimits,
+  ChatLimits,
+  ClientToolCall,
+  ClientToolDefinition,
+  ClientToolDefinitionParameter,
+  Conversation,
+  ConversationDetail,
+  ConversationStatus,
+  ConversationTag,
+  ConversationWorkflow,
+  GreetingMode,
+  GreetingPreset,
+  KnowledgeItem,
+  LlmEstimate,
+  LlmModel,
+  Message,
+  MessageAudio,
+  OpenApiPreview,
+  OpenApiPreviewBodyField,
+  OpenApiPreviewOperation,
+  OpenApiPreviewParameter,
+  RagSettings,
+  RecordingLink,
+  Secret,
+  SystemTool,
+  TestRun,
+  TestRunDetail,
+  TokenPrices,
+  Tool,
+  ToolAssignment,
+  ToolIntegration,
+  ToolOpenApi,
+  ToolType,
+  ToolWebhook,
+  ToolWebhookParam,
+  UserRef,
+  VariableUsage,
+  VariableWarning,
+  VoiceDisplayName,
+  WidgetLook,
+  Workflow,
+  WorkflowFinding,
+  WorkflowNeedsAttention,
+  WorkflowPublishResult,
+  WorkflowRemoved,
+  WorkingHours,
+} from './types/agent-models.js';
+export type {
+  AgentAvatarInput,
+  AgentDbToolsInput,
+  AgentFillersInput,
+  AgentInterruptionInput,
+  AgentOpeningInput,
+  AgentRagInput,
+  AgentSettingsInput,
+  AgentVariableInput,
+  AgentVoiceInput,
+  CallLimitsInput,
+  ChatLimitsInput,
+  ClientToolParameterInput,
+  ClientToolParams,
+  CreateAgentParams,
+  CreateOpenApiToolParams,
+  CreateWebhookToolParams,
+  DuplicateAgentParams,
+  GreetingPresetParams,
+  ListAgentsParams,
+  ListAgentVoicesParams,
+  ListConversationsParams,
+  ListTestRunsParams,
+  LlmEstimateParams,
+  OpenApiSourceParams,
+  OperationEditAuthInput,
+  OperationEditInput,
+  OperationFieldValueInput,
+  PublishWorkflowParams,
+  RagParams,
+  RenameVariableParams,
+  SaveWorkflowDraftParams,
+  TextKnowledgeParams,
+  ToolAssignmentInput,
+  TranscriptParams,
+  UpdateAgentParams,
+  UpdateClientToolParams,
+  WebhookInput,
+  WebhookParamInput,
+  WebhookTargetInput,
+  WebKnowledgeParams,
+  WorkingHoursInput,
+} from './types/agent-params.js';
 
 export {
   APIConnectionError,
@@ -92,6 +215,7 @@ export {
   AuthenticationError,
   BillingError,
   ConcurrencyLimitError,
+  ConflictError,
   DownloadExpiredError,
   EchoNovaError,
   FeatureNotEnabledError,
@@ -152,8 +276,12 @@ export type {
   AudioDropped,
   AudioSource,
   ChargeState,
+  ConnectSttLiveOptions,
   ConnectSttOptions,
   ConnectTtsOptions,
+  LiveSttEvent,
+  PartialTranscript,
+  PartialTranscriptEvent,
   Reconnected,
   ReconnectPolicy,
   SegmentMark,
@@ -165,6 +293,7 @@ export type {
   StreamErrorEvent,
   StreamTerminology,
   SttEvent,
+  SttLiveSession,
   SttSession,
   Synthesis,
   SynthesisMetrics,
@@ -174,6 +303,8 @@ export type {
   SynthesisState,
   TerminologySet,
   TranscribeEvent,
+  TranscribeLiveEvent,
+  TranscribeLiveOptions,
   TranscribeStreamOptions,
   Transcript,
   TtsSession,

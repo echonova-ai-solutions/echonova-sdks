@@ -13,7 +13,11 @@
  *   are reported as `AudioDropped`.
  * - It never reconnects after a billing or protocol close (4002, 4029, 1008, 1009).
  *
- * Built only on the public `SttSession` calls.
+ * `transcribeLive` is the same over the live stream, where the server ends the
+ * sentences: it cuts nothing itself, and after a dropped connection it replays the
+ * audio sent since the last final transcript (at most 30 s).
+ *
+ * Built only on the public session calls.
  */
 
 import {
@@ -38,9 +42,18 @@ import {
   type ResolvedStreamOptions,
   type StreamOptions,
 } from './options.js';
-import { SegmentPlan, type Piece } from './stt-protocol.js';
-import { SttSession, audioChunks, sttQuery, type AudioSource } from './stt-session.js';
-import type { AudioDropped, Reconnected, SegmentMark, SttEvent, StreamTerminology, TranscribeEvent } from './types.js';
+import { LivePlan, SegmentPlan, type Piece } from './stt-protocol.js';
+import { SttLiveSession, SttSession, audioChunks, checkLiveInit, sttQuery, type AudioSource, type BaseSttSession } from './stt-session.js';
+import type {
+  AudioDropped,
+  LiveSttEvent,
+  Reconnected,
+  SegmentMark,
+  SttEvent,
+  StreamTerminology,
+  TranscribeEvent,
+  TranscribeLiveEvent,
+} from './types.js';
 import type { Language } from '../types/models.js';
 
 /** Audio held while a session is being replaced, before the source is paused. */
@@ -62,6 +75,14 @@ export interface TranscribeStreamOptions {
   signal?: AbortSignal | undefined;
 }
 
+/** Options for `transcribeLive`: those of `transcribeStream` without `terminology` and `segmentSeconds`. */
+export interface TranscribeLiveOptions extends Omit<TranscribeStreamOptions, 'terminology' | 'segmentSeconds'> {
+  /** Yield `PartialTranscript` events while a sentence is spoken. Default true. */
+  partials?: boolean | undefined;
+}
+
+type AnySession = BaseSttSession<SttEvent | LiveSttEvent>;
+
 /** `[reason, countsAsFailure, afterAbnormalLoss]` when a new session should be opened. */
 export function reconnectReason(error: unknown, summaryReason: string | null): [string, boolean, boolean] | null {
   if (error instanceof ServerRestartingError) return ['server_restarting', true, true];
@@ -79,7 +100,7 @@ const ROLLOVER = Symbol('rollover');
 const SESSION_DOWN = Symbol('session down');
 type Item = Uint8Array | typeof EOF | typeof ROLLOVER | typeof SESSION_DOWN;
 
-type Output = { kind: 'event'; event: TranscribeEvent } | { kind: 'failure'; error: unknown } | { kind: 'end' };
+type Output = { kind: 'event'; event: TranscribeLiveEvent } | { kind: 'failure'; error: unknown } | { kind: 'end' };
 
 /** Internal: the consumer stopped iterating. */
 class Stopped extends Error {}
@@ -95,13 +116,15 @@ class Transcriber {
   readonly #reconnect: ResolvedReconnectPolicy;
   readonly #realtime: boolean;
   readonly #userSignal: AbortSignal | undefined;
-  readonly #plan: SegmentPlan;
+  /** `null` on the segment stream; on the live stream, whether to pass partials on. */
+  readonly #partials: boolean | null;
+  readonly #plan: SegmentPlan | LivePlan;
   readonly #limiter: AttemptLimiter;
   readonly #bufferLimit: number;
   readonly #out = new AsyncQueue<Output>();
   readonly #changed = new Signal();
   readonly #abort = new AbortController();
-  #session: SttSession | null = null;
+  #session: AnySession | null = null;
   #forwarder: Promise<void> | null = null;
   #chunks: Uint8Array[] = [];
   #buffered = 0;
@@ -113,11 +136,13 @@ class Transcriber {
   #audioSeconds = 0;
   #paceStart: number | null = null;
 
-  constructor(options: ResolvedStreamOptions, source: AudioSource, init: TranscribeStreamOptions) {
+  constructor(options: ResolvedStreamOptions, source: AudioSource, init: TranscribeStreamOptions, partials: boolean | null) {
     const encoding = init.encoding ?? 'pcm_s16le';
     sttQuery(init.sampleRate, init.language, encoding); // validate before anything starts
     const segmentSeconds = init.segmentSeconds ?? 14;
-    if (typeof segmentSeconds !== 'number' || !(segmentSeconds > 0)) throw new UsageError('segmentSeconds must be positive');
+    if (partials === null && (typeof segmentSeconds !== 'number' || !(segmentSeconds > 0))) {
+      throw new UsageError('segmentSeconds must be positive');
+    }
     this.#options = options;
     this.#source = source;
     this.#sampleRate = init.sampleRate;
@@ -128,12 +153,13 @@ class Transcriber {
     this.#reconnect = resolveReconnectPolicy(init.reconnect);
     this.#realtime = init.realtime ?? false;
     this.#userSignal = init.signal;
-    this.#plan = new SegmentPlan(init.sampleRate, segmentSeconds);
+    this.#partials = partials;
+    this.#plan = partials === null ? new SegmentPlan(init.sampleRate, segmentSeconds) : new LivePlan(init.sampleRate);
     this.#limiter = new AttemptLimiter(options.maxConnectAttempts, options.connectWindow);
     this.#bufferLimit = Math.floor(init.sampleRate * BYTES_PER_SAMPLE * MAX_BUFFER_SECONDS);
   }
 
-  async *run(): AsyncGenerator<TranscribeEvent, void, undefined> {
+  async *run(): AsyncGenerator<TranscribeLiveEvent, void, undefined> {
     const signal = this.#userSignal;
     if (signal?.aborted) throw abortReason(signal);
     const onAbort = (): void => this.#out.push({ kind: 'failure', error: abortReason(signal as AbortSignal) });
@@ -160,7 +186,7 @@ class Transcriber {
     this.#changed.notify();
   }
 
-  #emit(event: TranscribeEvent): void {
+  #emit(event: TranscribeLiveEvent): void {
     this.#out.push({ kind: 'event', event });
   }
 
@@ -228,7 +254,7 @@ class Transcriber {
     const { clock } = this.#options;
     for (;;) {
       this.#checkStopping();
-      const session = this.#session as SttSession;
+      const session = this.#session as AnySession;
       const chunk = this.#chunks.shift();
       if (chunk !== undefined) {
         this.#buffered -= chunk.length;
@@ -244,7 +270,7 @@ class Transcriber {
     }
   }
 
-  #rolloverAt(session: SttSession): number | null {
+  #rolloverAt(session: AnySession): number | null {
     const started = session.startedAt;
     const max = session.maxSessionSeconds;
     if (started === null || max === null) return null;
@@ -263,7 +289,7 @@ class Transcriber {
   // --- Sessions ---------------------------------------------------------------------------
 
   #sessionError(): unknown {
-    const session = this.#session as SttSession;
+    const session = this.#session as AnySession;
     if (session.failure !== null) return session.failure;
     return new SessionEndedError(`the Speech to Text session ended (${session.summary?.reason ?? 'closed'})`);
   }
@@ -272,10 +298,10 @@ class Transcriber {
     this.#plan.delivered(piece.data);
     let data = piece.data;
     for (;;) {
-      const session = this.#session as SttSession;
+      const session = this.#session as AnySession;
       try {
         if (data.length > 0) await session.sendAudio(data);
-        if (piece.cut) this.#plan.cut(await session.endSegment());
+        if (piece.cut) await this.#cut(); // only a SegmentPlan cuts
         return;
       } catch (error) {
         if (!(error instanceof EchoNovaError)) throw error;
@@ -285,26 +311,31 @@ class Transcriber {
     }
   }
 
-  async #open(afterAbnormal: boolean): Promise<SttSession> {
+  /** End the segment now (segment stream only). */
+  async #cut(): Promise<void> {
+    (this.#plan as SegmentPlan).cut(await (this.#session as SttSession).endSegment());
+  }
+
+  async #open(afterAbnormal: boolean): Promise<AnySession> {
     this.#checkStopping();
-    const session = new SttSession(
-      this.#options,
-      {
-        sampleRate: this.#sampleRate,
-        language: this.#language,
-        terminology: this.#terminology,
-        encoding: this.#encoding,
-        waitForSlot: this.#waitForSlot,
-      },
-      { limiter: this.#limiter },
-    );
+    const init = {
+      sampleRate: this.#sampleRate,
+      language: this.#language,
+      encoding: this.#encoding,
+      waitForSlot: this.#waitForSlot,
+    };
+    const internals = { limiter: this.#limiter };
+    const session: AnySession =
+      this.#partials === null
+        ? new SttSession(this.#options, { ...init, terminology: this.#terminology }, internals)
+        : new SttLiveSession(this.#options, init, internals);
     await session._start({ afterAbnormal, signal: this.#abort.signal });
     this.#plan.newSession();
     this.#forwarder = this.#forward(session);
     return session;
   }
 
-  async #forward(session: SttSession): Promise<void> {
+  async #forward(session: AnySession): Promise<void> {
     try {
       for await (const event of session) {
         const forwarded = this.#forwardEvent(event);
@@ -317,14 +348,17 @@ class Transcriber {
     }
   }
 
-  #forwardEvent(event: SttEvent): TranscribeEvent | null {
+  #forwardEvent(event: SttEvent | LiveSttEvent): TranscribeLiveEvent | null {
     switch (event.type) {
+      case 'transcript.partial':
+        (this.#plan as LivePlan).partial(event);
+        return this.#partials ? event : null;
       case 'transcript':
         this.#plan.result();
         this.#failures = 0;
         return Object.freeze({ ...event, index: this.#index++ });
       case 'error':
-        if (event.code === 'upstream_error') this.#plan.result(); // this segment failed; the session goes on
+        if (event.code === 'upstream_error') this.#plan.failed(); // this segment failed; the session goes on
         return event;
       case 'session.saved':
       case 'unknown':
@@ -378,9 +412,10 @@ class Transcriber {
   }
 
   async #rollover(): Promise<void> {
-    const session = this.#session as SttSession;
+    const session = this.#session as AnySession;
     try {
-      if (this.#plan.uncutBytes > 0) this.#plan.cut(await session.endSegment());
+      // On the live stream stop() finishes the sentence in progress.
+      if (this.#partials === null && this.#plan.uncutBytes > 0) await this.#cut();
       await session.stop();
     } catch (error) {
       if (!(error instanceof EchoNovaError)) throw error;
@@ -388,6 +423,7 @@ class Transcriber {
       return;
     }
     await this.#endSession();
+    this.#plan.handedOver();
     const next = await this.#open(false);
     this.#session = next;
     this.#emit(reconnected('rollover', next.sessionId, 0));
@@ -395,13 +431,13 @@ class Transcriber {
 
   async #finish(): Promise<void> {
     for (;;) {
-      const session = this.#session as SttSession;
+      const session = this.#session as AnySession;
       try {
         const summary = await session.stop();
         if (summary.reason === 'max_duration' && this.#plan.uncutBytes > 0) {
           await this.#joinForwarder(); // every result of this session has been counted
           if (!this.#plan.tailAnswered) {
-            // the session hit its time limit while stopping and the last segment got no result: resend it
+            // the session hit its time limit while stopping and the last segment (or sentence) got no result: resend it
             throw new SessionEndedError('the Speech to Text session ended (max_duration) before its last segment');
           }
         }
@@ -450,5 +486,21 @@ export function transcribeStream(
   source: AudioSource,
   init: TranscribeStreamOptions,
 ): AsyncGenerator<TranscribeEvent, void, undefined> {
-  return new Transcriber(resolveStreamOptions(options), source, init).run();
+  return new Transcriber(resolveStreamOptions(options), source, init, null).run() as AsyncGenerator<TranscribeEvent, void, undefined>;
+}
+
+/**
+ * Transcribe `source` (PCM16LE mono chunks, or a whole buffer) over the live
+ * stream: the server ends each sentence when the speaker pauses. Yields
+ * `PartialTranscript` while a sentence is spoken (unless `partials: false`), then
+ * its `Transcript`, plus `StreamErrorEvent`, `SessionSaved`, `Reconnected` and
+ * `AudioDropped`. Arguments are checked now; nothing connects until iteration starts.
+ */
+export function transcribeLive(
+  options: StreamOptions | ResolvedStreamOptions,
+  source: AudioSource,
+  init: TranscribeLiveOptions,
+): AsyncGenerator<TranscribeLiveEvent, void, undefined> {
+  checkLiveInit(init);
+  return new Transcriber(resolveStreamOptions(options), source, init, init.partials ?? true).run();
 }
