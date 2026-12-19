@@ -38,6 +38,8 @@ export interface RuleMatchData {
   message_prefix?: string;
   message_suffix?: string;
   message_contains?: string;
+  /** The envelope's `errorCode`, compared exactly (rules version 3). */
+  error_code?: string;
   json?: boolean;
   retry_after?: boolean;
 }
@@ -116,6 +118,8 @@ export interface MatchInput {
   isJson: boolean;
   message: string | null;
   hasRetryAfter: boolean;
+  /** The envelope's `errorCode`, when the body is the envelope and has one. */
+  errorCode?: string | null;
 }
 
 export class Rule {
@@ -130,6 +134,7 @@ export class Rule {
   readonly messagePrefix: string | null;
   readonly messageSuffix: string | null;
   readonly messageContains: string | null;
+  readonly errorCode: string | null;
   readonly json: boolean | null;
   readonly retryAfter: boolean | null;
   readonly blocksBucket: boolean;
@@ -149,6 +154,7 @@ export class Rule {
     this.messagePrefix = match.message_prefix ?? null;
     this.messageSuffix = match.message_suffix ?? null;
     this.messageContains = match.message_contains ?? null;
+    this.errorCode = match.error_code ?? null;
     this.json = match.json ?? null;
     this.retryAfter = match.retry_after ?? null;
     this.blocksBucket = Boolean(data.blocks_bucket);
@@ -160,6 +166,7 @@ export class Rule {
     if (this.statusRange !== null && !(this.statusRange[0] <= status && status <= this.statusRange[1])) return false;
     if (this.json !== null && this.json !== input.isJson) return false;
     if (this.retryAfter !== null && this.retryAfter !== input.hasRetryAfter) return false;
+    if (this.errorCode !== null && this.errorCode !== (input.errorCode ?? null)) return false;
     const text = input.message === null ? null : strip(input.message);
     const checks: Array<[string | null, (t: string, v: string) => boolean]> = [
       [this.messageEquals, (t, v) => t === v],

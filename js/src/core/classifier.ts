@@ -29,6 +29,7 @@ export function classifyResponse(
     isJson: parsed.isJson,
     message: parsed.isJson ? parsed.errorMessage : null,
     hasRetryAfter: retryAfter !== null,
+    errorCode: parsed.isJson ? parsed.errorCode : null,
   });
   return { rule, retryAfter };
 }

@@ -6,6 +6,8 @@ Date: 2026-11-09
 
 Accepted. Amended by [ADR 0014](0014-idempotency-keys-and-long-sync-calls.md): operations that accept an `Idempotency-Key` send one and use the `POST_IDEMPOTENT` retry column.
 
+Amended 2026-12-19 (see [ADR 0005](0005-error-taxonomy.md)): a rule can also match the envelope's `errorCode` exactly (match key `error_code`, rules version 3). A `429` with `errorCode` `concurrency_limit` is a busy agent, never retried, even when it carries `Retry-After`.
+
 ## Context
 
 Most EchoNova POST requests are paid: they synthesize speech, transcribe audio or clean audio. The API has no idempotency key. If the response to a POST is lost, the client can't tell whether the work ran. Sending it again may run it, and charge for it, a second time.
@@ -37,7 +39,7 @@ A POST is retried automatically only when it **definitely did not run**: nothing
 The rules live in `spec/error-rules.json`, shared by every SDK, not in code:
 
 - `transport` rows cover the phases without a status.
-- `rules` are tried in order, and the first match wins. A rule can match on the status, a known error message (whole, or a known part of it), whether the body was the JSON envelope, and whether `Retry-After` was present.
+- `rules` are tried in order, and the first match wins. A rule can match on the status, a known error message (whole, or a known part of it), a known `errorCode` (exactly), whether the body was the JSON envelope, and whether `Retry-After` was present.
 - Each rule gives the error class, a retry flag per method (`GET`, `DELETE`, `POST`, and `WS` for the stream handshake), the delay type, and `may_have_executed` (`no`, `yes` or `unknown`).
 - Test vectors in the same file, and every error example in the published spec, must classify the same way in every SDK.
 
