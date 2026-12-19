@@ -55,6 +55,19 @@ describe('a POST without an Idempotency-Key that may have run is never sent agai
     expect(time.sleeps).toEqual([]);
   });
 
+  it('a busy agent is known by its errorCode, whatever the message', async () => {
+    const message = 'A new wording of the busy message.';
+    const reply = () => fail(429, message, { 'Retry-After': '30' }, { errorCode: 'concurrency_limit' });
+    const { client, requests, time } = makeClient(sequence(reply(), reply(), reply()), { maxRetries: 5 });
+    const error = (await caught(client.agents.sessions.start('agent-1'))) as errors.APIStatusError;
+    expect(error).toBeInstanceOf(errors.ConcurrencyLimitError);
+    expect(error.retryAfter).toBe(30);
+    expect(error.errorCode).toBe('concurrency_limit');
+    expect(error.errorMessage).toBe(message);
+    expect(requests).toHaveLength(1); // a retried start would open a second session
+    expect(time.sleeps).toEqual([]);
+  });
+
   it('nor after a 500 or an ingress timeout', async () => {
     for (const reply of [fail(500, 'Something went wrong'), new Response('upstream request timeout', { status: 504 })]) {
       const { client, requests } = makeClient(sequence(reply));

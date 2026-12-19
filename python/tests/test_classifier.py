@@ -43,7 +43,8 @@ def _response(vector: dict[str, Any]) -> tuple[dict[str, str], bytes]:
     if vector["retry_after"]:
         headers["Retry-After"] = "30"
     if vector["json"]:
-        body = envelope(vector["status"], vector["message"])
+        extra = {"errorCode": vector["error_code"]} if "error_code" in vector else {}
+        body = envelope(vector["status"], vector["message"], **extra)
     else:
         headers["Content-Type"] = "text/plain"
         body = b"upstream request timeout"

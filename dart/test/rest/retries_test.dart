@@ -77,6 +77,24 @@ void main() {
     expect(h.time.sleeps, isEmpty);
   });
 
+  test('a busy agent is known by its errorCode, whatever the message',
+      () async {
+    const message = 'A new wording of the busy message.';
+    final h = makeClient((_, __) => failure(429, message,
+        headers: {'retry-after': '30'},
+        extra: {'errorCode': 'concurrency_limit'}));
+    await expectLater(
+      h.client.agents.sessions.start('agent-1'),
+      throwsA(isA<ConcurrencyLimitException>()
+          .having(
+              (e) => e.retryAfter, 'retryAfter', const Duration(seconds: 30))
+          .having((e) => e.errorCode, 'errorCode', 'concurrency_limit')
+          .having((e) => e.errorMessage, 'errorMessage', message)),
+    );
+    expect(h.api.requests, hasLength(1)); // a retry would open a second session
+    expect(h.time.sleeps, isEmpty);
+  });
+
   test('an agent session start that failed to connect is retried', () async {
     final h = makeClient((_, index) => index == 0
         ? refused()

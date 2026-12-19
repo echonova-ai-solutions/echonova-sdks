@@ -149,7 +149,8 @@ final class RetryColumns {
 /// A rule that classifies an HTTP error status (REST or WebSocket handshake).
 ///
 /// Every condition that is set must hold. Message conditions compare the
-/// envelope's `errorMessage` after trimming whitespace.
+/// envelope's `errorMessage` after trimming whitespace; [errorCode] compares
+/// the envelope's `errorCode` exactly.
 final class ErrorRule {
   /// Creates a rule.
   const ErrorRule({
@@ -164,6 +165,7 @@ final class ErrorRule {
     this.messagePrefix,
     this.messageSuffix,
     this.messageContains,
+    this.errorCode,
     this.json,
     this.retryAfter,
     this.blocksBucket = false,
@@ -193,6 +195,7 @@ final class ErrorRule {
       messagePrefix: match['message_prefix'] as String?,
       messageSuffix: match['message_suffix'] as String?,
       messageContains: match['message_contains'] as String?,
+      errorCode: match['error_code'] as String?,
       json: match['json'] as bool?,
       retryAfter: match['retry_after'] as bool?,
       blocksBucket: json['blocks_bucket'] as bool? ?? false,
@@ -233,6 +236,9 @@ final class ErrorRule {
   /// The trimmed message must contain this.
   final String? messageContains;
 
+  /// The envelope's `errorCode` must equal this (rules version 3).
+  final String? errorCode;
+
   /// Whether the body must (true) or must not (false) be an EchoNova envelope.
   final bool? json;
 
@@ -251,6 +257,7 @@ final class ErrorRule {
     required bool isJson,
     required String? message,
     required bool hasRetryAfter,
+    String? errorCode,
   }) {
     final statuses = this.statuses;
     if (statuses != null && !statuses.contains(status)) return false;
@@ -260,6 +267,7 @@ final class ErrorRule {
     }
     if (json != null && json != isJson) return false;
     if (retryAfter != null && retryAfter != hasRetryAfter) return false;
+    if (this.errorCode != null && this.errorCode != errorCode) return false;
     final text = message?.trim();
     bool check(String? expected, bool Function(String text, String v) test) =>
         expected == null || (text != null && test(text, expected));
@@ -415,6 +423,7 @@ final class RuleSet {
     required bool isJson,
     required String? message,
     required bool hasRetryAfter,
+    String? errorCode,
   }) {
     for (final rule in rules) {
       if (rule.matches(
@@ -422,6 +431,7 @@ final class RuleSet {
         isJson: isJson,
         message: message,
         hasRetryAfter: hasRetryAfter,
+        errorCode: errorCode,
       )) {
         return rule;
       }

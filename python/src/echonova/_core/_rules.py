@@ -71,12 +71,21 @@ class Rule:
     message_prefix: str | None = None
     message_suffix: str | None = None
     message_contains: str | None = None
+    error_code: str | None = None  # the envelope's errorCode, compared exactly (rules version 3)
     json: bool | None = None
     retry_after: bool | None = None
     blocks_bucket: bool = False
     from_proxy: bool = False
 
-    def matches(self, status: int, *, is_json: bool, message: str | None, has_retry_after: bool) -> bool:
+    def matches(
+        self,
+        status: int,
+        *,
+        is_json: bool,
+        message: str | None,
+        has_retry_after: bool,
+        error_code: str | None = None,
+    ) -> bool:
         if self.statuses is not None and status not in self.statuses:
             return False
         if self.status_range is not None and not self.status_range[0] <= status <= self.status_range[1]:
@@ -84,6 +93,8 @@ class Rule:
         if self.json is not None and self.json != is_json:
             return False
         if self.retry_after is not None and self.retry_after != has_retry_after:
+            return False
+        if self.error_code is not None and self.error_code != error_code:
             return False
         text = message.strip() if message is not None else None
         checks = (
@@ -116,6 +127,7 @@ class Rule:
             message_prefix=match.get("message_prefix"),
             message_suffix=match.get("message_suffix"),
             message_contains=match.get("message_contains"),
+            error_code=match.get("error_code"),
             json=match.get("json"),
             retry_after=match.get("retry_after"),
             blocks_bucket=bool(data.get("blocks_bucket", False)),
@@ -152,9 +164,23 @@ class RuleSet:
     transport: dict[str, TransportRule]
     defaults: Defaults
 
-    def classify(self, status: int, *, is_json: bool, message: str | None, has_retry_after: bool) -> Rule:
+    def classify(
+        self,
+        status: int,
+        *,
+        is_json: bool,
+        message: str | None,
+        has_retry_after: bool,
+        error_code: str | None = None,
+    ) -> Rule:
         for rule in self.rules:
-            if rule.matches(status, is_json=is_json, message=message, has_retry_after=has_retry_after):
+            if rule.matches(
+                status,
+                is_json=is_json,
+                message=message,
+                has_retry_after=has_retry_after,
+                error_code=error_code,
+            ):
                 return rule
         raise LookupError(f"no error rule matches status {status}")  # the rules end with catch-alls
 

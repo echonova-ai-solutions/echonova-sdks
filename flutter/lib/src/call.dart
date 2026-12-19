@@ -259,12 +259,14 @@ class AgentCall {
   }
 
   void _onTranscriptStream(IncomingTextStream stream) {
-    // The agent publishes both sides of the call: the user's speech, as it transcribed it, comes
-    // from the agent too, naming the user's track. Anyone else in the room could name that track,
-    // so a transcript from any other participant is dropped, whoever it claims to be.
-    if (!_fromAgent(stream.senderIdentity)) return;
     final track = stream.attributes[transcribedTrackAttribute];
     final fromUser = track != null && _room.localTrackIds.contains(track);
+    // The agent publishes both sides of the call. Its own speech comes in its name; the user's
+    // speech comes in the user's name, naming the user's track. Anything else is dropped: another
+    // participant, or the user's name without one of the user's own tracks.
+    final fromAgent = _fromAgent(stream.senderIdentity);
+    final forUser = stream.senderIdentity == _room.localIdentity && fromUser;
+    if (!fromAgent && !forUser) return;
     final segmentId = stream.attributes[segmentIdAttribute] ?? stream.id;
     final isFinal = parseFinalFlag(
       stream.attributes[transcriptionFinalAttribute],

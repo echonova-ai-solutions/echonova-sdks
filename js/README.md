@@ -1,6 +1,6 @@
 # EchoNova JavaScript and TypeScript SDK
 
-Official JavaScript and TypeScript SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text, Sound Cleaning and agent sessions.
+Official JavaScript and TypeScript SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text and Sound Cleaning, plus agents (create and manage them, start live sessions) and website widget tickets.
 
 > **Status: early release.** Before `1.0.0`, a new version may still change the interface. The [changelog](https://github.com/echonova-ai-solutions/echonova-sdks/releases) lists what changed.
 
@@ -43,6 +43,8 @@ await client.download(speech.audioUrl, { to: 'speech.wav' });
 CommonJS works too: `const { EchoNova } = require('@echonova/ai');`.
 
 Create one client and reuse it: it keeps the rate-limit state that all calls share. `await client.close()` cancels calls still in flight and refuses new ones; `await using client = new EchoNova()` closes it at the end of the scope.
+
+The examples use `await using`, which needs TypeScript 5.2 or later, or Node.js 24 or later in plain JavaScript. On Node.js 22 without TypeScript, call `await client.close()` (or the stream's `close()`) in a `finally` block instead.
 
 ## Configuration
 
@@ -261,7 +263,61 @@ await client.agents.sessions.end(agentId, session.id); // ending one that alread
 
 The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. The SDK never logs it or copies it into an error, and `console.log(session)` in Node.js shows it as `[secret]`; `JSON.stringify(session)` keeps it. A chat session's first agent message is in `session.greeting`.
 
-`start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws an error with `mayHaveExecuted: true`. A busy agent throws `ConcurrencyLimitError` at once; `retryAfter` says when to try again.
+`start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws an error with `mayHaveExecuted: true`. A busy agent throws `ConcurrencyLimitError` at once. `retryAfter` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `null` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC.
+
+### Join the call from a browser
+
+The SDK runs on your server, because it holds the API key. Your server starts the session and hands only `wsUrl` and `token` to the page, which joins the room with LiveKit's official [`livekit-client`](https://www.npmjs.com/package/livekit-client) package (`npm install livekit-client`). [Live sessions with an agent](https://echonova.ai/docs/developers/live-sessions) has the details.
+
+<!-- snippet: skip (needs livekit-client, which the SDK doesn't depend on) -->
+```ts
+import { Room, RoomEvent, Track, type RpcInvocationData } from 'livekit-client';
+
+declare function getJoinInfo(): Promise<{ wsUrl: string; token: string }>; // your server's endpoint
+declare function showLine(who: 'user' | 'agent', text: string): void;
+
+const room = new Room();
+let micTrackSid: string | undefined;
+
+// The agent's voice.
+room.on(RoomEvent.TrackSubscribed, (track) => {
+  if (track.kind === Track.Kind.Audio) document.body.append(track.attach());
+});
+
+// Transcripts of both sides. A stream's text is complete when the stream ends.
+room.registerTextStreamHandler('lk.transcription', async (reader) => {
+  const track = reader.info.attributes?.['lk.transcribed_track_id'];
+  const text = await reader.readAll();
+  showLine(track !== undefined && track === micTrackSid ? 'user' : 'agent', text);
+});
+
+// Client tools.
+room.registerRpcMethod('echonova.client_tool', async (data: RpcInvocationData) => {
+  const call = JSON.parse(data.payload) as { call_id?: string; name: string; arguments?: Record<string, unknown> };
+  if (call.name === 'get_cart') return JSON.stringify({ items: 2 });
+  if (call.name === 'show_product') return ''; // an event tool: show it, answer with ''
+  throw new Error(`This page has no tool ${call.name}`);
+});
+
+const { wsUrl, token } = await getJoinInfo();
+await room.connect(wsUrl, token);
+// An agent track that was already in the room when you joined isn't announced again.
+room.remoteParticipants.forEach((participant) =>
+  participant.audioTrackPublications.forEach((publication) => {
+    if (publication.track) document.body.append(publication.track.attach());
+  }),
+);
+micTrackSid = (await room.localParticipant.setMicrophoneEnabled(true))?.trackSid;
+
+await room.localParticipant.sendText('Where is my order?', { topic: 'lk.chat' }); // typed text, in a voice call too
+await room.disconnect(); // hang up; end the session from your server as above
+```
+
+- **Transcripts.** Both sides arrive as text streams on `lk.transcription`. The `lk.transcribed_track_id` attribute names the audio track the text is for: your microphone track's SID means the user, any other track the agent.
+- **Typed text.** Send it on `lk.chat`, in a voice call too.
+- **Client tools.** The agent calls the RPC method `echonova.client_tool`. Its payload is JSON with the tool's `name`, its `arguments` and the call's `call_id` (the first format's `parameters` and `tool_call_id` may come too, as described on [Client tools](https://echonova.ai/docs/developers/client-tools)). As the [Flutter package](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/flutter/README.md#client-tools) does, return the answer itself as text: a string as is, any other value as JSON text. Check `data.callerIdentity` is the agent before you act on a call.
+- **Event tools.** A tool with `expectsResponse` false can come through `echonova.client_tool` too, or as a `tool_called` event on `echonova.events`. Answer the call with an empty string as soon as you have acted on it.
+- **The deadline.** `data.responseTimeout` is shorter than the tool's `timeoutSeconds`, because LiveKit keeps about 7 seconds of it for the round trip. Answer within it.
 
 Widget tickets for one visitor: `await client.widgets.createTicket(publicId, { user: { id, name }, channel: 'chat', ttlSeconds: 300 })`.
 
@@ -289,6 +345,7 @@ Workspace tools, the workflow (with `ConflictError` when someone saved it after 
 
 ## Jobs, pages and downloads
 
+- A job's ID is `jobId` on what `generate()`, `transcribe()` and `jobs.create()` return (they have no `id`), and `id` on a job from `jobs.get()`, `jobs.wait()`, `jobs.list()` or `soundCleaning.clean()`.
 - `get`, `wait`, `delete`, `download` and `export` accept a job ID or any job object.
 - `jobs.list({ offset, limit })` gives a `Page` with `items`, `total`, `hasNextPage()` and `nextPage()`. `for await (const job of client.textToSpeech.jobs.list({ limit: 100 }))` walks every page and skips jobs it has already returned (a new job shifts later pages by one).
 - `jobs.wait(job, { pollInterval, timeoutMs, raiseOnFailure, signal })` throws `JobFailedError` for a failed job and `JobWaitTimeoutError` when it gives up; calling it again is safe. All `wait()` calls on one client share a budget of 80 polls a minute per endpoint.

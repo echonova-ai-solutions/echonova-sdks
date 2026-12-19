@@ -26,6 +26,7 @@ Map<String, Object?> describe(RuleSet rules) => {
             'prefix': r.messagePrefix,
             'suffix': r.messageSuffix,
             'contains': r.messageContains,
+            'errorCode': r.errorCode,
             'json': r.json,
             'retryAfter': r.retryAfter,
             'blocksBucket': r.blocksBucket,
@@ -154,8 +155,8 @@ void main() {
     expect(malformed.forMethod('POST'), RetryFlag.no);
   });
 
-  test('version 2 has the idempotency rules before invalid_request', () {
-    expect(errorRules.version, 2);
+  test('version 3 has the idempotency rules before invalid_request', () {
+    expect(errorRules.version, 3);
     final ids = errorRules.rules.map((r) => r.id).toList();
     for (final id in [
       'idempotency_key_reused',

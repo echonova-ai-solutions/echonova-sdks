@@ -83,8 +83,13 @@ export function ok(data: unknown, headers: Record<string, string> = {}, requestI
   });
 }
 
-export function fail(status: number, message: string | null, headers: Record<string, string> = {}): Response {
-  const body = JSON.stringify({ data: null, success: false, statusCode: status, errorMessage: message });
+export function fail(
+  status: number,
+  message: string | null,
+  headers: Record<string, string> = {},
+  extra: Record<string, unknown> = {},
+): Response {
+  const body = JSON.stringify({ data: null, success: false, statusCode: status, errorMessage: message, ...extra });
   return new Response(body, { status, headers: { 'Content-Type': 'application/json', 'X-Request-Id': 'req-err', ...headers } });
 }
 

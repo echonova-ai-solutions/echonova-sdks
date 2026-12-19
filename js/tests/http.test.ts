@@ -53,8 +53,8 @@ function setup(replies: Reply[], options: { maxRetries?: number; preflight?: boo
 const json = (status: number, body: Uint8Array | string, headers: Record<string, string> = {}) =>
   new Response(body as BodyInit, { status, headers: { 'Content-Type': 'application/json', ...headers } });
 const ok = (data: unknown, headers: Record<string, string> = {}) => json(200, success(data), headers);
-const fail = (status: number, message: string | null, headers: Record<string, string> = {}) =>
-  json(status, envelope(status, message), headers);
+const fail = (status: number, message: string | null, headers: Record<string, string> = {}, extra: Record<string, unknown> = {}) =>
+  json(status, envelope(status, message, extra), headers);
 
 const GET: RequestSpec = { method: 'GET', path: '/v1/text-to-speech/jobs/abc', bucket: 'tts.jobs.get' };
 const POST: RequestSpec = { method: 'POST', path: '/v1/text-to-speech/sync', bucket: 'tts.generate', json: { text: 'hi' } };
@@ -214,7 +214,9 @@ describe('retries', () => {
 });
 
 describe('the safety invariant, end to end', () => {
-  const vectors = loadSpec<{ vectors: Array<{ status: number; json: boolean; retry_after: boolean; message: string | null; expect_rule: string }> }>(
+  const vectors = loadSpec<{
+    vectors: Array<{ status: number; json: boolean; retry_after: boolean; message: string | null; error_code?: string; expect_rule: string }>;
+  }>(
     'error-rules.json',
   ).vectors;
   const rules = loadRules();
@@ -223,7 +225,8 @@ describe('the safety invariant, end to end', () => {
     const rule = rules.rules.find((r) => r.id === id)!;
     const reply = () => {
       const headers: Record<string, string> = v.retry_after ? { 'Retry-After': '1' } : {};
-      return v.json ? fail(v.status, v.message, headers) : new Response('proxy error', { status: v.status, headers });
+      const extra = v.error_code === undefined ? {} : { errorCode: v.error_code };
+      return v.json ? fail(v.status, v.message, headers, extra) : new Response('proxy error', { status: v.status, headers });
     };
     const { transport, sent } = setup([reply(), reply(), reply(), reply()], { maxRetries: 3 });
     await transport.request(POST).catch(() => undefined);

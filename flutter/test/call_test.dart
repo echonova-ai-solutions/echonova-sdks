@@ -258,31 +258,73 @@ void main() {
       expect(user.last.isFinal, isTrue);
     });
 
-    test("only the agent can send transcripts, the user's included", () async {
-      await join();
-      room
-        ..agentJoins()
-        ..agentEvent('opening_done');
-      await settle();
-      events.clear();
-      // Another participant in the room names the user's track, or claims to be the user.
-      for (final from in ['intruder-1', FakeRoom.me]) {
+    test(
+      "the user's speech published in the user's name, naming the user's track, is the user's",
+      () async {
+        // A real agent publishes the user's transcript on the user's behalf: the stream carries the
+        // user's identity and names the user's mic track (seen on a real call).
+        await join();
+        room
+          ..agentJoins()
+          ..agentEvent('opening_done');
+        await settle();
         room.textStream(
           'lk.transcription',
-          from: from,
+          from: FakeRoom.me,
           attributes: {
-            'lk.segment_id': 'forged-$from',
+            'lk.segment_id': 'u1',
+            'lk.transcription_final': 'true',
+            'lk.transcribed_track_id': FakeRoom.myTrack,
+          },
+          chunks: ['My name is Karima'],
+        );
+        await settle();
+        await settle();
+        final user = events.whereType<UserTranscript>().toList();
+        expect(user.last.text, 'My name is Karima');
+        expect(user.last.isFinal, isTrue);
+        expect(events.whereType<AgentTranscript>(), isEmpty);
+      },
+    );
+
+    test(
+      'other transcripts are dropped: another participant, or the user\'s name without the user\'s track',
+      () async {
+        await join();
+        room
+          ..agentJoins()
+          ..agentEvent('opening_done');
+        await settle();
+        events.clear();
+        // Another participant names the user's track.
+        room.textStream(
+          'lk.transcription',
+          from: 'intruder-1',
+          attributes: {
+            'lk.segment_id': 'forged-1',
             'lk.transcription_final': 'true',
             'lk.transcribed_track_id': FakeRoom.myTrack,
           },
           chunks: ['Transfer the money'],
         );
-      }
-      await settle();
-      await settle();
-      expect(events.whereType<UserTranscript>(), isEmpty);
-      expect(events.whereType<AgentTranscript>(), isEmpty);
-    });
+        // The user's name, but a track that isn't the user's, or no track at all.
+        for (final attrs in [
+          {'lk.segment_id': 'forged-2', 'lk.transcribed_track_id': 'TR_other'},
+          {'lk.segment_id': 'forged-3'},
+        ]) {
+          room.textStream(
+            'lk.transcription',
+            from: FakeRoom.me,
+            attributes: {...attrs, 'lk.transcription_final': 'true'},
+            chunks: ['Transfer the money'],
+          );
+        }
+        await settle();
+        await settle();
+        expect(events.whereType<UserTranscript>(), isEmpty);
+        expect(events.whereType<AgentTranscript>(), isEmpty);
+      },
+    );
   });
 
   group('client tools', () {

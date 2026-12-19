@@ -32,6 +32,7 @@ def classify_response(
         is_json=parsed.is_json,
         message=parsed.error_message if parsed.is_json else None,
         has_retry_after=retry_after is not None,
+        error_code=parsed.error_code if parsed.is_json else None,
     )
     return rule, retry_after
 

@@ -136,6 +136,20 @@ def test_a_busy_agent_is_reported_at_once_with_its_retry_after() -> None:
     assert time.sleeps == []
 
 
+def test_a_busy_agent_is_known_by_its_error_code_whatever_the_message() -> None:
+    time = FakeTime()
+    message = "A new wording of the busy message."
+    replies = [fail(429, message, headers={"Retry-After": "30"}, errorCode="concurrency_limit") for _ in range(3)]
+    recorder = sequence(*replies)
+    with pytest.raises(ConcurrencyLimitError) as info:
+        start(make_client(recorder, time=time))
+    assert len(recorder.requests) == 1  # a retried start would open a second session
+    assert info.value.retry_after == 30
+    assert info.value.error_code == "concurrency_limit"
+    assert info.value.error_message == message
+    assert time.sleeps == []
+
+
 def test_get_says_what_the_session_started_with_and_why_it_ended() -> None:
     detail = {**SESSION, "status": "ended", "language": "ar", "variables": {"name": "Sara"}, "endReason": "no_join"}
     session = make_client(sequence(ok(detail))).agents.sessions.get(AGENT_ID, SESSION_ID)

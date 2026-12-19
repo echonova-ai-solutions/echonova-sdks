@@ -8,6 +8,8 @@ interface Vector {
   json: boolean;
   retry_after: boolean;
   message: string | null;
+  /** Sent as the envelope's `errorCode` when present. */
+  error_code?: string;
   expect_rule: string;
   expect_error: string;
 }
@@ -49,7 +51,8 @@ const FAMILY: Record<number, Array<abstract new (...args: never[]) => unknown>> 
 function response(vector: Vector): [Record<string, string>, Uint8Array] {
   const headers: Record<string, string> = { 'X-Request-Id': 'req-123', 'Content-Type': 'application/json' };
   if (vector.retry_after) headers['Retry-After'] = '30';
-  if (vector.json) return [headers, envelope(vector.status, vector.message)];
+  const extra = vector.error_code === undefined ? {} : { errorCode: vector.error_code };
+  if (vector.json) return [headers, envelope(vector.status, vector.message, extra)];
   headers['Content-Type'] = 'text/plain';
   return [headers, new TextEncoder().encode('upstream request timeout')];
 }

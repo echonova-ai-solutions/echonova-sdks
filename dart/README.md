@@ -1,6 +1,6 @@
 # EchoNova Dart and Flutter SDK
 
-Official Dart and Flutter SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text and Sound Cleaning, plus website widget tickets and agent sessions.
+Official Dart and Flutter SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text and Sound Cleaning, plus agents (create and manage them, start live sessions) and website widget tickets.
 
 > **Status: early release.** Before `1.0.0`, a new version may still change the interface. See the [changelog](https://pub.dev/packages/echonova_ai/changelog).
 
@@ -11,7 +11,11 @@ Official Dart and Flutter SDK for the [EchoNova API](https://echonova.ai/docs/de
 
 ## Install
 
-Until the package is on pub.dev, depend on a checkout of this repository:
+```bash
+dart pub add echonova_ai     # or: flutter pub add echonova_ai
+```
+
+To use a change that isn't in a published version yet, depend on a checkout of this repository instead:
 
 ```yaml
 dependencies:
@@ -19,7 +23,7 @@ dependencies:
     path: ../echonova-sdks/dart # where you cloned the repository
 ```
 
-Then `dart pub get` (or `flutter pub get`). Once it is published: `dart pub add echonova_ai`.
+Then `dart pub get` (or `flutter pub get`).
 
 Requires Dart 3.5 or later (Flutter 3.24 or later).
 
@@ -238,7 +242,7 @@ final status = (await client.agents.sessions.get(agentId, session.id)).status;
 await client.agents.sessions.end(agentId, session.id);
 ```
 
-The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `toString()`, and a response that carries it is never copied into an exception. `start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws with `mayHaveExecuted == true`. A busy agent throws `ConcurrencyLimitException` at once; `retryAfter` says when to try again.
+The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `toString()`, and a response that carries it is never copied into an exception. `start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws with `mayHaveExecuted == true`. A busy agent throws `ConcurrencyLimitException` at once. `retryAfter` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `null` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC.
 
 ## Manage agents
 
@@ -271,6 +275,7 @@ Workspace tools, the workflow (with `ConflictException` when someone saved it af
 
 ## Jobs, pages and downloads
 
+- A job's ID is `jobId` on what `generate`, `transcribe` and `jobs.create` return (`TtsResult`, `SttResult`, `JobInitiated`), and `id` on a job from `jobs.get`, `jobs.wait`, `jobs.list` or `soundCleaning.clean` (`TtsJob`, `SttJob`, `CleanJob`).
 - `jobs.list(offset:, limit:)` returns a `Page` with `items`, `total`, `hasNextPage` and `nextPage()`.
 - `jobs.listAll(limit:)` is a `Stream` of every job. It fetches pages as you read and skips jobs it already returned (a new job shifts later pages by one).
 - `jobs.wait(jobId, pollInterval:, timeout:, raiseOnFailure:)` throws `JobFailedException` for a failed job and `JobWaitTimeoutException` when it gives up; calling it again is safe. Unknown statuses count as not finished. All `wait` calls on one client share a budget of 80 polls a minute per endpoint.
