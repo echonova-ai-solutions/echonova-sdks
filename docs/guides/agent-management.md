@@ -348,6 +348,12 @@ A workflow has a draft and a published version. Calls run the published version,
 - `discard()` sets the draft back to the published version; with nothing published, the workflow is removed. `remove()` removes the draft, the published version and their history.
 - **The conflict error.** If someone saved the workflow after you read it, `save_draft()` and `publish()` raise `ConflictError` (Dart `ConflictException`): "The workflow was changed elsewhere, reload and try again". Nothing is saved. It is never retried, and an `except InvalidRequestError` still catches it. Read the workflow again, apply your change to the new revision and save again.
 
+**The document.** `workflow.nodes` holds the steps and `workflow.edges` the connections between them, each keyed by its own ID; `dynamic_variables` holds the workflow's variables. The steps and the conditions a connection can have are described on [Workflows](https://echonova.ai/docs/agents/workflows): a start step, agent steps, saying a line, tool calls, client tools, setting variables and ending the call.
+
+- The empty document in the API reference (`{"workflow": {"nodes": {}, "edges": {}}, "dynamic_variables": {}}`) can be saved but not published: `publish()` answers `published` false with an `error` finding, "A workflow needs exactly one start step".
+- The examples below save and publish the smallest workflow that publishes: a start step with one connection, taken every time, to an agent step that adds to the agent's instructions.
+- The API reference doesn't list the JSON of each kind of step and condition. To build a larger workflow, make it in the dashboard's workflow editor and read it with `workflow.get()`: the document comes back in the same form, ready to change and save.
+
 **Python**
 
 ```python
@@ -356,9 +362,29 @@ from echonova import ConflictError, EchoNova
 client = EchoNova()
 agent_id = "agt_..."
 
+# A start step and one agent step, joined by a connection taken every time.
+document = {
+    "workflow": {
+        "nodes": {
+            "start": {"type": "start", "edge_order": ["start_to_greet"]},
+            "greet": {
+                "type": "override_agent",
+                "label": "Greet",
+                "prompt_mode": "append",
+                "additional_prompt": "Greet the caller and ask how you can help.",
+                "tools": {"inherit": True},
+                "edge_order": [],
+            },
+        },
+        "edges": {
+            "start_to_greet": {"source": "start", "target": "greet", "forward_condition": {"type": "unconditional"}},
+        },
+    },
+    "dynamic_variables": {},
+}
+
+# Read it first for its revision. To change the saved draft instead, edit workflow.document.
 workflow = client.agents.workflow.get(agent_id)
-document = dict(workflow.document or {})
-# Change the document here: its workflow.nodes, workflow.edges and dynamic_variables.
 
 try:
     draft = client.agents.workflow.save_draft(agent_id, document, revision=workflow.revision or 0)
@@ -380,9 +406,29 @@ import EchoNova, { ConflictError } from '@echonova/ai';
 const client = new EchoNova();
 const agentId = 'agt_...';
 
+// A start step and one agent step, joined by a connection taken every time.
+const document = {
+  workflow: {
+    nodes: {
+      start: { type: 'start', edge_order: ['start_to_greet'] },
+      greet: {
+        type: 'override_agent',
+        label: 'Greet',
+        prompt_mode: 'append',
+        additional_prompt: 'Greet the caller and ask how you can help.',
+        tools: { inherit: true },
+        edge_order: [],
+      },
+    },
+    edges: {
+      start_to_greet: { source: 'start', target: 'greet', forward_condition: { type: 'unconditional' } },
+    },
+  },
+  dynamic_variables: {},
+};
+
+// Read it first for its revision. To change the saved draft instead, edit workflow.document.
 const workflow = await client.agents.workflow.get(agentId);
-const document = { ...(workflow.document ?? {}) };
-// Change the document here: its workflow.nodes, workflow.edges and dynamic_variables.
 
 try {
   const draft = await client.agents.workflow.saveDraft(agentId, document, { revision: workflow.revision });
@@ -403,10 +449,37 @@ import 'package:echonova_ai/echonova_ai.dart';
 final client = EchoNova();
 const agentId = 'agt_...';
 
+// A start step and one agent step, joined by a connection taken every time.
+final document = <String, Object?>{
+  'workflow': {
+    'nodes': {
+      'start': {
+        'type': 'start',
+        'edge_order': ['start_to_greet'],
+      },
+      'greet': {
+        'type': 'override_agent',
+        'label': 'Greet',
+        'prompt_mode': 'append',
+        'additional_prompt': 'Greet the caller and ask how you can help.',
+        'tools': {'inherit': true},
+        'edge_order': <String>[],
+      },
+    },
+    'edges': {
+      'start_to_greet': {
+        'source': 'start',
+        'target': 'greet',
+        'forward_condition': {'type': 'unconditional'},
+      },
+    },
+  },
+  'dynamic_variables': <String, Object?>{},
+};
+
+// Read it first for its revision. To change the saved draft instead, edit
+// workflow.document.
 final workflow = await client.agents.workflow.get(agentId);
-final document = {...?workflow.document};
-// Change the document here: its workflow.nodes, workflow.edges and
-// dynamic_variables.
 
 try {
   final draft = await client.agents.workflow
@@ -435,6 +508,8 @@ client.close();
 **Greeting presets** are saved opening lines, one text per language, each with its own key.
 
 - `agents.greeting_presets.put(agent_id, key, texts=...)` creates or replaces one. `{{ variables }}` in the texts are filled at the start of the call. `is_default` uses it when a start names no opening; a new default clears the old one.
+- In what `list()` and `put()` return, the default preset has `is_default` true. On the others the field can be missing, which reads as `None` (`undefined` in TypeScript, `null` in Dart), so test for true rather than comparing with false.
+- Each text's language must be one the agent has a voice in. A text for any other language is refused with `InvalidRequestError` ("the agent has no en voice"). The examples below write Arabic and English, so their agent needs a voice in each.
 - `remove(agent_id, key)` removes it. A later start that names it fails with `preset_not_found`.
 
 **Variables.** `agents.variables.usage()` lists each declared variable with the places that use it. `agents.variables.rename(agent_id, name, to=...)` rewrites every `{{ name }}` in the agent's instructions, openings, client tools and workflow draft. Workspace tools are shared, so a rename doesn't change them: `usage()` names the ones that use the variable.

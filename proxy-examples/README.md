@@ -168,7 +168,7 @@ If you upgrade a proxy built from an earlier version of these examples:
 | Variable | Default | Meaning |
 |---|---|---|
 | `ECHONOVA_API_KEY` | required | Your API key. Keep it in a secrets manager or your platform's secret store. |
-| `ECHONOVA_UPSTREAM_URL` | `https://api.echonova.ai` | The API host, without a path. |
+| `ECHONOVA_UPSTREAM_URL` | `https://api.echonova.ai` | The API host, without a path. The proxy doesn't read the SDKs' `ECHONOVA_BASE_URL`: set this one to reach another environment, or the key goes to `https://api.echonova.ai`. |
 | `PROXY_PREFIX` | `/echonova` | Path the proxy is mounted under. Apps use `https://<your host><prefix>` as their base URL. |
 | `PROXY_ALLOWED_ORIGINS` | none | Comma-separated web origins allowed to call the proxy from a browser, e.g. `https://app.example.com`. Include the proxy's own origin if your web app is served from it. |
 | `PROXY_DEMO_TOKEN` | none | Demo auth only. Without it (and without your own `authenticate` hook) the proxy refuses to start. |
