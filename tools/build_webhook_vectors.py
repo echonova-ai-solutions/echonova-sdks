@@ -222,6 +222,16 @@ def main() -> None:
         # The event name in the body is signed: when it is there, it must be the event the delivery is sent as.
         vector("tts job.completed with its type in the body", "job.completed", {"type": "job.completed", **TTS_DONE},
                expect_type="JobCompleted"),
+        # The transcript of a file without speech is empty.
+        vector("stt job.completed of a silent file", "job.completed",
+               {"type": "job.completed", **STT_DONE, "transcription": ""}, expect_type="JobCompleted"),
+        vector("stt job.completed with its type but no transcription", "job.completed",
+               {"type": "job.completed", **{k: v for k, v in STT_DONE.items() if k != "transcription"}},
+               expect_type="JobCompleted"),
+        vector("stt job.completed of a silent file without a type", "job.completed",
+               {**STT_DONE, "transcription": ""}, expect_type="JobCompleted"),
+        vector("stt job.completed without a transcription or a type", "job.completed",
+               {k: v for k, v in STT_DONE.items() if k != "transcription"}, expect="invalid", reason="payload"),
         vector("job.failed with its type in the body", "job.failed", {"type": "job.failed", **FAILED},
                expect_type="JobFailed"),
         vector("clean job.completed with its type in the body", "job.completed", CLEAN_DONE,

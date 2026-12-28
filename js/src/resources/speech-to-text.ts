@@ -27,7 +27,7 @@ import type {
   TranscribeLiveOptions,
   TranscribeStreamOptions,
 } from '../streaming/index.js';
-import { APIResource, jobIdOf, model, parseDelete, type ClientContext, type JobRef, type SyncJob } from './resource.js';
+import { APIResource, jobIdOf, model, tokenModel, parseDelete, type ClientContext, type JobRef, type SyncJob } from './resource.js';
 
 /** Multipart fields. Their names are snake_case, and `terminology` travels as a JSON string. A field left out is not sent. */
 function fields(p: TranscribeParams): Array<[string, string]> {
@@ -205,6 +205,6 @@ export class SpeechToText extends APIResource {
    * it from your server. It works once, within 60 seconds: get a new one for every connection.
    */
   createStreamToken(options?: RequestOptions): APIPromise<StreamToken> {
-    return this._request(OPS.sttCreateStreamToken, { parse: model<StreamToken>('StreamToken', ['token']) }, options);
+    return this._request(OPS.sttCreateStreamToken, { parse: tokenModel<StreamToken>('StreamToken', ['token']) }, options);
   }
 }

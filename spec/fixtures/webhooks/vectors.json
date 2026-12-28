@@ -734,6 +734,77 @@
       "expect_webhook_id": "6b0400000000000000000001"
     },
     {
+      "name": "stt job.completed of a silent file",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,FuDCfk6opjVjC9T1IegT8UdpmmPVhvp3hK3TRUosn4w="
+      },
+      "body": "{\"type\":\"job.completed\",\"jobId\":\"000000000000000000000002\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"durationSeconds\":12.5,\"transcription\":\"\",\"terminology\":{\"raw\":\"hello from the kyc team\",\"corrected\":\"hello from the KYC team\",\"edits\":[],\"nearMisses\":[],\"warnings\":[],\"mapperStatus\":\"applied\",\"mapperVersion\":\"1\"}}",
+      "expect": "valid",
+      "expect_type": "JobCompleted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "stt job.completed with its type but no transcription",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,c35eMYfmOGd/UInyrrTArhZGw/dRXzNDTFOnzudJzJA="
+      },
+      "body": "{\"type\":\"job.completed\",\"jobId\":\"000000000000000000000002\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"durationSeconds\":12.5,\"terminology\":{\"raw\":\"hello from the kyc team\",\"corrected\":\"hello from the KYC team\",\"edits\":[],\"nearMisses\":[],\"warnings\":[],\"mapperStatus\":\"applied\",\"mapperVersion\":\"1\"}}",
+      "expect": "valid",
+      "expect_type": "JobCompleted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "stt job.completed of a silent file without a type",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,s10VKAoBwXT220m6RoY+dJXtOgIhNPU33z6Gi43mgO8="
+      },
+      "body": "{\"jobId\":\"000000000000000000000002\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"durationSeconds\":12.5,\"transcription\":\"\",\"terminology\":{\"raw\":\"hello from the kyc team\",\"corrected\":\"hello from the KYC team\",\"edits\":[],\"nearMisses\":[],\"warnings\":[],\"mapperStatus\":\"applied\",\"mapperVersion\":\"1\"}}",
+      "expect": "valid",
+      "expect_type": "JobCompleted",
+      "expect_webhook_id": "6b0400000000000000000001"
+    },
+    {
+      "name": "stt job.completed without a transcription or a type",
+      "secrets": [
+        "whsec_TEST0000000000000000000000000000000000000000"
+      ],
+      "now": 1762300800,
+      "tolerance_seconds": 300,
+      "headers": {
+        "X-Webhook-Event": "job.completed",
+        "webhook-id": "6b0400000000000000000001",
+        "webhook-timestamp": "1762300800",
+        "webhook-signature": "v1,cMwo5WuEQQMxugO12Q0fiYzoic9EOdAFA+3kyF0nPZI="
+      },
+      "body": "{\"jobId\":\"000000000000000000000002\",\"apiKeyId\":\"000000000000000000000a01\",\"service\":\"stt\",\"durationSeconds\":12.5,\"terminology\":{\"raw\":\"hello from the kyc team\",\"corrected\":\"hello from the KYC team\",\"edits\":[],\"nearMisses\":[],\"warnings\":[],\"mapperStatus\":\"applied\",\"mapperVersion\":\"1\"}}",
+      "expect": "invalid",
+      "reason": "payload"
+    },
+    {
       "name": "job.failed with its type in the body",
       "secrets": [
         "whsec_TEST0000000000000000000000000000000000000000"

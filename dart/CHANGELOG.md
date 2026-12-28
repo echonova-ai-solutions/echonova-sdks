@@ -8,6 +8,7 @@
 - `widgets.createTicket` takes `variables` and `firstMessage`.
 - `speechToText.createStreamToken` and `textToSpeech.createStreamToken` return a one-use `StreamToken`, so a browser can open a live stream without a proxy.
 - `verifyWebhook` parses `session.ended`, `session.transcript_ready` and `webhook.test`. **Breaking:** an exhaustive `switch` over `WebhookEvent` needs cases for them.
+- `verifyWebhook` accepts the `job.completed` of a file without speech, whose `transcription` is empty. It was refused before.
 - `AgentTranscriptReady.transcript`: the `session.transcript_ready` webhook carries the transcript when it is small enough (else `null`; fetch `transcriptUrl`).
 
 ## 0.1.0 (unreleased)

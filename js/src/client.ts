@@ -71,8 +71,8 @@ export interface ClientOptions {
   timeout?: number | undefined;
   /**
    * Retries for failures that are safe to retry. Default 2. A POST that may have run is
-   * retried only when it carries an `Idempotency-Key` (`generate`, `transcribe`, `clean`
-   * and both `jobs.create`).
+   * retried only when it carries an `Idempotency-Key`, such as `generate`, `jobs.create`
+   * and `agents.sessions.start`.
    */
   maxRetries?: number | undefined;
   /** Total milliseconds for one call, retries and rate-limit waits included. Default: none. */

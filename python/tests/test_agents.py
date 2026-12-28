@@ -150,10 +150,11 @@ def test_list_returns_the_open_sessions() -> None:
         make_client(sequence(*[ok({"items": []})] * 2)).agents.sessions.list(AGENT_ID)
 
 
-def test_a_busy_agent_is_known_by_its_error_code_whatever_the_message() -> None:
+@pytest.mark.parametrize("status", [429, 409])
+def test_a_busy_agent_is_known_by_its_error_code_whatever_the_message(status: int) -> None:
     time = FakeTime()
     message = "A new wording of the busy message."
-    replies = [fail(429, message, headers={"Retry-After": "30"}, errorCode="concurrency_limit") for _ in range(3)]
+    replies = [fail(status, message, headers={"Retry-After": "30"}, errorCode="concurrency_limit") for _ in range(3)]
     recorder = sequence(*replies)
     with pytest.raises(ConcurrencyLimitError) as info:
         start(make_client(recorder, time=time))

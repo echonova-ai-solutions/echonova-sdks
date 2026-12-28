@@ -11,7 +11,8 @@
 ///     print('$service job $jobId finished');
 ///   case JobFailed(:final jobId, :final error):
 ///     print('job $jobId failed: $error');
-///   case SpendingWarning() || SpendingExhausted() || UnknownWebhookEvent():
+///   case SpendingWarning() || SpendingExhausted() || AgentSessionEnded():
+///   case AgentTranscriptReady() || WebhookTest() || UnknownWebhookEvent():
 ///     break;
 /// }
 /// ```
@@ -618,16 +619,20 @@ WebhookEvent _parseEvent(
       final terminology = data['terminology'];
       final jobId = _requiredString(data, 'jobId');
       final service = _requiredString(data, 'service');
-      // The signature doesn't cover the event header, so a signed job.failed
-      // body could be replayed as job.completed. As SDK policy, a completed
-      // job must carry its result.
-      switch (service) {
-        case 'tts':
-          _requiredString(data, 'audioUrl');
-        case 'stt':
-          _requiredString(data, 'transcription');
+      if (!typed) {
+        // The signature doesn't cover the event header, so a signed job.failed
+        // body could be replayed as job.completed. As SDK policy, a completed
+        // job must carry its result.
+        if (service == 'tts') _requiredString(data, 'audioUrl');
+        // Empty for a silent file.
+        if (service == 'stt' && data['transcription'] is! String) {
+          throw WebhookVerificationException(
+            'webhook payload is missing transcription',
+            reason: WebhookFailure.payload,
+          );
+        }
+        _refusePresent(data, 'error'); // only job.failed has one
       }
-      if (!typed) _refusePresent(data, 'error'); // only job.failed has one
       return JobCompleted(
         jobId: jobId,
         apiKeyId: _string(data['apiKeyId']),

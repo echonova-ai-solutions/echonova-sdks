@@ -192,8 +192,8 @@ final class ClientToolParameter {
   }) : value = null;
 
   /// Creates an argument whose [value] is fixed: the model never chooses it.
-  /// It may use `{{ variable }}`. The agent doesn't send a fixed value to the
-  /// app.
+  /// It may use `{{ variable }}`. The app receives it with the other
+  /// arguments, so don't put anything private in it.
   const ClientToolParameter.fixed(
     this.name,
     String this.value, {

@@ -1,8 +1,8 @@
 // Handle errors, including a request whose response was lost.
 //
-// A POST that was fully sent may have run, and been charged, even when no
-// response arrived. The SDK never sends it again on its own; this shows how
-// to check before you do.
+// textToSpeech.generate sends an Idempotency-Key, so the SDK retries it safely
+// after a lost response or a server error. If it still fails, sending it again
+// with the same key returns the first result, without a second charge.
 //
 // Run:
 //
@@ -38,15 +38,12 @@ Future<void> main(List<String> args) async {
       case RateLimitException(:final retryAfter):
         stdout.writeln('still rate limited after retries; try again in '
             '${retryAfter?.inSeconds ?? '?'} s');
-      case APIConnectionException(mayHaveExecuted: false):
-        stdout.writeln('the request did not run; it is safe to send it again');
-      case APIConnectionException(:final sentAt):
-        // It may have run. Look for the job it would have made.
-        final candidates = sentAt == null
-            ? const <TtsJob>[]
-            : await client.textToSpeech.jobs.findCandidates(sentAt, text: text);
-        stdout.writeln('no response, but ${candidates.length} matching '
-            'job(s) exist; check them before sending it again');
+      case APIConnectionException(:final idempotencyKey):
+      case RequestInProgressException(:final idempotencyKey):
+        // Retried already. Sending it again with this key returns the first
+        // result, never a second charge.
+        stdout.writeln('no result yet; send it again later with '
+            'idempotencyKey: $idempotencyKey');
       case APIStatusException(
           :final statusCode,
           :final errorMessage,

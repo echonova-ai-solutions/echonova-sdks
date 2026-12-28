@@ -117,7 +117,7 @@ await client.textToSpeech.jobs.get(
 final fast = client.withOptions(timeout: const Duration(seconds: 10)); // shares connections and rate limits
 ```
 
-`textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
+`textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create`, `agents.sessions.start`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
 
 Default time limits per attempt (`package:http` has one deadline per request, so each is the connect, write and read limits added together):
 

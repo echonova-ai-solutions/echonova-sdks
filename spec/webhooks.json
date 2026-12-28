@@ -167,5 +167,5 @@
       ]
     }
   },
-  "unknown_events": "Parse as an UnknownEvent carrying the event name and raw payload; once the signature is valid, never raise for an unknown event name unless the body has a string type that differs from it. The gateway also sends agent.* events (agent.created, agent.updated, agent.archived, agent.build.completed, agent.build.failed, agent.test_run.finished), which the SDKs don't model yet."
+  "unknown_events": "Parse as an UnknownEvent carrying the event name and raw payload; once the signature is valid, never raise for an unknown event name unless the body has a string type that differs from it. The gateway also sends agent.* events (agent.created, agent.updated, agent.archived, agent.test_run.finished), which the SDKs don't model yet."
 }

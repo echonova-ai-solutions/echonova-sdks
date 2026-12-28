@@ -65,7 +65,7 @@ The examples use `await using`, which needs TypeScript 5.2 or later, or Node.js 
 | `maxResponseBytes` | 64 MiB | The largest successful response, or download into memory, the SDK reads. Past it: `ProtocolError`, connection closed. Downloads to a file are not capped. |
 | `downloadTimeout` | `600000` | Milliseconds one download may take, retries included. Past it: `APITimeoutError` (`kind: 'total'`), no file left. `null` for no limit. |
 
-Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create()`, `agents.create()`, `agents.duplicate()`, `tools.createWebhook()` and `tools.createOpenApi()` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
+Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create()`, `agents.sessions.start()`, `agents.create()`, `agents.duplicate()`, `tools.createWebhook()` and `tools.createOpenApi()` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
 
 ```ts
 import EchoNova from '@echonova/ai';

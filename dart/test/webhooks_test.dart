@@ -132,8 +132,8 @@ void main() {
       ),
       ('stt without transcription', {'jobId': 'j', 'service': 'stt'}),
       (
-        'stt with an empty transcription',
-        {'jobId': 'j', 'service': 'stt', 'transcription': ''}
+        'stt with a non-string transcription',
+        {'jobId': 'j', 'service': 'stt', 'transcription': 1}
       ),
       (
         'stt with a null transcription',

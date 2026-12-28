@@ -186,7 +186,7 @@ def _signed(event: str, body: dict[str, Any], *, timestamp: str | None = None) -
         {"service": "tts", "audioUrl": ""},
         {"service": "tts", "audioUrl": 7},
         {"service": "stt"},
-        {"service": "stt", "transcription": ""},
+        {"service": "stt", "transcription": 7},
         {"service": "stt", "transcription": None},
     ],
 )

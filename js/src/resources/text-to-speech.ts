@@ -15,6 +15,7 @@ import {
   itemsOf,
   jobIdOf,
   model,
+  tokenModel,
   parseDelete,
   type ClientContext,
   type JobRef,
@@ -172,6 +173,6 @@ export class TextToSpeech extends APIResource {
    * your server. It works once, within 60 seconds: get a new one for every connection.
    */
   createStreamToken(options?: RequestOptions): APIPromise<StreamToken> {
-    return this._request(OPS.ttsCreateStreamToken, { parse: model<StreamToken>('StreamToken', ['token']) }, options);
+    return this._request(OPS.ttsCreateStreamToken, { parse: tokenModel<StreamToken>('StreamToken', ['token']) }, options);
   }
 }

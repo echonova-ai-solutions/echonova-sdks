@@ -330,12 +330,12 @@ def _parse_event(name: str, data: Any, timestamp: int, webhook_id: str) -> Webho
     if name == "job.completed":
         job_id = _required_str(data, "jobId")
         service = _required_str(data, "service")
-        # A completed job carries its result. Without it, the body may be a job.failed sent under this event name.
-        if service == "tts":
-            _required_str(data, "audioUrl")
-        elif service == "stt":
-            _required_str(data, "transcription")
         if not typed:
+            # A completed job carries its result. Without it, the body may be a job.failed sent under this event name.
+            if service == "tts":
+                _required_str(data, "audioUrl")
+            elif service == "stt" and not isinstance(data.get("transcription"), str):  # empty for a silent file
+                raise WebhookVerificationError("webhook payload is missing transcription", reason="payload")
             _refuse_present(data, "error")  # only job.failed carries an error
         return JobCompleted(
             job_id=job_id,

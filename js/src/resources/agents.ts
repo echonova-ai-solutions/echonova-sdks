@@ -17,11 +17,11 @@ import { AgentKnowledge } from './agent-knowledge.js';
 import { AgentClientTools, AgentGreetingPresets, AgentVariablesResource, AgentWidget } from './agent-settings.js';
 import { AgentTools } from './agent-tools.js';
 import { AgentWorkflow } from './agent-workflow.js';
-import { agentIdOf, APIResource, compact, listOf, model, type AgentRef, type ClientContext } from './resource.js';
+import { agentIdOf, APIResource, compact, listOf, model, tokenModel, type AgentRef, type ClientContext } from './resource.js';
 
 const parseDetail = model<AgentSessionDetail>('AgentSession', ['id', 'status']);
 const parseActive = model<ActiveAgentSession>('ActiveAgentSession', ['id', 'status']);
-const parseStarted = model<StartedAgentSession>('StartedAgentSession', ['id', 'status', 'token']);
+const parseStarted = tokenModel<StartedAgentSession>('StartedAgentSession', ['id', 'status', 'token']);
 const parseAgent = model<Agent>('Agent', ['id']);
 const parseSummary = model<AgentSummary>('AgentSummary', ['id']);
 const parseComparison = model<AgentComparison>('AgentComparison');
@@ -60,14 +60,6 @@ function body<P extends object>(params: P, names: readonly (keyof P & string)[])
   return compact(Object.fromEntries(names.map((name) => [name, source[name]])));
 }
 
-/** `console.log(session)` in Node shows the token as `[secret]`; JSON keeps it, to hand to the joining client. */
-function hideToken(session: StartedAgentSession): StartedAgentSession {
-  Object.defineProperty(session, Symbol.for('nodejs.util.inspect.custom'), {
-    value: () => ({ ...session, token: '[secret]' }),
-  });
-  return session;
-}
-
 export class AgentSessions extends APIResource {
   /**
    * Start a voice or chat session and get its room token and address.
@@ -96,7 +88,7 @@ export class AgentSessions extends APIResource {
     });
     return this._idempotent(
       OPS.agentSessionsStart,
-      { path: { agentId }, json, parse: (data, meta) => hideToken(parseStarted(data, meta)) },
+      { path: { agentId }, json, parse: parseStarted },
       options,
     );
   }

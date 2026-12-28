@@ -82,7 +82,7 @@ class FirstMessage(TypedDict):
 class ClientToolParameter(TypedDict):
     """One argument of a ``ClientTool``. ``value`` fixes it: the model then never chooses it.
 
-    The agent doesn't send a fixed value to the app.
+    The app receives it with the other arguments, so don't put anything private in it.
     """
 
     name: str

@@ -134,7 +134,7 @@ export interface AgentTranscriptReady {
    * The messages `agents.conversations.transcript` returns. `null` when the body has none: it is
    * sent only when the transcript's JSON is at most 256 KiB, so read `transcriptUrl` then.
    */
-  readonly transcript: Message[] | null;
+  readonly transcript: Omit<Message, 'requestId'>[] | null;
   readonly recordingAvailable: boolean;
   readonly timestamp: number;
   readonly raw: Raw;
@@ -328,11 +328,16 @@ function parseEvent(name: string, data: unknown, timestamp: number, webhookId: s
     case 'job.completed': {
       const jobId = requiredStr(raw, 'jobId');
       const service = requiredStr(raw, 'service');
-      // A completed job carries its result. Without it the body is not a
-      // completion (for example a job.failed body sent under this event name).
-      if (service === 'tts') requiredStr(raw, 'audioUrl');
-      else if (service === 'stt') requiredStr(raw, 'transcription');
-      if (!typed) refusePresent(raw, 'error'); // only job.failed carries an error
+      if (!typed) {
+        // A completed job carries its result. Without it the body is not a
+        // completion (for example a job.failed body sent under this event name).
+        if (service === 'tts') requiredStr(raw, 'audioUrl');
+        else if (service === 'stt' && typeof raw['transcription'] !== 'string') {
+          // Empty for a silent file.
+          throw new WebhookVerificationError('webhook payload is missing transcription', { reason: 'payload' });
+        }
+        refusePresent(raw, 'error'); // only job.failed carries an error
+      }
       const terminology = raw['terminology'];
       return Object.freeze({
         type: 'job.completed',
@@ -499,10 +504,10 @@ function refusePresent(data: Raw, key: string): void {
 }
 
 /** A list counts as a transcript; anything else is absent. An item without a string `id` is skipped. */
-function transcriptOf(value: unknown): Message[] | null {
+function transcriptOf(value: unknown): Omit<Message, 'requestId'>[] | null {
   if (!Array.isArray(value)) return null;
   return value.filter(
-    (item): item is Message =>
+    (item): item is Omit<Message, 'requestId'> =>
       typeof item === 'object' && item !== null && !Array.isArray(item) && typeof (item as { id?: unknown }).id === 'string',
   );
 }

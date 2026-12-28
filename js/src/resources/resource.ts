@@ -69,6 +69,20 @@ export function model<T>(what: string, required: readonly string[] = [], withReq
   };
 }
 
+/**
+ * `model` for a result that holds a token. `console.log` in Node shows the token as `[secret]`;
+ * JSON keeps it, to hand to the client that uses it.
+ */
+export function tokenModel<T extends { token: string }>(what: string, required: readonly string[]) {
+  const parse = model<T>(what, required);
+  return (data: unknown, meta: Pick<ResponseMeta, 'requestId'>): T =>
+    Object.defineProperty(parse(data, meta), Symbol.for('nodejs.util.inspect.custom'), {
+      value(this: T) {
+        return { ...this, token: '[secret]' };
+      },
+    });
+}
+
 /** A parser for a JSON-array result: each item is a `what` object, parsed with `item`. */
 export function listOf<T>(what: string, item: (data: unknown, meta: ResponseMeta) => T) {
   return (data: unknown, meta: ResponseMeta): T[] => {

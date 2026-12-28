@@ -180,7 +180,7 @@ export interface ClientToolParameter {
   required?: boolean;
   /** The allowed values, for type `enum`. */
   enum_values?: readonly string[];
-  /** A fixed value the model never chooses; may use `{{ variable }}`. The agent doesn't send a fixed value to the app. */
+  /** A fixed value the model never chooses; may use `{{ variable }}`. The app receives it with the other arguments, so don't put anything private in it. */
   value?: string;
 }
 
