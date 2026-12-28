@@ -41,7 +41,7 @@ Keys can also leak through logs, error messages, `repr()` output, or by being se
 
 `proxy-examples/` holds reference backend proxies in FastAPI (Python) and Express (Node). They:
 
-- forward only an **allow-list** of the API's REST routes and two streams, and are never open proxies;
+- forward only an **allow-list** of the API's REST routes and three streams, and are never open proxies;
 - authenticate each user and apply per-user quotas;
 - add the EchoNova key to the upstream request, and never return it to the client;
 - pass WebSocket traffic through in both directions and preserve close codes, which the SDKs rely on (ADR 0007);

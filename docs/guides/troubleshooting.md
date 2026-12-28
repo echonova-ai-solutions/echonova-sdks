@@ -57,7 +57,7 @@ A `429` can mean three things, and the SDK raises a different class for each:
 
 ## 409: a request is still running, or its key was used for something else
 
-`generate`, `transcribe` and `clean` send an idempotency key (see [Errors](errors.md#idempotency-keys)). Two `409`s are about that key:
+`generate`, `jobs.create`, `agents.sessions.start` and [some other calls](errors.md#what-the-sdk-retries) send an idempotency key (see [Errors](errors.md#idempotency-keys)). Two `409`s are about that key:
 
 | Class | Server message | What it means | What to do |
 | --- | --- | --- | --- |

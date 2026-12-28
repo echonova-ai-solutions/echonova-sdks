@@ -162,9 +162,11 @@ The signature covers the body **exactly as it arrived**. If your framework parse
 | --- | --- |
 | FastAPI, Starlette | `await request.body()` |
 | Flask | `request.get_data()`, before anything reads `request.json` |
-| Express | `express.raw({ type: 'application/json' })` on the webhook route, then `req.body` (a `Buffer`) |
+| Express | `express.raw({ type: 'application/json', limit: '1mb' })` on the webhook route, then `req.body` (a `Buffer`) |
 | Next.js route handler | `new Uint8Array(await request.arrayBuffer())` |
 | Dart shelf | `await request.read().expand((chunk) => chunk).toList()` |
+
+A `session.transcript_ready` body with its transcript can be a little over 256 KiB. Many frameworks refuse a body that size unless you raise their limit; Express stops at 100 KB.
 
 `verify` takes bytes or a string. In Dart, if a framework only gives you a string, pass `utf8.encode(body)`.
 
@@ -188,11 +190,11 @@ Two webhooks pointed at the same URL deliver the same event under two different 
 
 The signature covers the delivery ID, the timestamp and the body, but not the `X-Webhook-Event` header. Someone who obtains a signed delivery, for example from a log, could send it again within the timestamp tolerance under a different event name. If you record dedupe keys, a replay of a delivery you already handled is skipped, because it keeps its `webhook-id`; a delivery you never received is not.
 
-The body of every event the SDK parses names the event in a top-level `type`, which the signature covers. `verify` refuses a delivery, with the reason `payload`, when that `type` is not the event in `X-Webhook-Event`. So a signed `spending.warning` can't be passed off as a `spending.exhausted`, nor a `job.failed` as a `job.completed`, or the reverse. This holds for every event name, including ones the SDK doesn't model: a body whose `type` names another event is refused even under a misspelled or unknown `X-Webhook-Event`.
+The body of every event the SDK parses names the event in a top-level `type`, which the signature covers. `verify` refuses a delivery, with the reason `payload`, when that `type` is not the event in `X-Webhook-Event`. So a signed `spending.warning` can't be passed off as a `spending.exhausted`, nor a `job.failed` as a `job.completed`, or the reverse. This holds for every event name, including ones the SDK doesn't model: a body whose `type` names another event is refused even under a misspelled or unknown `X-Webhook-Event`. An `UnknownEvent` whose body has no `type` came under a name that isn't signed: check with the API before you act on it.
 
 Job and spending deliveries made before EchoNova added `type` to their bodies don't have it. For those, `verify` checks only that the body fits the event it is sent as, and refuses it with the reason `payload` otherwise:
 
-- a `job.completed` must carry its result (`audioUrl` for Text to Speech, `transcription` for Speech to Text) and must not have an `error` key;
+- a `job.completed` must carry its result (`audioUrl` for Text to Speech, `transcription` for Speech to Text, empty when the file has no speech) and must not have an `error` key;
 - a `job.failed` must not carry a result or a `durationSeconds` key;
 - a `spending.warning` or `spending.exhausted` must carry `creditsUsed` and `creditLimit`, which job events never have.
 
@@ -357,7 +359,7 @@ async function processEvent(event: WebhookEvent): Promise<void> {
 const app = express();
 
 // The raw body for this route only. Don't put express.json() in front of it.
-app.post('/webhooks/echonova', express.raw({ type: 'application/json' }), async (req, res) => {
+app.post('/webhooks/echonova', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
   let event: WebhookEvent;
   try {
     event = await verifyWebhook(req.body, req.headers, secrets);

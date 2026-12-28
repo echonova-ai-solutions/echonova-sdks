@@ -85,11 +85,11 @@ final voices = await client.textToSpeech.voices.list(
 client.close();
 ```
 
-A timeout raises `APITimeoutError` (`APITimeoutException` in Dart), whose `kind` says which limit expired. **Be careful with short timeouts on calls that do paid work** (`generate`, `transcribe`, `clean`, `jobs.create`): once the request has been sent, a timeout means it may still run and be charged. The SDK then raises with `may_have_executed` set and does not send it again (see [Errors](errors.md#recovering-from-a-post-that-may-have-run)). For long audio, prefer an async job and `wait()`, which polls with short calls (see [Jobs](jobs.md)).
+A timeout raises `APITimeoutError` (`APITimeoutException` in Dart), whose `kind` says which limit expired. **Be careful with short timeouts on calls that do paid work** (`generate`, `transcribe`, `clean`, `jobs.create`): once the request has been sent, a timeout means it may still run and be charged. These calls carry an idempotency key, so the SDK sends them again and you are charged once; when it stops trying, it raises with `may_have_executed` set (see [Errors](errors.md#recovering-from-a-post-that-may-have-run)). For long audio, prefer an async job and `wait()`, which polls with short calls (see [Jobs](jobs.md)).
 
 ## Retries
 
-The SDK retries failures that are safe to retry: a connection that failed before anything was sent, a rate limit with `Retry-After`, a service the API reports as temporarily unavailable, and for `GET`, `DELETE` and the synchronous calls that carry an idempotency key (`generate`, `transcribe`, `clean`), most server errors and lost responses. It never resends another `POST` that may already have run. [Errors](errors.md#what-the-sdk-retries) has the full list and the reasons.
+The SDK retries failures that are safe to retry: a connection that failed before anything was sent, a rate limit with `Retry-After`, a service the API reports as temporarily unavailable, and for `GET`, `DELETE` and the calls that carry an idempotency key, most server errors and lost responses. It never resends another `POST` that may already have run. [Errors](errors.md#what-the-sdk-retries) has the full list and the reasons.
 
 - `max_retries` / `maxRetries` (default 2) caps the retries per call. Retries after a `429` count toward it. `0` turns retries off.
 - The delay before retry *n* is `min(8, 0.5 × 2^(n−1))` seconds, multiplied by a random factor between 0.5 and 1.

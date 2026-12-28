@@ -92,7 +92,7 @@ A live session is the same session the Test button on an agent runs in the porta
 - `agents.sessions.start(agent_id, channel=...)` starts a `voice` session (the API's default) or a `chat` session. The result has the session `id`, its `status`, the room address `ws_url` (`wsUrl`) and the room `token`. A chat session's first agent message is in `greeting`.
 - `agents.sessions.list(agent_id)` returns the agent's open sessions, newest first, so you can end the ones you no longer use. Phone calls and website widgets aren't listed.
 - `agents.sessions.get(agent_id, session_id)` returns the status: `active` while it is open, then `ended`, or `failed` or `out_of_credits` when it stopped early. Treat any other value as not active. It also has the `language` and `variables` the session started with (`variables` is empty unless the key also has the `agents:read` scope), and why it ended (`end_reason`, `endReason`).
-- `agents.sessions.end(agent_id, session_id)` ends the session and closes its room. Ending a session that already ended returns its final status, so it is safe to call twice.
+- `agents.sessions.end(agent_id, session_id)` ends the session and closes its room. Ending a session that already ended returns its final status, so it is safe to call twice. A key without the `agents:write` scope can end only the sessions started by the member who created the key; for another one it gets a `PermissionDeniedError`.
 
 **Python**
 
@@ -164,7 +164,7 @@ Everything you leave out keeps the agent's own setting.
 | `max_pause_seconds` | `maxPauseSeconds` | The longest pause, up to 600 seconds. 0 turns pausing off. Voice only. |
 | `client_tools` | `clientTools` | Tools the joining app runs during this call, on top of the agent's saved ones. |
 | `call_type` | `callType` | `avatar` for a video call. When the agent or the plan has none, the call starts as voice and `avatar_unavailable` (`avatarUnavailable`) says why. |
-| `draft_workflow` | `draftWorkflow` | Runs the agent's unpublished workflow, to test it. The key also needs the `agents:write` scope. |
+| `draft_workflow` | `draftWorkflow` | Runs the agent's unpublished workflow, to test it. The key also needs the `agents:write` scope. Such a session sends no webhooks. |
 
 A variable whose name starts with `secret__` reaches your tools' headers only, never the model, the transcript or the logs. Set those on your server, never in an app.
 
@@ -309,7 +309,7 @@ client.close();
 
 ### Know when a session ends
 
-Subscribe a webhook to `session.ended` and `session.transcript_ready` instead of polling `get()`. See [Webhooks](webhooks.md).
+Subscribe a webhook to `session.ended` and `session.transcript_ready` instead of polling `get()`. See [Webhooks](webhooks.md). A `draft_workflow` session sends neither, so read it with `get()`.
 
 ### Limits and credits
 

@@ -6,7 +6,7 @@ Date: 2026-11-09
 
 Accepted. Amended by [ADR 0014](0014-idempotency-keys-and-long-sync-calls.md): operations that accept an `Idempotency-Key` send one and use the `POST_IDEMPOTENT` retry column.
 
-Amended 2026-12-19 (see [ADR 0005](0005-error-taxonomy.md)): a rule can also match the envelope's `errorCode` exactly (match key `error_code`, rules version 3). A `429` with `errorCode` `concurrency_limit` is a busy agent, never retried, even when it carries `Retry-After`.
+Amended 2026-12-19 (see [ADR 0005](0005-error-taxonomy.md)): a rule can also match the envelope's `errorCode` exactly (match key `error_code`, rules version 3). A `429` or `409` with `errorCode` `concurrency_limit` is a busy agent, never retried, even when it carries `Retry-After`.
 
 ## Context
 

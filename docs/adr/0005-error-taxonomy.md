@@ -48,7 +48,7 @@ EchoNovaError
 │  │  ├─ InsufficientBalanceError   402, close 4002
 │  │  └─ SpendingLimitError         429 "Monthly spending limit exhausted", close 4029
 │  ├─ RateLimitError                429 throttle (.retry_after)
-│  ├─ ConcurrencyLimitError         429 "Too many concurrent streams"; 429 errorCode concurrency_limit
+│  ├─ ConcurrencyLimitError         429 "Too many concurrent streams"; 429 or 409 errorCode concurrency_limit
 │  ├─ ServerError                   5xx
 │  │  ├─ ServiceUnavailableError    503
 │  │  ├─ GatewayError               502, 504 (.from_proxy)

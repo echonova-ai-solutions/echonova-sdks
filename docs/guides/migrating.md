@@ -9,7 +9,7 @@ If you call the EchoNova API directly, with `requests`, `fetch`, `package:http` 
 | remember which endpoint uses camelCase JSON and which uses snake_case form fields | one naming convention per language; the SDK sends the API's spelling |
 | build `multipart/form-data` with an `audio/…` content type | pass a path, bytes or a file |
 | poll `GET …/jobs/{jobId}` in a loop | `jobs.wait(job)` |
-| write retry logic, and hope it never resends a paid `POST` | retries are built in: synchronous calls retry with an idempotency key, and other paid requests are never sent twice |
+| write retry logic, and hope it never resends a paid `POST` | retries are built in: calls that carry an idempotency key are retried and charged once, and any other `POST` that may have run is not sent again |
 | `GET` the signed `audioUrl` without the auth header | `client.download(url)`, or `jobs.download(job)` for a fresh link |
 | compute an HMAC over the webhook body | `webhooks.verify()` / `verifyWebhook()` |
 
