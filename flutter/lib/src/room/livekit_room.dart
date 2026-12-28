@@ -87,8 +87,13 @@ class LiveKitCallRoom implements CallRoom {
   };
 
   @override
-  bool get isMicrophoneEnabled =>
-      _room.localParticipant?.isMicrophoneEnabled() ?? false;
+  bool get isMicrophoneEnabled {
+    final microphone = _room.localParticipant?.getTrackPublicationBySource(
+      lk.TrackSource.microphone,
+    );
+    // The track changes at once; its publication follows a moment later.
+    return !(microphone?.track?.muted ?? true);
+  }
 
   @override
   Future<void> prepareMicrophone(AudioOptions audio) async {
