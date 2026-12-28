@@ -27,6 +27,7 @@ from conftest import (
 )
 from fastapi import FastAPI
 from starlette.requests import HTTPConnection
+from starlette.types import Receive, Scope, Send
 
 from echonova_proxy import ConfigError, InMemoryJobOwners, Settings, create_app
 from echonova_proxy.log import quiet_libraries
@@ -420,6 +421,47 @@ async def test_a_session_is_only_its_starters(start_proxy: StartProxy) -> None:
         end = await h.client.post(f"{h.base}/v1/agents/{AGENT_ID}/sessions/ses_alice_1/end", headers=ALICE)
         assert end.status_code == 200
         assert len(h.fake.requests) == before + 2
+
+
+async def test_a_session_whose_start_the_app_dropped_is_still_its_starters(
+    start_proxy: StartProxy, logs: pytest.LogCaptureFixture
+) -> None:
+    async with start_proxy(authenticate=alice_or_bob) as h:
+        reached, answer = asyncio.Event(), asyncio.Event()
+
+        async def slow(_scope: Scope, _receive: Receive, send: Send, _recorded: Recorded) -> None:
+            reached.set()
+            await answer.wait()
+            body = json.dumps({"data": {"id": "ses_dropped_1"}, "success": True, "statusCode": 200}).encode()
+            await send(
+                {"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]}
+            )
+            await send({"type": "http.response.body", "body": body})
+
+        h.fake.respond = slow
+        url = f"{h.base}/v1/agents/{AGENT_ID}/sessions"
+        started = asyncio.ensure_future(h.client.post(url, headers=ALICE, json={}))
+        await asyncio.wait_for(reached.wait(), 5)
+        started.cancel()
+        await asyncio.wait({started})
+        await asyncio.sleep(0.1)
+        answer.set()
+        for _ in range(40):
+            if await h.jobs.is_owner("agent-sessions", "ses_dropped_1", "alice"):
+                break
+            await asyncio.sleep(0.05)
+        assert await h.jobs.is_owner("agent-sessions", "ses_dropped_1", "alice")
+        await asyncio.sleep(0.05)
+        assert "client_closed" in all_log_text(logs)  # nobody received the answer
+
+
+async def test_headers_that_are_not_ascii_are_forwarded(harness: Harness) -> None:
+    headers = {"user-agent": "Caf\u00e9/1.0".encode("latin-1"), "idempotency-key": "cl\u00e9".encode("latin-1")}
+    response = await harness.client.get(f"{harness.base}/v1/text-to-speech/voices", headers=headers)
+    assert response.status_code == 200
+    seen = harness.fake.requests[-1].headers
+    assert seen["idempotency-key"] == "cl\u00e9"  # the API says what is wrong with it
+    assert "Caf\u00e9/1.0" in seen["user-agent"]
 
 
 def listed(session_id: str) -> dict[str, str]:

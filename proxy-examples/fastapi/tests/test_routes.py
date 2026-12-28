@@ -199,6 +199,16 @@ def test_the_start_body_may_hold_only_the_fields_apps_may_set() -> None:
         (b'{"variables":{"secret__key":"x"}}', "variables.secret__key can't be set from the app"),
         # A variable may say who the user is: the app sets none unless APP_VARIABLES lists it.
         (b'{"variables":{"user_id":"someone-else"}}', "variables.user_id can't be set from the app"),
+        # The API fills placeholders with the agent's own values, and the app sees the result.
+        (b'{"first_message":{"type":"text","text":"Hi {{ plan }}"}}', "{{ }} placeholders can't be set from the app"),
+        (
+            rb'{"first_message":{"type":"text","text":"Hi \u007b{plan}}"}}',
+            "{{ }} placeholders can't be set from the app",
+        ),
+        (
+            b'{"client_tools":[{"name":"a","parameters":[{"name":"b","value":"{{plan}}"}]}]}',
+            "{{ }} placeholders can't be set from the app",
+        ),
         (b"[1]", "The request body must be a JSON object"),
         (b"null", "The request body must be a JSON object"),
         (b"{", "The request body must be a JSON object"),
@@ -208,6 +218,29 @@ def test_a_start_body_apps_may_not_send_is_refused(body: bytes, message: str) ->
     with pytest.raises(StartRefused) as refused:
         session_start_body(body)
     assert str(refused.value) == message
+
+
+@pytest.mark.parametrize(
+    ("text", "allowed"),
+    [
+        ("Hi {{ name }} and {{name}}", True),
+        # A default is filled in as it is, so it could complete another placeholder.
+        ('Hi {{ name | default: "{" }}{ plan }}', False),
+        (r'Hi {{ name | default: "{\{ plan }}" }}', False),
+        ("Hi {{{ name }}", False),
+        ("Hi {{ name }} on {{ plan }}", False),
+    ],
+)
+def test_an_app_may_use_a_listed_variable_in_its_plain_form_only(
+    monkeypatch: pytest.MonkeyPatch, text: str, allowed: bool
+) -> None:
+    monkeypatch.setattr("echonova_proxy.routes.APP_VARIABLES", frozenset({"name"}))
+    body = json.dumps({"first_message": {"type": "text", "text": text}}).encode()
+    if allowed:
+        assert json.loads(session_start_body(body)) == json.loads(body)
+    else:
+        with pytest.raises(StartRefused):
+            session_start_body(body)
 
 
 def test_a_session_list_is_read_only_in_the_shape_the_api_answers() -> None:

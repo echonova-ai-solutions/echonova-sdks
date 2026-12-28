@@ -95,9 +95,9 @@ Apps that can set headers (server-side, mobile, desktop) just send their `Author
   - forwarded only for the agents you list in `ECHONOVA_AGENT_IDS`, none by default;
   - a session is only its starter's to read or end, like a job; anyone else gets the API's `404 Session not found`;
   - the list of an agent's open sessions (`GET /v1/agents/{agentId}/sessions`, `client.agents.sessions.list`), which lets an app find a session it lost, holds **only the caller's own sessions**. EchoNova answers every open session of the agent, whoever started it, so the proxy reads the answer whole and keeps only the sessions its `jobs` store records as the caller's. A session started elsewhere (the dashboard, another backend) is never listed. If the proxy can't read the answer as a list of sessions, the app gets `502` and nothing of it;
-  - the start body may hold only the fields in `SESSION_START_FIELDS` (language, variables, first message, time limits, client tools). Any other field gets `400`, and so does any variable not listed in `APP_VARIABLES` (none by default) or starting with `secret__`. Set the variables that say who the user is on your backend, from its own sign-in. An app user can send any value in an allowed field, so remove the ones your backend should decide.
+  - the start body may hold only the fields in `SESSION_START_FIELDS` (channel, language, variables, first message, time limits, client tools). Any other field gets `400`, and so does any variable not listed in `APP_VARIABLES` (none by default) or starting with `secret__`. So does a `{{ name }}` placeholder whose variable isn't listed there, or one with a default: EchoNova fills it with the agent's own value, and the app sees the result. Set the variables that say who the user is on your backend, from its own sign-in. An app user can send any value in an allowed field, so remove the ones your backend should decide.
 
-  Starting a session spends workspace credits and returns a room token, which goes only to the app that started it. Keep the request quota in mind: each start is one call.
+  Starting a session spends workspace credits and returns a room token, which goes only to the app that started it. A session is recorded for the user who started it even when their app hangs up before the answer. Keep the limits in mind: each start is one call of the user's quota, and EchoNova allows 10 starts a minute for the whole key, so all your users share them.
 - Widget tickets (`POST /v1/widgets/{publicId}/tickets`) are left out on purpose. Your backend mints them directly for a visitor.
 - Anything else is `404`. A known route with the wrong method is `405`, with an `Allow` header. Path parameters must be a single plain segment (`[A-Za-z0-9_-]`), so an encoded `../` can't reach another route.
 
@@ -143,12 +143,13 @@ Errors the proxy produces itself use the EchoNova error shape, `{"data": null, "
 
 | Status | `errorMessage` | When |
 |---|---|---|
+| 400 | `<field> can't be set from the app` | a session start with a field, variable or `{{ }}` placeholder apps may not send |
 | 401 | `Unauthorized` | `authenticate` returned nothing, or a stream token is invalid, expired or already used, or its user is no longer active |
 | 403 | `Origin not allowed` | the request's `Origin` isn't in `PROXY_ALLOWED_ORIGINS` |
 | 404 | `Route not found` | not on the allow-list |
 | 404 | `TTS Job not found`, `STT Job not found`, `Clean Job not found` | the job isn't the caller's (or the `jobs` store doesn't know it) |
 | 405 | `Method not allowed` | known route, wrong method (see `Allow`) |
-| 413 | `Request body too large` | over `PROXY_MAX_UPLOAD_BYTES` |
+| 413 | `Request body too large` | over `PROXY_MAX_UPLOAD_BYTES`, or a session start over 64 KiB |
 | 426 | `This route needs a WebSocket upgrade` | a stream route called without an upgrade |
 | 429 | `Too many requests` + `Retry-After` | the user's per-minute quota |
 | 429 | `Too many concurrent streams` | the user's (or the proxy's) stream cap |
@@ -190,7 +191,7 @@ Before you deploy:
 - [ ] **User auth:** replace the demo `authenticate` hook with your real session or token check. Unset `PROXY_DEMO_TOKEN`.
 - [ ] **Sign-out and blocking:** pass an `isActive` / `is_active` hook that returns false for a user who is signed out or blocked, so their open streams close and their unused stream tokens stop working.
 - [ ] **Job ownership:** replace `InMemoryJobOwners` with a store in your database, so every instance knows who owns each job and agent session, and nothing is forgotten on restart. Never add the job list routes back: list a user's jobs from your own records.
-- [ ] **Agents:** list only the agents your app calls in `ECHONOVA_AGENT_IDS`, and decide in `authenticate` (or the quota) which users may start a call.
+- [ ] **Agents:** list only the agents your app calls in `ECHONOVA_AGENT_IDS`, and decide in `authenticate` which users may start a call. For sessions the key needs only the `agents:talk` scope: with `agents:read` too, reading a session shows the app the values of the agent's variables.
 - [ ] **Quotas:** set limits that match what one user should be able to spend. With more than one proxy instance, move the counters to a shared store (Redis, your database). Remember the workspace-wide stream limits, one for each kind: `concurrentTtsStreams` and `concurrentSttStreams` (10 each when your plan sets none).
 - [ ] **Origins:** list your exact web origins in `PROXY_ALLOWED_ORIGINS`. Never use a wildcard. Set session cookies with `Secure`, `HttpOnly` and `SameSite=Lax` (or `Strict`).
 - [ ] **HTTPS only:** serve the proxy over HTTPS and the streams over `wss://`, behind a load balancer or reverse proxy that terminates TLS. Allow long requests (several minutes) and long-lived WebSockets (up to 30 minutes) there.

@@ -680,6 +680,37 @@ describe('job ownership', () => {
     assert.equal(h.fake.requests.length, before + 2);
   });
 
+  test("a session whose start the app dropped is still its starter's", async () => {
+    /** @type {() => void} */
+    let reached = () => {};
+    const atApi = new Promise((resolve) => (reached = () => resolve(undefined)));
+    /** @type {() => void} */
+    let answer = () => {};
+    h.fake.respond = (_req, res) => {
+      answer = () => {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ data: { id: 'ses_dropped_1' }, success: true, statusCode: 200, errorMessage: null }));
+      };
+      reached();
+    };
+    const hangup = new AbortController();
+    const started = fetch(`${h.base}/v1/agents/${AGENT_ID}/sessions`, {
+      method: 'POST',
+      headers: { ...alice, 'content-type': 'application/json' },
+      body: '{}',
+      signal: hangup.signal,
+    });
+    await atApi;
+    hangup.abort();
+    await assert.rejects(started);
+    await sleep(100);
+    answer();
+    for (let i = 0; i < 40 && !(await h.jobs.isOwner('agent-sessions', 'ses_dropped_1', 'alice')); i += 1)
+      await sleep(50);
+    assert.equal(await h.jobs.isOwner('agent-sessions', 'ses_dropped_1', 'alice'), true);
+    h.fake.respond = null;
+  });
+
   test('a user lists only their own sessions', async () => {
     for (const [who, id] of /** @type {const} */ ([
       [alice, 'ses_alice_1'],

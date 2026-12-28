@@ -207,20 +207,25 @@ async def _forward(
 
     query = request.scope.get("query_string", b"").decode("latin-1")
     url = settings.upstream_url + path + (f"?{query}" if query else "")
-    upstream_request = proxy.client.build_request(request.method, url, headers=headers, content=body)
+    # Encoded here: httpx refuses a str value that isn't ASCII, and an app can send one.
+    encoded = {name: value.encode("latin-1") for name, value in headers.items()}
+    upstream_request = proxy.client.build_request(request.method, url, headers=encoded, content=body)
 
     # Wait for EchoNova's answer, but stop if the app hangs up first. EchoNova still finishes
     # (and charges) work it has started; there is just no one left to relay the answer to.
     send = asyncio.ensure_future(proxy.client.send(upstream_request, stream=True))
     hangup = asyncio.ensure_future(_wait_for_disconnect(request, body_done))
     try:
-        await asyncio.wait({send, hangup}, return_when=asyncio.FIRST_COMPLETED)
+        # A started session is recorded for its starter even when the app has hung up: they can
+        # still find it and end it.
+        await asyncio.wait({send} if starts_session else {send, hangup}, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        hung_up = starts_session and hangup.done()
         hangup.cancel()
         if not send.done():
             send.cancel()
             await asyncio.wait({send})
-    if send.cancelled():
+    if send.cancelled() or (hung_up and send.exception() is not None):
         return done(Response(status_code=499), outcome="client_closed")
     try:
         upstream = send.result()
@@ -264,6 +269,9 @@ async def _forward(
             # The API handed back a job that its last owner is deleting right now. A retry gets a new one.
             await upstream.aclose()
             return done(proxy_error(503, rid), outcome="job_being_deleted")
+    if hung_up:
+        await upstream.aclose()
+        return done(Response(status_code=499), outcome="client_closed")
 
     response_headers = safe_response_headers(upstream.headers.multi_items())
     upstream_rid = upstream.headers.get("x-request-id")

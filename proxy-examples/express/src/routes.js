@@ -73,6 +73,7 @@ export const SESSION_START_FIELDS = new Set([
  * The agent variables an app may set in `variables`; none by default. Your backend should set the ones that
  * say who the user is (a customer id a tool acts on, say) from its own sign-in, never take them from the app:
  * an app user can send any value. Names starting with `secret__` are refused even when listed.
+ * An app may use only these in `{{ name }}` too, or it could read the agent's other variables.
  * @type {ReadonlySet<string>}
  */
 export const APP_VARIABLES = new Set([]);
@@ -191,7 +192,15 @@ export function sessionStartBody(body) {
   if (refusedVariable !== undefined)
     return { error: `variables.${refusedVariable.slice(0, 64)} can't be set from the app` };
   // Serialised again, so upstream reads exactly the object checked here.
-  return { body: Buffer.from(JSON.stringify(request)) };
+  const checked = JSON.stringify(request);
+  // The API fills {{ name }} with the agent's own variables, and the app sees the result. Only this plain
+  // form is allowed: the default text of {{ name | default: "..." }} could complete another placeholder.
+  for (const [, name] of checked.matchAll(/\{\{(?: *(\w+) *\}\})?/g)) {
+    if (!name || !APP_VARIABLES.has(name) || name.startsWith(SECRET_VARIABLE_PREFIX)) {
+      return { error: "{{ }} placeholders can't be set from the app" };
+    }
+  }
+  return { body: Buffer.from(checked) };
 }
 
 /**

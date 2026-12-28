@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  APP_VARIABLES,
   JOB_CREATING_ROUTES,
   REST_ROUTES,
   SESSION_LIST_ROUTE,
@@ -108,8 +109,33 @@ test('the start body may hold only the fields apps may set', () => {
   assert.equal(start('{"variables":{"secret__key":"x"}}'), "variables.secret__key can't be set from the app");
   // A variable may say who the user is: the app sets none unless APP_VARIABLES lists it.
   assert.equal(start('{"variables":{"user_id":"someone-else"}}'), "variables.user_id can't be set from the app");
+  // The API fills placeholders with the agent's own values, and the app sees the result.
+  const peek = "{{ }} placeholders can't be set from the app";
+  assert.equal(start('{"first_message":{"type":"text","text":"Hi {{ plan }}"}}'), peek);
+  assert.equal(start('{"first_message":{"type":"text","text":"Hi \\u007b{plan}}"}}'), peek);
+  assert.equal(start('{"client_tools":[{"name":"a","parameters":[{"name":"b","value":"{{plan}}"}]}]}'), peek);
+  assert.equal(start('{"first_message":{"type":"text","text":"Hi {{ plan | default: \\"you\\" }}"}}'), peek);
+  assert.deepEqual(start('{"first_message":{"type":"text","text":"Hi {you}"}}').first_message.text, 'Hi {you}');
   for (const bad of ['[1]', 'null', '{']) assert.equal(start(bad), 'The request body must be a JSON object');
   assert.deepEqual(start('{"variables":null}'), { variables: null }); // the API says what is wrong with it
+});
+
+test('an app may use a listed variable in {{ }}, in its plain form only', () => {
+  const listed = /** @type {Set<string>} */ (APP_VARIABLES);
+  /** @param {string} text */
+  const start = (text) =>
+    'body' in sessionStartBody(Buffer.from(JSON.stringify({ first_message: { type: 'text', text } })));
+  listed.add('name');
+  try {
+    assert.equal(start('Hi {{ name }} and {{name}}'), true);
+    // A default is filled in as it is, so it could complete another placeholder.
+    assert.equal(start('Hi {{ name | default: "{" }}{ plan }}'), false);
+    assert.equal(start('Hi {{ name | default: "{\\{ plan }}" }}'), false);
+    assert.equal(start('Hi {{{ name }}'), false);
+    assert.equal(start('Hi {{ name }} on {{ plan }}'), false);
+  } finally {
+    listed.delete('name');
+  }
 });
 
 test('the stream allow-list matches the asyncapi channels and their query', { skip }, () => {

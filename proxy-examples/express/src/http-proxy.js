@@ -230,7 +230,9 @@ export async function handleHttp(req, res, ctx) {
     dispatcher: ctx.dispatcher,
     redirect: /** @type {const} */ ('error'),
     window: null,
-    signal: hangup.signal,
+    // A started session is recorded for its starter even when the app has hung up: they can still
+    // find it and end it.
+    signal: startsSession ? undefined : hangup.signal,
   };
   try {
     upstream = await fetch(settings.upstreamUrl + path + (query ? `?${query}` : ''), /** @type {any} */ (init));
@@ -280,6 +282,7 @@ export async function handleHttp(req, res, ctx) {
     }
   }
   if (deletesJob) await ctx.jobs.endDelete(product, jobId, user, ok);
+  if (startsSession && hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
 
   /** @type {Buffer | null} the caller's own sessions, from a session list */
   let owned = null;

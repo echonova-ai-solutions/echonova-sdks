@@ -72,7 +72,8 @@ SESSION_START_FIELDS = frozenset(
 
 # The agent variables an app may set in `variables`; none by default. Your backend should set the ones that say
 # who the user is (a customer id a tool acts on, say) from its own sign-in, never take them from the app: an app
-# user can send any value. Names starting with secret__ are refused even when listed.
+# user can send any value. Names starting with secret__ are refused even when listed. An app may use only these
+# in {{ name }} too, or it could read the agent's other variables.
 APP_VARIABLES: frozenset[str] = frozenset()
 
 # Variables with this prefix hold secrets for your tools: only your backend may set them.
@@ -144,6 +145,10 @@ def session_id_of(template: str, path: str) -> str | None:
     return parts[5] if "{sessionId}" in template and len(parts) > 5 else None
 
 
+# A {{ name }} in the serialised body; the name is empty when what follows {{ isn't a plain one.
+_PLACEHOLDER = re.compile(r"\{\{(?: *(\w+) *\}\})?", re.ASCII)
+
+
 class StartRefused(ValueError):
     """A start-session body the app may not send; the message says why."""
 
@@ -166,7 +171,13 @@ def session_start_body(body: bytes) -> bytes:
         if name not in APP_VARIABLES or name.startswith(SECRET_VARIABLE_PREFIX):
             raise StartRefused(f"variables.{name[:64]} can't be set from the app")
     # Serialised again, so upstream reads exactly the object checked here.
-    return json.dumps(request).encode()
+    checked = json.dumps(request)
+    # The API fills {{ name }} with the agent's own variables, and the app sees the result. Only this plain
+    # form is allowed: the default text of {{ name | default: "..." }} could complete another placeholder.
+    for name in _PLACEHOLDER.findall(checked):
+        if name not in APP_VARIABLES or name.startswith(SECRET_VARIABLE_PREFIX):
+            raise StartRefused("{{ }} placeholders can't be set from the app")
+    return checked.encode()
 
 
 def is_job_id(value: object) -> bool:
