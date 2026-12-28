@@ -19,6 +19,13 @@ class FakeRoom implements CallRoom {
   bool? speakerphone;
   int _streams = 0;
 
+  /// LiveKit publishes the tracks again after a reconnect: for a moment the
+  /// microphone reads as off although it is on.
+  bool republishing = false;
+
+  /// What turning the microphone on throws.
+  Error? micError;
+
   static const agent = 'agent-1';
   static const me = 'user-1';
   static const myTrack = 'TR_mic';
@@ -40,7 +47,7 @@ class FakeRoom implements CallRoom {
   Set<String> get localTrackIds => micEnabled ? {myTrack} : {};
 
   @override
-  bool get isMicrophoneEnabled => micEnabled;
+  bool get isMicrophoneEnabled => micEnabled && !republishing;
 
   @override
   Future<void> prepareMicrophone(AudioOptions audio) async {
@@ -55,6 +62,7 @@ class FakeRoom implements CallRoom {
   @override
   Future<void> setMicrophoneEnabled(bool enabled, AudioOptions audio) async {
     log.add('mic:$enabled');
+    if (enabled && micError != null) throw micError!;
     micEnabled = enabled;
   }
 

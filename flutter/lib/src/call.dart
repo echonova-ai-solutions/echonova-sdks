@@ -142,8 +142,13 @@ class AgentCall {
   Future<void>? _hangUp;
   bool _closing = false;
   bool _paused = false;
+  // What the microphone was last set to. LiveKit reads it as off while it
+  // publishes the track again after a reconnect.
+  bool _micOn = false;
   // Whether the microphone turns on when the pause ends.
   bool _micAfterPause = false;
+  // The pause or resume whose answer never came: the agent may have done it.
+  String? _unanswered;
   Future<void> _pauseQueue = Future.value();
 
   late final _events = StreamController<CallEvent>.broadcast(
@@ -173,19 +178,24 @@ class AgentCall {
   /// The end of the call, once it has ended.
   CallEnded? get ended => _end.ended;
 
-  /// Turns the microphone on or off. Turning it on before the greeting is
-  /// done overrides [MicOnJoin.afterOpening]. During a pause it stays off, and
-  /// this sets what it is after the pause.
+  /// Turns the microphone on or off. From the first call on, the app decides:
+  /// [MicOnJoin] no longer turns it on by itself. During a pause it stays off,
+  /// and this sets what it is after the pause.
   Future<void> setMicrophoneEnabled(bool enabled) {
-    if (enabled) _gate.close();
+    _gate.close();
     return _inTurn(() async {
       if (_end.ended != null) return;
       if (_paused) {
         _micAfterPause = enabled;
         return;
       }
-      await _room.setMicrophoneEnabled(enabled, _config.audio);
+      await _setMic(enabled);
     });
+  }
+
+  Future<void> _setMic(bool on) async {
+    await _room.setMicrophoneEnabled(on, _config.audio);
+    _micOn = on;
   }
 
   /// Pauses the call: the agent stops talking and listening, and the
@@ -195,7 +205,9 @@ class AgentCall {
   /// longer than the session allows; [Paused.maxPauseSeconds] says how long
   /// that is. Paused time counts as call time.
   ///
-  /// Throws [PauseException] when the agent can't pause.
+  /// Throws [PauseException] when the agent can't pause. When its answer was
+  /// lost, the agent may have paused, so [isPaused] stays true and the
+  /// microphone stays off: [resume], or call this again.
   Future<void> pause() => _inTurn(_doPause);
 
   /// Ends a pause: the microphone is what it was before, and the agent
@@ -203,7 +215,9 @@ class AgentCall {
   /// answer was lost can still be ended.
   ///
   /// Throws [PauseException] when the agent can't resume; the call is then
-  /// still paused.
+  /// still paused. When only its answer was lost, the pause ends once the
+  /// agent says it resumed. Any other error means that the pause is over
+  /// but the microphone could not be turned back on.
   Future<void> resume() => _inTurn(_doResume);
 
   /// Runs pauses, resumes and microphone changes one after the other.
@@ -214,17 +228,18 @@ class AgentCall {
   }
 
   Future<void> _doPause() async {
-    if (_paused) return;
-    _micAfterPause = _room.isMicrophoneEnabled;
-    _paused = true;
+    if (_paused && _unanswered == null) return;
+    if (!_paused) {
+      _micAfterPause = _micOn;
+      _paused = true;
+      _unanswered = null; // a resume from before this pause
+    }
     try {
       // Off first, so nothing said while the agent stops is lost on it.
-      if (_micAfterPause) {
-        await _room.setMicrophoneEnabled(false, _config.audio);
-      }
+      if (_micOn) await _setMic(false);
       await _askAgent(pauseMethod, alreadyDone: PauseErrors.alreadyPaused);
     } on Object {
-      await _leavePause();
+      if (_unanswered == null) await _leavePause();
       rethrow;
     }
   }
@@ -232,12 +247,31 @@ class AgentCall {
   Future<void> _doResume() async {
     // Not paused here, but the agent may be: the answer to a pause can be lost.
     await _askAgent(resumeMethod, alreadyDone: PauseErrors.notPaused);
-    await _leavePause();
+    if (_endPause()) await _setMic(true);
   }
 
   Future<void> _leavePause() async {
+    if (_endPause()) await _enableMic();
+  }
+
+  /// Whether the microphone has to be turned back on.
+  bool _endPause() {
+    final restoreMic = _paused && _micAfterPause;
     _paused = false;
-    if (_micAfterPause) await _enableMic();
+    _micAfterPause = false;
+    return restoreMic;
+  }
+
+  /// The agent's event stands in for the answer to [method] that was lost.
+  /// The event of an answered request, which can come late, changes nothing.
+  void _answeredByEvent(String method) {
+    unawaited(
+      _inTurn(() async {
+        if (_unanswered != method) return;
+        _unanswered = null;
+        if (method == resumeMethod) await _leavePause();
+      }),
+    );
   }
 
   Future<void> _askAgent(String method, {required String alreadyDone}) async {
@@ -245,13 +279,22 @@ class AgentCall {
     if (_end.ended != null || agent == null) {
       throw const PauseException('The agent is not in the call');
     }
+    final before = _unanswered;
+    _unanswered = method;
     try {
       await _room.performRpc(
         agent,
         method,
         jsonEncode(const {'v': protocolVersion}),
       );
+      _unanswered = null;
     } on RoomRpcException catch (e) {
+      if (PauseErrors.unanswered.contains(e.code)) {
+        throw PauseException('The agent did not answer: ${e.message}');
+      }
+      // Never sent, so an earlier request can still be the open one.
+      final notSent = e.code == PauseErrors.notSent && _end.ended == null;
+      _unanswered = notSent ? before : null;
       if (e.message == alreadyDone) return;
       throw PauseException(
         'The agent refused: ${e.message} (${e.code})',
@@ -393,6 +436,12 @@ class AgentCall {
       case OpeningDone():
         _gate.openingDone();
         _emit(event);
+      case Paused():
+        _answeredByEvent(pauseMethod);
+        _emit(event);
+      case Resumed():
+        _answeredByEvent(resumeMethod);
+        _emit(event);
       case CallEnded():
         unawaited(_closeAfterEnd(_end.agentEnded(event)));
       default:
@@ -473,7 +522,7 @@ class AgentCall {
       return;
     }
     try {
-      await _room.setMicrophoneEnabled(true, _config.audio);
+      await _setMic(true);
     } on Object catch (e) {
       _log('The microphone could not be turned on: $e');
     }
@@ -499,6 +548,7 @@ class AgentCall {
   void _finish(CallEnded? event) {
     if (event == null) return;
     _paused = false;
+    _unanswered = null;
     _emit(event);
     if (_events.hasListener) unawaited(_events.close());
   }

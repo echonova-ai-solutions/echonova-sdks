@@ -184,7 +184,7 @@ await call.pause(); // the agent stops talking and listening, and the microphone
 await call.resume(); // the microphone is what it was, and the agent welcomes the user back
 ```
 
-`call.isPaused` says which it is, and the `Paused` event has the longest pause allowed. A longer one ends the call with `pauseTimeout`. Paused time counts as call time. Both calls throw `PauseException` when the agent refuses; `disabled` is true when the session doesn't allow pausing.
+`call.isPaused` says which it is, and the `Paused` event has the longest pause allowed. A longer one ends the call with `pauseTimeout`. Paused time counts as call time. Both calls throw `PauseException` when the agent refuses; `disabled` is true when the session doesn't allow pausing. When the answer to `pause()` is lost, it throws too, but the call stays paused with the microphone off, because the agent may have paused: call `resume()` to go on, or `pause()` again. `resume()` throws the platform's own error when the pause is over but the microphone can't be turned back on.
 
 ## Microphone and audio
 
@@ -194,7 +194,7 @@ await call.resume(); // the microphone is what it was, and the agent welcomes th
 - `noiseSuppression`, `echoCancellation`, `autoGainControl`: the device's audio processing, on by default.
 - `speakerphone`: plays the agent on the speaker (the default) rather than the earpiece; a headset still takes priority.
 
-`call.setMicrophoneEnabled(false)` mutes the user, and `true` unmutes.
+`call.setMicrophoneEnabled(false)` mutes the user, and `true` unmutes. After you call it, the SDK no longer turns the microphone on by itself, so a user who mutes during the greeting stays muted.
 
 ## License
 

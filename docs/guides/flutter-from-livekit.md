@@ -75,7 +75,7 @@ call.events.listen((event) {
 
 Every call ends with exactly one `CallEnded`, then the stream closes. `reason` is the agent's reason when it gave one (`endCall`, `idleTimeout`, `maxDuration`, `noJoin`, `userLeft`, `error`), else `userLeft` after `hangUp()`, and `disconnected` when the connection dropped. Events that arrive before your first listener are kept for it. Keep a `default` branch: new event types may be added.
 
-The SDK accepts these messages only from the agent. A text stream from anyone else in the room is ignored.
+The SDK accepts events only from the agent, and transcripts from the agent or in the user's name with the user's own microphone track. Any other text stream is ignored.
 
 ## 4. Client tools
 
@@ -204,6 +204,7 @@ await call.resume(); // the microphone is what it was, and the agent welcomes th
 - `call.isPaused` says which it is. The `Paused` event has `maxPauseSeconds`, the longest pause allowed.
 - A longer pause ends the call with `CallEnded` reason `pauseTimeout`. Paused time counts as call time.
 - Both calls throw `PauseException` when the agent refuses; `disabled` is true when the session doesn't allow pausing.
+- When the answer to `pause()` is lost, it throws too, but the call stays paused with the microphone off, because the agent may have paused. Call `resume()` to go on, or `pause()` again.
 
 **After a longer break.** The call has ended, so start a new one where the user left off. Your app already knows which questions are answered (your `save_answer` tool stores them). Start the new call with the next question in a variable, and an opening made for coming back:
 

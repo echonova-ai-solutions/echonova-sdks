@@ -78,8 +78,9 @@ enum CallEndReason {
   }
 }
 
-/// Thrown by `AgentCall.pause` and `AgentCall.resume` when the agent didn't do
-/// it. The call goes on as it was.
+/// Thrown by `AgentCall.pause` and `AgentCall.resume` when the agent refused,
+/// or when its answer was lost. Check `AgentCall.isPaused`: after a lost answer
+/// to `pause` the call stays paused, with the microphone off.
 class PauseException implements Exception {
   /// Internal: the SDK creates it.
   const PauseException(this.message, {this.disabled = false});

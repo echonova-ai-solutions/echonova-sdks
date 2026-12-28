@@ -49,6 +49,13 @@ abstract final class PauseErrors {
 
   /// The call isn't paused.
   static const notPaused = 'NOT_PAUSED';
+
+  /// LiveKit's codes for a request the agent may have carried out: connection
+  /// timeout, response timeout, recipient disconnected, response too large.
+  static const unanswered = {1501, 1502, 1503, 1504};
+
+  /// LiveKit's code for a request that was never sent.
+  static const notSent = 1505;
 }
 
 /// The error codes the SDK answers a client-tool call with. The agent reads

@@ -1,6 +1,8 @@
 // The interview screen on a fake call: start, transcript, question, client
 // tools, microphone, hang-up and errors.
 
+import 'dart:async';
+
 import 'package:echonova_ai_flutter/echonova_ai_flutter.dart';
 import 'package:echonova_sample/src/interview/interview_call.dart';
 import 'package:echonova_sample/src/interview/interview_controller.dart';
@@ -124,6 +126,19 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(controller.status, InterviewStatus.ended);
       expect(controller.endReason, CallEndReason.userLeft);
+    });
+
+    test('leaving while it connects ends the call once it is open', () async {
+      starter.gate = Completer<void>();
+      final starting = controller.start();
+      await controller.hangUp();
+      starter.gate!.complete();
+      await starting;
+      expect(starter.calls.single.hangUps, 1);
+      expect(controller.status, InterviewStatus.idle);
+      starter.gate = null;
+      await controller.start();
+      expect(controller.status, InterviewStatus.live);
     });
 
     test('a start that fails shows why', () async {
