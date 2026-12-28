@@ -181,8 +181,9 @@ http.Response failure(
   int status,
   String? message, {
   Map<String, String> headers = const {},
+  Map<String, Object?> extra = const {},
 }) =>
-    http.Response.bytes(envelope(status, message), status, headers: {
+    http.Response.bytes(envelope(status, message, extra), status, headers: {
       'content-type': 'application/json',
       'x-request-id': 'req-err',
       ...headers,

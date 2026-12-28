@@ -363,7 +363,7 @@ A `RateLimitError` that reaches your code means the endpoint is busier than the 
 Two other errors also use `429` or concern limits, but **waiting won't clear them the same way**:
 
 - **`SpendingLimitError`** (`429` "Monthly spending limit exhausted", or a stream closed with code `4029`): the key reached its Credit Limit for the billing cycle. It is never retried. Raise or clear the limit on the key, or wait for the next cycle.
-- **`ConcurrencyLimitError`**: the workspace has no free stream slot ("Too many concurrent streams"), or an agent is busy: it has as many calls or chats open as it allows. For a busy agent `retry_after` / `retryAfter` says when to try again. Close streams you no longer need. When opening a stream, `wait_for_slot` / `waitForSlot` keeps retrying for a while.
+- **`ConcurrencyLimitError`**: the workspace has no free stream slot ("Too many concurrent streams"), or an agent is busy: it has as many calls or chats open as it allows. The SDK knows a busy agent by the response's `errorCode` `concurrency_limit` (`err.error_code` / `err.errorCode`), not only by its message, and never retries it, even though it carries `Retry-After`: sending a session start again could open a second session. For a busy agent `retry_after` / `retryAfter` is 30 seconds; for an agent that reached its limit for today it is `None` / `null` (try again after midnight UTC). Close streams you no longer need. When opening a stream, `wait_for_slot` / `waitForSlot` keeps retrying for a while.
 
 `InsufficientBalanceError` (`402`, or stream close `4002`) means the workspace has no credits left. A REST call that gets `402` did not run. Add credits.
 

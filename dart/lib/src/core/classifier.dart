@@ -40,6 +40,7 @@ bool? executedFlag(Executed value, String method) {
     isJson: parsed.isJson,
     message: parsed.isJson ? parsed.errorMessage : null,
     hasRetryAfter: retryAfter != null,
+    errorCode: parsed.isJson ? parsed.errorCode : null,
   );
   return (rule: rule, retryAfter: retryAfter);
 }

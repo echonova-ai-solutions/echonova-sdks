@@ -1,6 +1,6 @@
 # EchoNova Python SDK
 
-Official Python SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text and Sound Cleaning.
+Official Python SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text and Sound Cleaning, plus agents (create and manage them, start live sessions) and website widget tickets.
 
 > **Status: early release.** Before `1.0.0`, a new version may still change the interface. The [changelog](https://github.com/echonova-ai-solutions/echonova-sdks/releases) lists what changed.
 
@@ -279,7 +279,7 @@ for open_session in client.agents.sessions.list(agent_id):
 
 The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `repr()`; `to_dict()` and `.raw` include it. A chat session's first agent message is in `session.greeting`.
 
-Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent raises `ConcurrencyLimitError` at once; `retry_after` says when to try again. `start()` also takes time limits, `client_tools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
+Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent raises `ConcurrencyLimitError` at once. `retry_after` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `None` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC. `start()` also takes time limits, `client_tools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
 ## Manage agents
 
@@ -306,6 +306,7 @@ Workspace tools, the workflow (with `ConflictError` when someone saved it after 
 
 ## Jobs, pages and downloads
 
+- A job's ID is `.id` on every job object. On what `generate()`, `transcribe()` and `jobs.create()` return, the API calls it `jobId`, so it is also `.job_id` there.
 - `get`, `wait`, `delete`, `download` and `export` accept a job ID or any job object.
 - `jobs.list(offset=, limit=)` returns a `Page` with `.items`, `.total`, `has_next_page()` and `next_page()`. Iterating a page walks every following page and skips jobs it has already returned (a new job shifts later pages by one).
 - `jobs.wait(job, poll_interval=None, timeout=1200, raise_on_failure=True)` raises `JobFailedError` for a failed job and `JobWaitTimeoutError` when it gives up; calling it again is safe. All `wait()` calls on one client share a budget of 80 polls a minute per endpoint.

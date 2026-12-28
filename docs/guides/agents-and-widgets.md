@@ -260,7 +260,10 @@ try:
     session = client.agents.sessions.start(agent_id, channel="chat")
     print(session.greeting)  # show it before the user types
 except ConcurrencyLimitError as e:
-    print(f"The agent is busy. Try again in {e.retry_after} seconds.")
+    if e.retry_after is None:
+        print("The agent reached its limit for today. Try again tomorrow.")
+    else:
+        print(f"The agent is busy. Try again in {e.retry_after} seconds.")
 ```
 
 **TypeScript**
@@ -276,7 +279,11 @@ try {
   console.log(session.greeting); // show it before the user types
 } catch (err) {
   if (!(err instanceof ConcurrencyLimitError)) throw err;
-  console.log(`The agent is busy. Try again in ${err.retryAfter} seconds.`);
+  console.log(
+    err.retryAfter == null
+      ? 'The agent reached its limit for today. Try again tomorrow.'
+      : `The agent is busy. Try again in ${err.retryAfter} seconds.`,
+  );
 }
 ```
 
@@ -292,7 +299,10 @@ try {
   final session = await client.agents.sessions.start(agentId, channel: AgentChannel.chat);
   print(session.greeting); // show it before the user types
 } on ConcurrencyLimitException catch (e) {
-  print('The agent is busy. Try again in ${e.retryAfter?.inSeconds} seconds.');
+  final wait = e.retryAfter;
+  print(wait == null
+      ? 'The agent reached its limit for today. Try again tomorrow.'
+      : 'The agent is busy. Try again in ${wait.inSeconds} seconds.');
 }
 client.close();
 ```
@@ -306,7 +316,7 @@ Subscribe a webhook to `session.ended` and `session.transcript_ready` instead of
 What the API docs say about live sessions (see [Live sessions with an agent](https://echonova.ai/docs/developers/live-sessions) for the current values):
 
 - A session uses workspace credits, as a test in the portal does. They don't count against the key's Credit Limit. A workspace with no credits is refused before the session starts (`InsufficientBalanceError`), and nothing is charged.
-- The agent's own call and chat limits apply. A busy agent, or one that reached its limit for today, raises `ConcurrencyLimitError`.
+- The agent's own call and chat limits, and the plan's limit of calls and chats open at once, apply. Each raises `ConcurrencyLimitError` and isn't retried. When the agent or the workspace already has as many calls or chats open as it allows, `retry_after` (`retryAfter`) is 30 seconds. When the agent reached its limit for today, it is `None` (`null`): try again after midnight UTC.
 - Starts are rate-limited per key. The SDK waits and retries when the API says how long to wait, then raises `RateLimitError`.
 - An archived agent can't start sessions: restore it first.
 

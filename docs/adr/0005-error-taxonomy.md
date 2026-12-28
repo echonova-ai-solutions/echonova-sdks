@@ -8,6 +8,8 @@ Accepted
 
 Amended 2026-12-17: added `ConflictError` (Dart `ConflictException`) under `InvalidRequestError`, for the 409 "The workflow was changed elsewhere, reload and try again". A caller who edits a workflow needs to tell this case apart: they read the workflow again, apply the change to the new revision and save again, while every other 409 or 400 needs a different fix. Existing `except InvalidRequestError` code keeps working, because the new class is a subclass. Adding a subclass under an existing class is compatible (see Consequences).
 
+Amended 2026-12-19: a rule can also match the envelope's `errorCode`, compared exactly (match key `error_code`, `error-rules.json` version 3). A machine code is steadier than a message, so a busy agent is now recognised by `errorCode` `concurrency_limit` (rule `agent_busy_code`) as well as by its message, and becomes a `ConcurrencyLimitError` that is never retried. Codes are matched only against values listed in the rules file, like messages; an unknown code changes nothing.
+
 ## Context
 
 The same problem can reach an SDK in several ways. Running out of credits can be:
@@ -46,7 +48,7 @@ EchoNovaError
 │  │  ├─ InsufficientBalanceError   402, close 4002
 │  │  └─ SpendingLimitError         429 "Monthly spending limit exhausted", close 4029
 │  ├─ RateLimitError                429 throttle (.retry_after)
-│  ├─ ConcurrencyLimitError         429 "Too many concurrent streams"
+│  ├─ ConcurrencyLimitError         429 "Too many concurrent streams"; 429 errorCode concurrency_limit
 │  ├─ ServerError                   5xx
 │  │  ├─ ServiceUnavailableError    503
 │  │  ├─ GatewayError               502, 504 (.from_proxy)
@@ -64,7 +66,7 @@ EchoNovaError
 Rules:
 
 - **`RateLimitError` is deliberately not the parent of `SpendingLimitError`.** A rate limit clears by waiting; a spending limit doesn't. Code that catches `RateLimitError` and retries later must never catch a spending limit by accident.
-- **Classification is data.** The ordered rules in `spec/error-rules.json` (ADR 0004) map status, exact message, envelope presence and `Retry-After` to a class. Messages are matched only against known strings listed in the rules file. An unknown message falls back to the generic class for its status, never to a more specific one.
+- **Classification is data.** The ordered rules in `spec/error-rules.json` (ADR 0004) map status, exact message, `errorCode` (since version 3), envelope presence and `Retry-After` to a class. Messages are matched only against known strings listed in the rules file. An unknown message falls back to the generic class for its status, never to a more specific one.
 - **The server's text is kept whole.** `error_message` is the raw `errorMessage`, never split on `", "`.
 - **`error_code`** holds the stream error's `code`. For REST errors, the SDK fills it from an `errorCode` field if the envelope has one.
 - **Cancellations the caller asked for are outcomes, not exceptions** (ADR 0007).

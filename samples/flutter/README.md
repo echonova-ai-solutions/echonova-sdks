@@ -62,6 +62,19 @@ For a deployed proxy, pass its `https` URL: `--dart-define=ECHONOVA_PROXY_URL=ht
 
 On the web, the page's origin must be listed in the proxy's `PROXY_ALLOWED_ORIGINS`. That is why the command above fixes the port to 3000.
 
+### The agent for the interview
+
+The Interview screen answers four client tools. Create an agent whose instructions use them, and add the tools to it from your server with `agents.client_tools.create()` (see [Managing agents](../../docs/guides/agent-management.md#client-tools-and-greeting-presets)) or in the portal:
+
+| Client tool | Parameters | Waits for the app's answer | What the app does |
+|---|---|---|---|
+| `get_next_question` | none | yes | Returns the next demo question as `question_id` and `text`, or `done: true` after the last one. |
+| `save_answer` | `question_id`, `answer` (strings) | yes | Keeps the answer and returns `saved: true`. |
+| `show_question` | `question_id`, `text` (strings) | no (`expects_response` false) | Shows the question on the screen. |
+| `show_reaction` | `emoji` (string) | no (`expects_response` false) | Shows the reaction on the screen. |
+
+For example, instructions such as: "You are a friendly interviewer. Call get_next_question for each question, call show_question with its question_id and text, then ask it. When the candidate has answered, call save_answer with the question_id and a short summary, and show_reaction with one emoji. When get_next_question returns done, thank them and end the call."
+
 ### The interview on a phone
 
 The Interview screen starts a session through the proxy, so the proxy must allow your agent:

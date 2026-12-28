@@ -45,7 +45,13 @@ final family = <int, bool Function(Object)>{
   };
   final status = vector['status']! as int;
   if (vector['json']! as bool) {
-    return (headers, envelope(status, vector['message'] as String?));
+    final code = vector['error_code'] as String?;
+    return (
+      headers,
+      envelope(status, vector['message'] as String?, {
+        if (code != null) 'errorCode': code,
+      }),
+    );
   }
   headers['Content-Type'] = 'text/plain';
   return (headers, utf8.encode('upstream request timeout'));

@@ -39,6 +39,7 @@ MATCH_KEYS = {
     "message_prefix": "messagePrefix",
     "message_suffix": "messageSuffix",
     "message_contains": "messageContains",
+    "error_code": "errorCode",
     "json": "json",
     "retry_after": "retryAfter",
 }

@@ -1,6 +1,6 @@
 # EchoNova Dart and Flutter SDK
 
-Official Dart and Flutter SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text and Sound Cleaning, plus website widget tickets and agent sessions.
+Official Dart and Flutter SDK for the [EchoNova API](https://echonova.ai/docs/developers): Text to Speech, Speech to Text and Sound Cleaning, plus agents (create and manage them, start live sessions) and website widget tickets.
 
 > **Status: early release.** Before `1.0.0`, a new version may still change the interface. See the [changelog](https://pub.dev/packages/echonova_ai/changelog).
 
@@ -11,7 +11,11 @@ Official Dart and Flutter SDK for the [EchoNova API](https://echonova.ai/docs/de
 
 ## Install
 
-Until the package is on pub.dev, depend on a checkout of this repository:
+```bash
+dart pub add echonova_ai     # or: flutter pub add echonova_ai
+```
+
+To use a change that isn't in a published version yet, depend on a checkout of this repository instead:
 
 ```yaml
 dependencies:
@@ -19,7 +23,7 @@ dependencies:
     path: ../echonova-sdks/dart # where you cloned the repository
 ```
 
-Then `dart pub get` (or `flutter pub get`). Once it is published: `dart pub add echonova_ai`.
+Then `dart pub get` (or `flutter pub get`).
 
 Requires Dart 3.5 or later (Flutter 3.24 or later).
 
@@ -249,7 +253,7 @@ for (final open in await client.agents.sessions.list(agentId)) {
 
 The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `toString()`, and a response that carries it is never copied into an exception.
 
-Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent throws `ConcurrencyLimitException` at once; `retryAfter` says when to try again. `start()` also takes time limits, `clientTools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
+Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent throws `ConcurrencyLimitException` at once. `retryAfter` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `null` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC. `start()` also takes time limits, `clientTools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
 ## Manage agents
 
@@ -282,6 +286,7 @@ Workspace tools, the workflow (with `ConflictException` when someone saved it af
 
 ## Jobs, pages and downloads
 
+- A job's ID is `jobId` on what `generate`, `transcribe` and `jobs.create` return (`TtsResult`, `SttResult`, `JobInitiated`), and `id` on a job from `jobs.get`, `jobs.wait`, `jobs.list` or `soundCleaning.clean` (`TtsJob`, `SttJob`, `CleanJob`).
 - `jobs.list(offset:, limit:)` returns a `Page` with `items`, `total`, `hasNextPage` and `nextPage()`.
 - `jobs.listAll(limit:)` is a `Stream` of every job. It fetches pages as you read and skips jobs it already returned (a new job shifts later pages by one).
 - `jobs.wait(jobId, pollInterval:, timeout:, raiseOnFailure:)` throws `JobFailedException` for a failed job and `JobWaitTimeoutException` when it gives up; calling it again is safe. Unknown statuses count as not finished. All `wait` calls on one client share a budget of 80 polls a minute per endpoint.
