@@ -796,6 +796,8 @@ with client.text_to_speech.connect(voice_id=voice_id) as tts:
 
 A web page can't hold the API key, and a browser can't send headers on a WebSocket. Run a proxy on your backend (the [reference proxies](../../proxy-examples/README.md) do this) and authenticate the stream with a cookie or a short-lived token in the URL: the client's `stream.query` option adds it to every connection. The reference proxies hand out such tokens from `POST <prefix>/stream-token`.
 
+Without a proxy, the browser can open a stream straight to EchoNova with a one-use stream token that your server gets from `create_stream_token()` (`createStreamToken()`). See [Stream tokens](authentication.md#stream-tokens-a-browser-stream-without-a-proxy).
+
 The page below captures the microphone with an AudioWorklet and streams it to Speech to Text, and plays Text to Speech audio with the Web Audio API. Browsers start an `AudioContext` only after a user gesture, so run this from a click handler.
 
 **TypeScript**

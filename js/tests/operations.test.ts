@@ -22,9 +22,11 @@ interface MappedOperation {
   idempotency_key: boolean;
   excluded?: string;
 }
-const mapping = Object.fromEntries(
-  Object.entries(loadSpec<{ operations: Record<string, MappedOperation> }>('mapping.json').operations).filter(([, o]) => !o.excluded),
-);
+const specMapping = loadSpec<{
+  operations: Record<string, MappedOperation>;
+  not_published_yet: Record<string, Pick<MappedOperation, 'method' | 'path' | 'sdk'>>;
+}>('mapping.json');
+const mapping = Object.fromEntries(Object.entries(specMapping.operations).filter(([, o]) => !o.excluded));
 
 const TERMS = { keywords: ['KYC', { term: 'Emirates NBD', variants: ['امريتس ان بي دي'] }] };
 
@@ -236,7 +238,8 @@ describe.each(Object.entries(mapping))('%s', (operationId, operation) => {
 
 describe('the operation table', () => {
   it('names every mapped operation and nothing else', () => {
-    const fromMapping = Object.values(mapping).map((o) => `${o.method} ${o.path} ${o.sdk.ts}`).sort();
+    const expected = [...Object.values(mapping), ...Object.values(specMapping.not_published_yet)];
+    const fromMapping = expected.map((o) => `${o.method} ${o.path} ${o.sdk.ts}`).sort();
     const fromTable = Object.values(OPS).map((o) => `${o.method} ${o.path} ${o.name}`).sort();
     expect(fromTable).toEqual(fromMapping);
   });
@@ -257,6 +260,30 @@ describe('the operation table', () => {
       'tools.createOpenApi',
       'tools.createWebhook',
     ]);
+  });
+
+  it.each([
+    ['textToSpeech', '/v1/text-to-speech/stream-tokens'],
+    ['speechToText', '/v1/speech-to-text/stream-tokens'],
+  ] as const)('%s.createStreamToken gets a one-use token, with no body', async (service, path) => {
+    const token = { token: 'est_example', expiresAt: '2026-12-27T09:31:00.000Z', expiresIn: 60 };
+    const { client, requests } = makeClient(() => ok(token));
+    expect(await client[service].createStreamToken()).toMatchObject(token);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.method).toBe('POST');
+    expect(requests[0]!.url.href).toBe(`https://api.echonova.ai${path}`);
+    expect(requests[0]!.init.body).toBeUndefined();
+    expect(requests[0]!.headers.has('idempotency-key')).toBe(false);
+  });
+
+  it('a malformed stream token response is not kept on the error', async () => {
+    const { client } = makeClient(() => ok({ token: null, note: 'est_do-not-keep' }));
+    const error = await client.speechToText.createStreamToken().then(
+      () => undefined,
+      (e: unknown) => e as errors.ProtocolError,
+    );
+    expect(error).toBeInstanceOf(errors.ProtocolError);
+    expect(error!.rawBody).toBeNull();
   });
 
   it('sends only the parameters that are set', async () => {

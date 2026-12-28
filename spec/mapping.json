@@ -2643,6 +2643,26 @@
       "idempotency_key": false
     }
   },
+  "not_published_yet": {
+    "V1TtsController_createStreamToken": {
+      "method": "POST",
+      "path": "/v1/text-to-speech/stream-tokens",
+      "sdk": {
+        "python": "text_to_speech.create_stream_token",
+        "ts": "textToSpeech.createStreamToken",
+        "dart": "textToSpeech.createStreamToken"
+      }
+    },
+    "V1SttController_createStreamToken": {
+      "method": "POST",
+      "path": "/v1/speech-to-text/stream-tokens",
+      "sdk": {
+        "python": "speech_to_text.create_stream_token",
+        "ts": "speechToText.createStreamToken",
+        "dart": "speechToText.createStreamToken"
+      }
+    }
+  },
   "stream_query": [
     {
       "channel": "/v1/speech-to-text/stream",

@@ -43,6 +43,7 @@ Map<String, Object> _speechBody(
 
 final _parseResult = modelParser(TtsResult.fromJson, 'TtsResult');
 final _parseInitiated = modelParser(JobInitiated.fromJson, 'JobInitiated');
+final _parseStreamToken = modelParser(StreamToken.fromJson, 'StreamToken');
 final _parseJob = modelParser(TtsJob.fromJson, 'TtsJob');
 final _parseVoices = modelParser(VoiceList.fromJson, 'VoiceList');
 
@@ -181,6 +182,25 @@ final class TextToSpeech {
             normalize, expressiveness, options),
         _parseResult,
         _syncJob,
+      );
+
+  /// Gets a token that opens one Text to Speech stream, from a browser. Call it from
+  /// your server.
+  ///
+  /// It works once, within 60 seconds: get a new one for every connection.
+  Future<StreamToken> createStreamToken({RequestOptions? options}) =>
+      _context.call(
+        _context.request(ttsCreateStreamToken, options: options),
+        _parseStreamToken,
+      );
+
+  /// [createStreamToken], returning the HTTP response too.
+  Future<RawResponse<StreamToken>> createStreamTokenWithResponse({
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(
+        _context.request(ttsCreateStreamToken, options: options),
+        _parseStreamToken,
       );
 
   ApiRequest _request(

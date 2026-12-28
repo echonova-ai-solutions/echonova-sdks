@@ -449,7 +449,7 @@ await feeding; // SessionSummary
 
 `transcribeLive(partials: false)` yields only the finished sentences. You don't need to cut sentences; `finishSentence()` on a session ends the current one at once. After a dropped connection `transcribeLive` reconnects and replays the audio sent since the last transcript, which no transcript has charged yet (at most 30 s; older speech is reported as `AudioDropped`).
 
-**Flutter web:** browsers can't send headers on a WebSocket, so streams there only work through your proxy, authenticated with cookies or `EchoNova.proxy(streamQuery: () async => {'access_token': await streamToken()})`. There `auth` isn't called for streams, since its headers couldn't be sent. On Android, iOS and desktop, the proxy's `auth` headers are sent as usual.
+**Flutter web:** browsers can't send headers on a WebSocket, so streams there take a cookie or a token in the URL: `EchoNova.proxy(streamQuery: () async => {'access_token': await streamToken()})`. The token comes from your proxy, or from `createStreamToken()` on your server when the app connects without a proxy. There `auth` isn't called for streams, since its headers couldn't be sent. On Android, iOS and desktop, the proxy's `auth` headers are sent as usual.
 
 ## Webhooks
 

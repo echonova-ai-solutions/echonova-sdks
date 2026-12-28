@@ -227,7 +227,7 @@ console.log((await feeding).jobId);
 
 `live.finishSentence()` sends `end_segment`: the sentence in progress is transcribed now. You never need it, because the server finds the pauses. `transcribeLive()` takes the options of `transcribeStream()` except `terminology` and `segmentSeconds`, plus `partials: false` to get only final sentences. It rolls over before the session limit and reconnects after a dropped connection, re-sending the audio sent since the last final sentence (at most 30 s), so no sentence is charged twice.
 
-In browsers, streams only work in proxy mode: set `stream: { query: async () => ({ access_token: await getStreamToken() }) }`, because a browser can't send headers on a WebSocket.
+A browser can't send headers on a WebSocket, so there a stream takes a token in its URL: set `stream: { query: async () => ({ access_token: await getStreamToken() }) }`. The token comes from your proxy, or from `createStreamToken()` on your server when the browser connects without a proxy. See [Stream tokens](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/authentication.md#stream-tokens-a-browser-stream-without-a-proxy).
 
 ## Sound Cleaning
 

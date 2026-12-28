@@ -343,6 +343,9 @@ void main() {
       if (!(value! as Map).containsKey('excluded')) key: value,
   };
 
+  final unpublished =
+      maps((mapping['not_published_yet']! as Map).values.toList());
+
   test('the SDK operation table matches mapping.json', () {
     final fromSpec = {
       for (final op in operations.values)
@@ -352,12 +355,15 @@ void main() {
           op['idempotency_key'] ?? false,
         ),
     };
+    for (final op in unpublished) {
+      fromSpec[(op['sdk']! as Map)['dart']] = (op['method'], op['path'], false);
+    }
     final fromSdk = {
       for (final op in allOperations)
         op.name: (op.method, op.path, op.acceptsIdempotencyKey),
     };
     expect(fromSdk, fromSpec);
-    expect(allOperations, hasLength(operations.length));
+    expect(allOperations, hasLength(operations.length + unpublished.length));
     expect(allOperations.where((op) => op.acceptsIdempotencyKey), [
       ttsJobsCreate,
       ttsGenerate,
@@ -378,7 +384,8 @@ void main() {
         if (op['excluded'] case final String reason) (op, reason),
     ];
     // Every operation is either in the SDK or excluded with a reason.
-    expect(excluded, hasLength(all.length - allOperations.length));
+    final published = allOperations.length - unpublished.length;
+    expect(excluded, hasLength(all.length - published));
     for (final (op, reason) in excluded) {
       expect(reason, isNotEmpty);
       expect(

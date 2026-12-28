@@ -251,6 +251,20 @@ export interface CleanJob extends APIResult {
   createdAt: string;
 }
 
+// --- Stream tokens --------------------------------------------------------------------------
+
+/**
+ * Opens one live stream from a browser, without your API key: the browser sends
+ * it as the `access_token` query parameter (`stream.query` in the client options).
+ */
+export interface StreamToken extends APIResult {
+  token: string;
+  /** ISO 8601 date-time. A stream that is already open keeps running. */
+  expiresAt: string;
+  /** Seconds left to open the stream. */
+  expiresIn: number;
+}
+
 // --- Widgets --------------------------------------------------------------------------------
 
 /** A short-lived ticket that lets one visitor open a private widget. Hand it only to that visitor. */

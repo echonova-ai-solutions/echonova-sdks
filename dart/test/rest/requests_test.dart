@@ -253,6 +253,25 @@ void main() {
     expect(export.requestId, 'req-export');
   });
 
+  test('stream tokens are asked for with no body', () async {
+    final h = makeClient((_, __) => ok({
+          'token': 'est_example',
+          'expiresAt': '2026-12-27T09:31:00.000Z',
+          'expiresIn': 60,
+        }));
+    final speech = await h.client.textToSpeech.createStreamToken();
+    expect(h.api.last.method, 'POST');
+    expect(h.api.last.url.path, '/v1/text-to-speech/stream-tokens');
+    expect(h.api.last.body, isEmpty);
+    expect(speech.token, 'est_example');
+    expect(speech.expiresAt, DateTime.utc(2026, 12, 27, 9, 31));
+    expect(speech.expiresIn, 60);
+
+    final text = await h.client.speechToText.createStreamTokenWithResponse();
+    expect(h.api.last.url.path, '/v1/speech-to-text/stream-tokens');
+    expect(text.parse().token, 'est_example');
+  });
+
   test('widget tickets send the visitor, channel and lifetime', () async {
     final h = makeClient((_, __) =>
         ok({'ticket': 'wtk_example', 'expiresAt': '2026-10-19T09:30:00.000Z'}));

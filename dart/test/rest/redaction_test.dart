@@ -100,6 +100,20 @@ void main() {
     }
   });
 
+  test('a stream token is never shown or kept on an error', () async {
+    final token = StreamToken.fromJson(
+        {'token': 'est_do-not-print', 'expiresIn': 60, 'expiresAt': null});
+    expect(token.toString(), isNot(contains('est_do-not-print')));
+
+    final h = makeClient((_, __) => ok({'token': null, 'note': 'est_x'}));
+    try {
+      await h.client.speechToText.createStreamToken();
+      fail('expected a ProtocolException');
+    } on ProtocolException catch (error) {
+      expect(error.rawBody, isNull);
+    }
+  });
+
   test('a malformed ticket response is not kept either', () async {
     final h = makeClient((_, __) => ok({'ticket': null, 'note': 'wtk_x'}));
     try {

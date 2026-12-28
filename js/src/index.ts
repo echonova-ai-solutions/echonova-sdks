@@ -60,6 +60,7 @@ export type {
   JobStatus,
   Language,
   StartedAgentSession,
+  StreamToken,
   SttJob,
   SttJobStream,
   SttResult,

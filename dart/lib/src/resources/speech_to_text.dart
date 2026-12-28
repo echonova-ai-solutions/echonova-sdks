@@ -11,7 +11,8 @@ import '../files.dart';
 import '../models/base.dart';
 import '../models/enums.dart';
 import '../models/speech_to_text.dart';
-import '../models/text_to_speech.dart' show DeleteResult, JobInitiated;
+import '../models/text_to_speech.dart'
+    show DeleteResult, JobInitiated, StreamToken;
 import '../operations.dart';
 import '../pagination.dart';
 import '../params.dart';
@@ -44,6 +45,7 @@ Map<String, String> _form(
 
 final _parseResult = modelParser(SttResult.fromJson, 'SttResult');
 final _parseInitiated = modelParser(JobInitiated.fromJson, 'JobInitiated');
+final _parseStreamToken = modelParser(StreamToken.fromJson, 'StreamToken');
 final _parseJob = modelParser(SttJob.fromJson, 'SttJob');
 
 /// `transcribe` after `202 Processing`: poll the job every 5 s.
@@ -243,6 +245,25 @@ final class SpeechToText {
             identifySpeakers, terminology, options),
         _parseResult,
         _syncJob,
+      );
+
+  /// Gets a token that opens one Speech to Text stream, live or not, from a browser. Call it from
+  /// your server.
+  ///
+  /// It works once, within 60 seconds: get a new one for every connection.
+  Future<StreamToken> createStreamToken({RequestOptions? options}) =>
+      _context.call(
+        _context.request(sttCreateStreamToken, options: options),
+        _parseStreamToken,
+      );
+
+  /// [createStreamToken], returning the HTTP response too.
+  Future<RawResponse<StreamToken>> createStreamTokenWithResponse({
+    RequestOptions? options,
+  }) =>
+      _context.callRaw(
+        _context.request(sttCreateStreamToken, options: options),
+        _parseStreamToken,
       );
 
   Future<ApiRequest> _upload(

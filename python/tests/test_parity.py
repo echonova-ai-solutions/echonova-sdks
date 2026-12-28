@@ -40,6 +40,8 @@ def test_same_resources_methods_and_parameters() -> None:
     checked = walk(sync_client, async_client, "client")
     for expected in [
         "client.text_to_speech.generate",
+        "client.text_to_speech.create_stream_token",
+        "client.speech_to_text.create_stream_token",
         "client.text_to_speech.voices.list",
         "client.text_to_speech.jobs.find_candidates",
         "client.speech_to_text.jobs.export",
@@ -114,6 +116,7 @@ def test_same_raw_response_surface() -> None:
 
     assert names(sync_raw) == names(async_raw)
     assert "text_to_speech.jobs.list" in names(sync_raw)
+    assert {"text_to_speech.create_stream_token", "speech_to_text.create_stream_token"} <= names(sync_raw)
     assert {f"agents.sessions.{name}" for name in ("start", "list", "get", "end")} <= names(sync_raw)
     assert {f"agents.conversations.{n}" for n in ("list", "get", "transcript", "recording")} <= names(sync_raw)
     assert {f"agents.test_runs.{n}" for n in ("list", "get")} <= names(sync_raw)

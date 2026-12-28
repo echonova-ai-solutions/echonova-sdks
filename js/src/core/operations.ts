@@ -58,6 +58,7 @@ export const OPS = {
   ttsJobsList: op('textToSpeech.jobs.list', 'GET', `${TTS}/jobs`),
   ttsJobsGet: op('textToSpeech.jobs.get', 'GET', `${TTS}/jobs/{jobId}`),
   ttsJobsDelete: op('textToSpeech.jobs.delete', 'DELETE', `${TTS}/jobs/{jobId}`),
+  ttsCreateStreamToken: op('textToSpeech.createStreamToken', 'POST', `${TTS}/stream-tokens`, 10, 30, sensitive),
 
   sttTranscribe: op('speechToText.transcribe', 'POST', `${STT}/sync`, 60, 600, { ...upload, ...idempotencyKey }),
   sttJobsCreate: op('speechToText.jobs.create', 'POST', STT, 60, 120, { ...upload, ...idempotencyKey }),
@@ -65,6 +66,7 @@ export const OPS = {
   sttJobsGet: op('speechToText.jobs.get', 'GET', `${STT}/jobs/{jobId}`),
   sttJobsDelete: op('speechToText.jobs.delete', 'DELETE', `${STT}/jobs/{jobId}`),
   sttJobsExport: op('speechToText.jobs.export', 'GET', `${STT}/jobs/{jobId}/export`, 10, 60),
+  sttCreateStreamToken: op('speechToText.createStreamToken', 'POST', `${STT}/stream-tokens`, 10, 30, sensitive),
 
   clean: op('soundCleaning.clean', 'POST', CLEAN, 60, 600, { ...upload, ...idempotencyKey }),
   cleanJobsList: op('soundCleaning.jobs.list', 'GET', `${CLEAN}/jobs`),

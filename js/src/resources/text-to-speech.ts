@@ -6,7 +6,7 @@ import type { DownloadOptions } from '../core/download.js';
 import { OPS } from '../core/operations.js';
 import type { PagePromise } from '../core/pagination.js';
 import { findCandidates, TTS_POLL_INTERVAL_MS, waitForJob, type WaitOptions } from '../core/polling.js';
-import type { DeleteResult, JobInitiated, TtsJob, TtsResult, Voice, VoiceList } from '../types/models.js';
+import type { DeleteResult, JobInitiated, StreamToken, TtsJob, TtsResult, Voice, VoiceList } from '../types/models.js';
 import type { IdempotentRequestOptions, ListParams, RequestOptions, SpeechParams, SyncRequestOptions } from '../types/params.js';
 import type { Audio, ConnectTtsOptions, SpeakOptions, TtsSession } from '../streaming/index.js';
 import {
@@ -165,5 +165,13 @@ export class TextToSpeech extends APIResource {
       GENERATE_JOB,
       options,
     );
+  }
+
+  /**
+   * Get a token that opens one Text to Speech stream, from a browser. Call it from
+   * your server. It works once, within 60 seconds: get a new one for every connection.
+   */
+  createStreamToken(options?: RequestOptions): APIPromise<StreamToken> {
+    return this._request(OPS.ttsCreateStreamToken, { parse: model<StreamToken>('StreamToken', ['token']) }, options);
   }
 }

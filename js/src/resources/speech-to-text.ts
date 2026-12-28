@@ -6,7 +6,7 @@ import { prepareUpload } from '../core/files.js';
 import { OPS } from '../core/operations.js';
 import type { PagePromise } from '../core/pagination.js';
 import { findCandidates, STT_POLL_INTERVAL_MS, waitForJob, type WaitOptions } from '../core/polling.js';
-import type { DeleteResult, JobInitiated, SttJob, SttResult, TranscriptExport } from '../types/models.js';
+import type { DeleteResult, JobInitiated, StreamToken, SttJob, SttResult, TranscriptExport } from '../types/models.js';
 import type {
   ExportFormat,
   ExportParams,
@@ -198,5 +198,13 @@ export class SpeechToText extends APIResource {
       TRANSCRIBE_JOB,
       options,
     );
+  }
+
+  /**
+   * Get a token that opens one Speech to Text stream, live or not, from a browser. Call
+   * it from your server. It works once, within 60 seconds: get a new one for every connection.
+   */
+  createStreamToken(options?: RequestOptions): APIPromise<StreamToken> {
+    return this._request(OPS.sttCreateStreamToken, { parse: model<StreamToken>('StreamToken', ['token']) }, options);
   }
 }

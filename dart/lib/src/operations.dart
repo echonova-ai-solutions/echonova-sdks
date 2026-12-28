@@ -102,6 +102,14 @@ const ttsJobsGet = Operation(
 const ttsJobsDelete = Operation(
     'textToSpeech.jobs.delete', 'DELETE', '/v1/text-to-speech/jobs/{jobId}');
 
+/// `textToSpeech.createStreamToken`.
+const ttsCreateStreamToken = Operation(
+  'textToSpeech.createStreamToken',
+  'POST',
+  '/v1/text-to-speech/stream-tokens',
+  secretResponse: true,
+);
+
 /// `speechToText.transcribe`.
 const sttTranscribe = Operation(
   'speechToText.transcribe',
@@ -139,6 +147,14 @@ const sttJobsExport = Operation(
   '/v1/speech-to-text/jobs/{jobId}/export',
   profile: TimeoutProfile.export,
   envelope: false,
+);
+
+/// `speechToText.createStreamToken`.
+const sttCreateStreamToken = Operation(
+  'speechToText.createStreamToken',
+  'POST',
+  '/v1/speech-to-text/stream-tokens',
+  secretResponse: true,
 );
 
 /// `soundCleaning.clean`.
@@ -401,12 +417,14 @@ const List<Operation> allOperations = [
   ttsJobsList,
   ttsJobsGet,
   ttsJobsDelete,
+  ttsCreateStreamToken,
   sttJobsCreate,
   sttTranscribe,
   sttJobsList,
   sttJobsGet,
   sttJobsDelete,
   sttJobsExport,
+  sttCreateStreamToken,
   cleanClean,
   cleanJobsList,
   cleanJobsGet,

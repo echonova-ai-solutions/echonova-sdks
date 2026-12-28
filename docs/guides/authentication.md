@@ -267,6 +267,113 @@ The Python SDK doesn't run in browsers, so its streams always send the `auth` he
 
 Before you deploy one, work through the [security checklist](../../proxy-examples/README.md#security-checklist). Webhooks don't go through the proxy: receive and [verify](webhooks.md) them on your server.
 
+## Stream tokens: a browser stream without a proxy
+
+For the live speech streams, a browser can connect straight to EchoNova with a stream token. Your server asks EchoNova for the token with the API key, and the browser puts the token in the stream URL. The key stays on your server, and the audio doesn't pass through it.
+
+- `speech_to_text.create_stream_token()` (`createStreamToken()`) returns a token for the two Speech to Text streams. `text_to_speech.create_stream_token()` returns one for the Text to Speech stream.
+- A token opens **one** stream, within **60 seconds**. A stream that is open keeps running after that. Ask for a new token for every connection.
+- The stream counts as the key's own: its usage, limits and credits. A key that is disabled, deleted or expired stops its unused tokens at once.
+- Only the three streams take a token. Every other call needs the API key, so it still goes through your backend.
+
+On your server, with the API key:
+
+**Python**
+
+```python
+from echonova import EchoNova
+
+client = EchoNova()
+
+
+def speech_to_text_token() -> dict[str, str]:
+    return {"token": client.speech_to_text.create_stream_token().token}
+```
+
+**TypeScript**
+
+```ts
+import EchoNova from '@echonova/ai';
+
+const client = new EchoNova();
+
+export async function speechToTextToken(): Promise<{ token: string }> {
+  const { token } = await client.speechToText.createStreamToken();
+  return { token };
+}
+```
+
+**Dart**
+
+```dart
+import 'package:echonova_ai/echonova_ai.dart';
+
+final client = EchoNova();
+
+Future<Map<String, String>> speechToTextToken() async {
+  final minted = await client.speechToText.createStreamToken();
+  return {'token': minted.token};
+}
+
+void main() async => print((await speechToTextToken()).keys);
+```
+
+The SDKs keep the token out of their logs, errors and printed objects. Don't log it yourself.
+
+Check that the user is signed in to your app before you hand a token out: whoever holds it can open one stream on your account.
+
+In the browser, give the client the token for every connection. The SDKs call the query function before each attempt, so a reconnect gets a fresh one:
+
+**TypeScript**
+
+```ts
+import EchoNova from '@echonova/ai';
+
+// Your backend's own route: it checks the user, then returns a new token.
+async function streamToken(): Promise<string> {
+  const response = await fetch('/api/speech-to-text-token', { method: 'POST' });
+  if (!response.ok) throw new Error(`stream token request failed: HTTP ${response.status}`);
+  const { token } = (await response.json()) as { token: string };
+  return token;
+}
+
+// No baseURL: the streams go straight to EchoNova. This client has no credentials for REST calls.
+const speech = new EchoNova({
+  auth: async () => ({}),
+  stream: { query: async () => ({ access_token: await streamToken() }) },
+});
+
+const session = await speech.speechToText.connect({ sampleRate: 16000 });
+```
+
+**Dart**
+
+```dart
+import 'dart:convert';
+
+import 'package:echonova_ai/echonova_ai.dart';
+import 'package:http/http.dart' as http;
+
+// Your backend's own route: it checks the user, then returns a new token.
+Future<String> streamToken() async {
+  final response = await http.post(Uri.parse('https://app.example.com/api/speech-to-text-token'));
+  if (response.statusCode != 200) {
+    throw StateError('stream token request failed: HTTP ${response.statusCode}');
+  }
+  final body = jsonDecode(response.body) as Map<String, Object?>;
+  return body['token']! as String;
+}
+
+// The streams go straight to EchoNova. This client has no credentials for REST calls.
+final speech = EchoNova.proxy(
+  baseUrl: Uri.parse('https://api.echonova.ai'),
+  auth: () async => const {},
+  streamQuery: () async => {'access_token': await streamToken()},
+);
+```
+
+A token is for one service, so use one client for Speech to Text and another, with a Text to Speech token, for Text to Speech.
+
 ## See also
 
 - [Configuration](configuration.md): base URL, default headers and custom HTTP clients.

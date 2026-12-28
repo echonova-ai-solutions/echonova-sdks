@@ -36,6 +36,7 @@ __all__ = [
     "DeleteResult",
     "JobInitiated",
     "StartedAgentSession",
+    "StreamToken",
     "SttJob",
     "SttJobStream",
     "SttResult",
@@ -345,6 +346,23 @@ class CleanJob(Model):
     metrics: CleanMetrics | None = api_field("metrics", to_model(CleanMetrics))
     error: str | None = api_field("error", to_str)
     created_at: datetime | None = api_field("createdAt", to_datetime)
+
+
+# --- Stream tokens ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class StreamToken(Model):
+    """A token that opens one live stream from a browser, without your API key.
+
+    Give it to the browser, which sends it as the ``access_token`` query parameter.
+    ``expires_in`` is how many seconds are left to open the stream; an open stream
+    keeps running after that.
+    """
+
+    token: str = api_field("token", to_str, required=True, secret=True)
+    expires_at: datetime | None = api_field("expiresAt", to_datetime)
+    expires_in: int | None = api_field("expiresIn", to_int)
 
 
 # --- Widgets ------------------------------------------------------------------------------------

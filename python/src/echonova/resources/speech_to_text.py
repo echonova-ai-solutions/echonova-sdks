@@ -24,7 +24,7 @@ from .._polling import (
     wait_flow,
 )
 from .._response import ApiResponse, async_to_raw_response_wrapper, to_raw_response_wrapper
-from ..types.models import DeleteResult, JobInitiated, SttJob, SttResult, TranscriptExport
+from ..types.models import DeleteResult, JobInitiated, StreamToken, SttJob, SttResult, TranscriptExport
 from ..types.params import RequestOptions, Terminology
 from ._base import (
     AsyncResource,
@@ -412,6 +412,14 @@ class SpeechToText(SyncResource):
         spec = _transcribe_spec(file, form, idempotency_key, wait_timeout, options)
         return self._client._request(spec, model_parser(SttResult))
 
+    def create_stream_token(self, **options: Unpack[RequestOptions]) -> StreamToken:
+        """Get a token that opens one Speech to Text stream, live or not, from a browser. Call it from your server.
+
+        The token works once, within 60 seconds: get a new one for every connection.
+        """
+        spec = RequestSpec(ops.STT_CREATE_STREAM_TOKEN, options=options)
+        return self._client._request(spec, model_parser(StreamToken))
+
 
 # --- Async --------------------------------------------------------------------------------------
 
@@ -712,6 +720,14 @@ class AsyncSpeechToText(AsyncResource):
         spec = _transcribe_spec(file, form, idempotency_key, wait_timeout, options)
         return await self._client._request(spec, model_parser(SttResult))
 
+    async def create_stream_token(self, **options: Unpack[RequestOptions]) -> StreamToken:
+        """Get a token that opens one Speech to Text stream, live or not, from a browser. Call it from your server.
+
+        The token works once, within 60 seconds: get a new one for every connection.
+        """
+        spec = RequestSpec(ops.STT_CREATE_STREAM_TOKEN, options=options)
+        return await self._client._request(spec, model_parser(StreamToken))
+
 
 # --- Raw responses ------------------------------------------------------------------------------
 
@@ -728,6 +744,7 @@ class SttJobsWithRawResponse:
 class SpeechToTextWithRawResponse:
     def __init__(self, stt: SpeechToText) -> None:
         self.transcribe = to_raw_response_wrapper(stt.transcribe)
+        self.create_stream_token = to_raw_response_wrapper(stt.create_stream_token)
         self.jobs = SttJobsWithRawResponse(stt.jobs)
 
 
@@ -743,4 +760,5 @@ class AsyncSttJobsWithRawResponse:
 class AsyncSpeechToTextWithRawResponse:
     def __init__(self, stt: AsyncSpeechToText) -> None:
         self.transcribe = async_to_raw_response_wrapper(stt.transcribe)
+        self.create_stream_token = async_to_raw_response_wrapper(stt.create_stream_token)
         self.jobs = AsyncSttJobsWithRawResponse(stt.jobs)

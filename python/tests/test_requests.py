@@ -291,6 +291,20 @@ CASES = [
         f"/v1/sound-cleaning/jobs/{JOB_ID}",
     ),
     Case(
+        "tts.create_stream_token",
+        lambda c: c.text_to_speech.create_stream_token(),
+        "POST",
+        "/v1/text-to-speech/stream-tokens",
+        result=types.StreamToken,
+    ),
+    Case(
+        "stt.create_stream_token",
+        lambda c: c.speech_to_text.create_stream_token(),
+        "POST",
+        "/v1/speech-to-text/stream-tokens",
+        result=types.StreamToken,
+    ),
+    Case(
         "widgets.create_ticket",
         lambda c: c.widgets.create_ticket(
             "wdg_abc", user={"id": "u1", "name": "Sara"}, channel="chat", ttl_seconds=600
@@ -1287,8 +1301,10 @@ def mapped_operations() -> list[dict[str, Any]]:
 
 def test_operations_match_the_mapping() -> None:
     registry = {op.name: op for op in ops.ALL}
-    assert {entry["sdk"]["python"] for entry in mapped_operations()} == set(registry)
-    for entry in mapped_operations():
+    unpublished = [{**entry, "idempotency_key": False} for entry in load_mapping()["not_published_yet"].values()]
+    expected = mapped_operations() + unpublished
+    assert {entry["sdk"]["python"] for entry in expected} == set(registry)
+    for entry in expected:
         op = registry[entry["sdk"]["python"]]
         assert (op.method, op.path) == (entry["method"], entry["path"])
         assert op.idempotency_key is entry["idempotency_key"], entry["sdk"]["python"]
