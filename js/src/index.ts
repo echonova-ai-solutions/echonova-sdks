@@ -44,8 +44,9 @@ export type { AgentVoices, Llm } from './resources/catalog.js';
 export type { AuthConnections, Secrets, Tools } from './resources/tools.js';
 
 export type {
-  AgentChannel,
+  ActiveAgentSession,
   AgentCallType,
+  AgentChannel,
   AgentSession,
   AgentSessionDetail,
   AgentSessionEndReason,
@@ -59,6 +60,7 @@ export type {
   JobStatus,
   Language,
   StartedAgentSession,
+  StreamToken,
   SttJob,
   SttJobStream,
   SttResult,
@@ -79,13 +81,18 @@ export type {
   WidgetTicket,
 } from './types/models.js';
 export type {
+  AgentVariables,
   CleanParams,
+  ClientTool,
+  ClientToolParameter,
   CreateTicketParams,
   ExportFormat,
   ExportParams,
+  FirstMessage,
   IdempotentRequestOptions,
   Keyword,
   ListParams,
+  ListSessionsParams,
   RequestOptions,
   SpeechParams,
   StartSessionParams,
@@ -257,6 +264,8 @@ export type {
 
 export { DEFAULT_TOLERANCE_SECONDS, verifyWebhook } from './webhooks.js';
 export type {
+  AgentSessionEnded,
+  AgentTranscriptReady,
   JobCompleted,
   JobFailed,
   SpendingExhausted,
@@ -265,6 +274,7 @@ export type {
   VerifyWebhookOptions,
   WebhookEvent,
   WebhookPayload,
+  WebhookTest,
 } from './webhooks.js';
 
 export { VERSION } from './version.js';

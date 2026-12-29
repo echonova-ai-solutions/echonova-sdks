@@ -48,6 +48,12 @@ def on_delivery(raw_body: bytes, headers: dict[str, str]) -> int:
             print(f"key {event.api_key_id} has used {event.percentage_used}% of its Credit Limit")
         case webhooks.SpendingExhausted():
             print(f"key {event.api_key_id} reached its Credit Limit")
+        case webhooks.AgentSessionEnded():
+            print(f"session {event.session_id} ended: {event.close_reason}, {event.duration_seconds} s")
+        case webhooks.AgentTranscriptReady():
+            print(f"transcript of session {event.session_id}: {event.transcript_url}")  # read it with your API key
+        case webhooks.WebhookTest():
+            pass  # "Send test event" in the portal
         case webhooks.UnknownEvent():
             pass  # an event this SDK version doesn't know: acknowledge it
     return 200
@@ -84,6 +90,13 @@ async function onDelivery(rawBody: Uint8Array, headers: Headers): Promise<number
     case 'spending.exhausted':
       console.log(`key ${event.apiKeyId} reached its Credit Limit`);
       break;
+    case 'session.ended':
+      console.log(`session ${event.sessionId} ended: ${event.closeReason}, ${event.durationSeconds} s`);
+      break;
+    case 'session.transcript_ready':
+      console.log(`transcript of session ${event.sessionId}: ${event.transcriptUrl}`); // read it with your API key
+      break;
+    case 'webhook.test': // "Send test event" in the portal
     case 'unknown':
       break; // an event this SDK version doesn't know: acknowledge it
   }
@@ -125,12 +138,19 @@ int onDelivery(List<int> rawBody, Map<String, String> headers) {
       print('key $apiKeyId has used $percentageUsed% of its Credit Limit');
     case SpendingExhausted(:final apiKeyId):
       print('key $apiKeyId reached its Credit Limit');
+    case AgentSessionEnded(:final sessionId, :final closeReason):
+      print('session $sessionId ended: $closeReason');
+    case AgentTranscriptReady(:final sessionId, :final transcriptUrl):
+      print('transcript of session $sessionId: $transcriptUrl'); // read it with your API key
+    case WebhookTest(): // "Send test event" in the portal
     case UnknownWebhookEvent():
       break; // an event this SDK version doesn't know: acknowledge it
   }
   return 200;
 }
 ```
+
+A `session.transcript_ready` event also carries the transcript itself (`event.transcript`, the same messages `agents.conversations.transcript` returns) when it is small enough; otherwise it is `None`/`null`, and you fetch it from `transcript_url`.
 
 Answer `401` when verification fails, and do nothing else with the request. Keep your server's clock synchronized (NTP): a drifting clock makes every delivery look stale.
 
@@ -142,9 +162,11 @@ The signature covers the body **exactly as it arrived**. If your framework parse
 | --- | --- |
 | FastAPI, Starlette | `await request.body()` |
 | Flask | `request.get_data()`, before anything reads `request.json` |
-| Express | `express.raw({ type: 'application/json' })` on the webhook route, then `req.body` (a `Buffer`) |
+| Express | `express.raw({ type: 'application/json', limit: '1mb' })` on the webhook route, then `req.body` (a `Buffer`) |
 | Next.js route handler | `new Uint8Array(await request.arrayBuffer())` |
 | Dart shelf | `await request.read().expand((chunk) => chunk).toList()` |
+
+A `session.transcript_ready` body with its transcript can be a little over 256 KiB. Many frameworks refuse a body that size unless you raise their limit; Express stops at 100 KB.
 
 `verify` takes bytes or a string. In Dart, if a framework only gives you a string, pass `utf8.encode(body)`.
 
@@ -158,9 +180,9 @@ To change a webhook's secret, choose **Rotate secret** on the webhook in the por
 
 ## Handle each event once
 
-The same delivery can arrive more than once: when your server processes it but answers too late, EchoNova sends it again. Every event the SDK parses has a `dedupe_key` (`dedupeKey` in TypeScript and Dart): the delivery's `webhook-id`, which is the same on every retry. It is also available as `webhook_id` (`webhookId`).
+The same delivery can arrive more than once: when your server processes it but answers too late, EchoNova sends it again, and someone can send it again from the portal, up to 30 days later. Every event the SDK parses has a `dedupe_key` (`dedupeKey` in TypeScript and Dart): the delivery's `webhook-id`, which is the same on every retry. It is also available as `webhook_id` (`webhookId`).
 
-Record the key **before** you do the work, in a store that every instance of your server shares and that survives restarts: a unique column in your database, or Redis `SET key value NX` with an expiry of a few days. Skip the event when the key was already there. The recipes below use an in-memory set to stay short; don't use one in production.
+Record the key **before** you do the work, in a store that every instance of your server shares and that survives restarts: a unique column in your database, or Redis `SET key value NX` with an expiry of 30 days. Skip the event when the key was already there. The recipes below use an in-memory set to stay short; don't use one in production.
 
 Two webhooks pointed at the same URL deliver the same event under two different IDs. Subscribe each event once per URL.
 
@@ -168,19 +190,21 @@ Two webhooks pointed at the same URL deliver the same event under two different 
 
 The signature covers the delivery ID, the timestamp and the body, but not the `X-Webhook-Event` header. Someone who obtains a signed delivery, for example from a log, could send it again within the timestamp tolerance under a different event name. If you record dedupe keys, a replay of a delivery you already handled is skipped, because it keeps its `webhook-id`; a delivery you never received is not.
 
-The body of every event the SDK parses names the event in a top-level `type`, which the signature covers. `verify` refuses a delivery, with the reason `payload`, when that `type` is not the event in `X-Webhook-Event`. So a signed `spending.warning` can't be passed off as a `spending.exhausted`, nor a `job.failed` as a `job.completed`, or the reverse. This holds for every event name, including ones the SDK doesn't model: a body whose `type` names another event is refused even under a misspelled or unknown `X-Webhook-Event`.
+The body of every event the SDK parses names the event in a top-level `type`, which the signature covers. `verify` refuses a delivery, with the reason `payload`, when that `type` is not the event in `X-Webhook-Event`. So a signed `spending.warning` can't be passed off as a `spending.exhausted`, nor a `job.failed` as a `job.completed`, or the reverse. This holds for every event name, including ones the SDK doesn't model: a body whose `type` names another event is refused even under a misspelled or unknown `X-Webhook-Event`. An `UnknownEvent` whose body has no `type` came under a name that isn't signed: check with the API before you act on it.
 
 Job and spending deliveries made before EchoNova added `type` to their bodies don't have it. For those, `verify` checks only that the body fits the event it is sent as, and refuses it with the reason `payload` otherwise:
 
-- a `job.completed` must carry its result (`audioUrl` for Text to Speech, `transcription` for Speech to Text) and must not have an `error` key;
+- a `job.completed` must carry its result (`audioUrl` for Text to Speech, `transcription` for Speech to Text, empty when the file has no speech) and must not have an `error` key;
 - a `job.failed` must not carry a result or a `durationSeconds` key;
 - a `spending.warning` or `spending.exhausted` must carry `creditsUsed` and `creditLimit`, which job events never have.
+
+A `session.ended`, `session.transcript_ready` or `webhook.test` must always name itself in the body.
 
 Without `type`, a `spending.warning` and a `spending.exhausted` have the same shape, so one can still be passed off as the other. Before you act on a spending event, for example by blocking a key, check the key's usage in the portal or your own records. Before you act on a `job.failed`, for example by refunding a customer, you can also get the job (`jobs.get`) and check that its status is `failed`.
 
 ## Acknowledge fast
 
-EchoNova waits only a few seconds for your answer (10 seconds when this was written; see [Delivery, retries and failures](https://echonova.ai/docs/developers/webhooks-retries)). A late answer counts as a failure, even a `200`, and the delivery is retried. After several deliveries in a row fail, the webhook is disabled, and events that happen while it is disabled are never sent.
+EchoNova waits only a few seconds for your answer (10 seconds when this was written; see [Delivery, retries and failures](https://echonova.ai/docs/developers/webhooks-retries)). A late answer counts as a failure, even a `200`, and the delivery is retried, for about 27 hours. A handler can therefore see an event hours late, and `session.ended` and `session.transcript_ready` can arrive in either order. After several deliveries in a row fail, the webhook is disabled, and events that happen while it is disabled are never sent.
 
 So: verify, record the dedupe key, hand the event to a background task or a queue, and answer `200` at once. Do the slow work, such as downloads and database updates, afterwards:
 
@@ -335,7 +359,7 @@ async function processEvent(event: WebhookEvent): Promise<void> {
 const app = express();
 
 // The raw body for this route only. Don't put express.json() in front of it.
-app.post('/webhooks/echonova', express.raw({ type: 'application/json' }), async (req, res) => {
+app.post('/webhooks/echonova', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
   let event: WebhookEvent;
   try {
     event = await verifyWebhook(req.body, req.headers, secrets);

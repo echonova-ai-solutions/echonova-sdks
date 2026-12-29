@@ -98,9 +98,10 @@ class APIConnectionError(EchoNovaError):
     again. ``False`` means it definitely did not run. ``None`` means unknown.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create``, ``agents.create``,
-    ``agents.duplicate``, ``tools.create_webhook`` and ``tools.create_openapi``): sending the call again with
-    ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create``, ``agents.sessions.start``,
+    ``agents.create``, ``agents.duplicate``, ``tools.create_webhook`` and ``tools.create_openapi``):
+    sending the call again with ``idempotency_key=`` set to it, within 24 hours (10 minutes for a session start),
+    returns the first result without a second charge.
     """
 
     def __init__(
@@ -142,9 +143,10 @@ class APIStatusError(EchoNovaError):
     commas, because single messages can contain them.
 
     ``idempotency_key`` is set on errors from calls that send one (``text_to_speech.generate``,
-    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create``, ``agents.create``,
-    ``agents.duplicate``, ``tools.create_webhook`` and ``tools.create_openapi``): sending the call again with
-    ``idempotency_key=`` set to it, within 24 hours, returns the first result without a second charge.
+    ``speech_to_text.transcribe``, ``sound_cleaning.clean``, both ``jobs.create``, ``agents.sessions.start``,
+    ``agents.create``, ``agents.duplicate``, ``tools.create_webhook`` and ``tools.create_openapi``):
+    sending the call again with ``idempotency_key=`` set to it, within 24 hours (10 minutes for a session start),
+    returns the first result without a second charge.
     """
 
     def __init__(

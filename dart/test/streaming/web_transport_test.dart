@@ -13,6 +13,7 @@ import 'dart:typed_data';
 
 import 'package:echonova_ai/echonova_ai.dart';
 import 'package:echonova_ai/src/streaming/streaming.dart';
+import 'package:echonova_ai/src/transport/ws_web.dart' show needsProxy;
 import 'package:test/test.dart';
 
 void main() {
@@ -150,7 +151,8 @@ void main() {
     ]);
   });
 
-  test('the EchoNova API itself is refused in a browser', () async {
+  test('the EchoNova API is refused in a browser without a stream token',
+      () async {
     await expectLater(
       connectTts(
         StreamOptions(wsBaseUri: Uri.parse('wss://api.echonova.ai')),
@@ -158,5 +160,13 @@ void main() {
       ),
       throwsA(isA<UnsupportedEnvironmentException>()),
     );
+  });
+
+  test('a stream token opens the EchoNova API from a browser', () {
+    final stream = Uri.parse('wss://api.echonova.ai/v1/text-to-speech/stream');
+    expect(needsProxy(stream), isTrue);
+    expect(needsProxy(stream.replace(query: 'access_token=')), isTrue);
+    expect(needsProxy(stream.replace(query: 'access_token=est_x')), isFalse);
+    expect(needsProxy(proxy), isFalse);
   });
 }

@@ -1,8 +1,9 @@
 /// Browser WebSocket transport, for Flutter web and other web apps.
 ///
 /// Browsers can't set headers on a WebSocket, and an API key in a web page
-/// can be read by anyone, so on the web EchoNova streams only go through
-/// your own backend proxy (proxy mode). The proxy authenticates the user by
+/// can be read by anyone. On the web, EchoNova streams go through your own
+/// backend proxy (proxy mode), or straight to the API with a one-use stream
+/// token your server created. The proxy authenticates the user by
 /// the cookies the browser sends with the upgrade request, or by query
 /// parameters (`StreamOptions.query`), then adds the API key upstream.
 ///
@@ -21,8 +22,15 @@ import 'dart:typed_data';
 import '../errors.dart';
 import 'ws_connection.dart';
 
-/// The host of the EchoNova API. Browsers must not connect to it directly.
+/// The host of the EchoNova API. A browser connects to it only with a stream
+/// token.
 const String _apiHost = 'api.echonova.ai';
+
+/// Whether a browser can't open [uri] itself: it is the EchoNova API, without
+/// a one-use stream token.
+bool needsProxy(Uri uri) =>
+    uri.host.toLowerCase() == _apiHost &&
+    (uri.queryParameters['access_token'] ?? '').isEmpty;
 
 /// While more than this many bytes wait in the browser's send buffer,
 /// [WebSocketConnection.flush] waits.
@@ -81,8 +89,8 @@ extension type _CloseEvent._(JSObject _) implements JSObject {
 ///
 /// [headers] can't be sent by a browser and are ignored: authenticate the
 /// stream with cookies, or with query parameters in [uri]. Connecting to the
-/// EchoNova API itself throws [UnsupportedEnvironmentException]; connect to
-/// your proxy instead.
+/// EchoNova API itself without a stream token throws
+/// [UnsupportedEnvironmentException].
 ///
 /// Throws [APIConnectionException] when the browser can't open the stream
 /// (it doesn't say why), and [APITimeoutException] when opening takes longer
@@ -95,13 +103,14 @@ Future<WebSocketConnection> openWebSocket(
   if (uri.scheme != 'ws' && uri.scheme != 'wss') {
     throw ArgumentError.value(uri, 'uri', 'not a ws:// or wss:// URL');
   }
-  if (uri.host.toLowerCase() == _apiHost) {
+  if (needsProxy(uri)) {
     return Future.error(
       UnsupportedEnvironmentException(
-        'Browsers stream through your own backend proxy, never directly '
-        'from the EchoNova API: a browser cannot send the API key on a '
-        'WebSocket, and a key in a web page is readable by anyone. Use '
-        'EchoNova.proxy with your backend URL.',
+        'A browser cannot open a stream from the EchoNova API with an API '
+        'key: it cannot send the key on a WebSocket, and a key in a web page '
+        'is readable by anyone. Use EchoNova.proxy with your backend URL, or '
+        "with a one-use stream token from your server in streamQuery's "
+        'access_token.',
       ),
     );
   }

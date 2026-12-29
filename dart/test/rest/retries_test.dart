@@ -28,7 +28,6 @@ void main() {
       'sent again', () {
     final posts = <String, Future<Object?> Function(EchoNova client)>{
       'widgets.createTicket': (c) => c.widgets.createTicket('wdg_1'),
-      'agents.sessions.start': (c) => c.agents.sessions.start('agent-1'),
       'agents.sessions.end': (c) => c.agents.sessions.end('agent-1', 's-1'),
     };
     for (final MapEntry(key: name, value: call) in posts.entries) {
@@ -50,18 +49,17 @@ void main() {
   });
 
   test(
-      'a retried agent session start would open a second session, so a '
-      'timeout is not retried either', () async {
-    final h = makeClient(
-      (_, __) => Completer<http.Response>().future,
-      timeout: const Duration(milliseconds: 50),
-    );
-    await expectLater(
-      h.client.agents.sessions.start('agent-1'),
-      throwsA(isA<APITimeoutException>()
-          .having((e) => e.mayHaveExecuted, 'mayHaveExecuted', isTrue)),
-    );
-    expect(h.api.requests, hasLength(1));
+      'an agent session start sends a key, so a lost response is retried: '
+      'the API answers a repeat with the same session', () async {
+    final h = makeClient((_, index) => index == 0
+        ? lostResponse()
+        : ok({'id': 's-1', 'status': 'active', 'token': 'room-token'}));
+    final started = await h.client.agents.sessions.start('agent-1');
+    expect(started.id, 's-1');
+    expect(h.api.requests, hasLength(2));
+    final keys = h.api.requests.map((r) => r.headers['idempotency-key']);
+    expect(keys.toSet(), hasLength(1));
+    expect(keys.first, isNotNull);
   });
 
   test('a busy agent is reported at once, with its Retry-After', () async {
@@ -77,23 +75,27 @@ void main() {
     expect(h.time.sleeps, isEmpty);
   });
 
-  test('a busy agent is known by its errorCode, whatever the message',
-      () async {
-    const message = 'A new wording of the busy message.';
-    final h = makeClient((_, __) => failure(429, message,
-        headers: {'retry-after': '30'},
-        extra: {'errorCode': 'concurrency_limit'}));
-    await expectLater(
-      h.client.agents.sessions.start('agent-1'),
-      throwsA(isA<ConcurrencyLimitException>()
-          .having(
-              (e) => e.retryAfter, 'retryAfter', const Duration(seconds: 30))
-          .having((e) => e.errorCode, 'errorCode', 'concurrency_limit')
-          .having((e) => e.errorMessage, 'errorMessage', message)),
-    );
-    expect(h.api.requests, hasLength(1)); // a retry would open a second session
-    expect(h.time.sleeps, isEmpty);
-  });
+  for (final status in [429, 409]) {
+    test(
+        'a busy agent ($status) is known by its errorCode, whatever the message',
+        () async {
+      const message = 'A new wording of the busy message.';
+      final h = makeClient((_, __) => failure(status, message,
+          headers: {'retry-after': '30'},
+          extra: {'errorCode': 'concurrency_limit'}));
+      await expectLater(
+        h.client.agents.sessions.start('agent-1'),
+        throwsA(isA<ConcurrencyLimitException>()
+            .having(
+                (e) => e.retryAfter, 'retryAfter', const Duration(seconds: 30))
+            .having((e) => e.errorCode, 'errorCode', 'concurrency_limit')
+            .having((e) => e.errorMessage, 'errorMessage', message)),
+      );
+      expect(
+          h.api.requests, hasLength(1)); // a retry would open a second session
+      expect(h.time.sleeps, isEmpty);
+    });
+  }
 
   test('an agent session start that failed to connect is retried', () async {
     final h = makeClient((_, index) => index == 0
@@ -164,7 +166,7 @@ void main() {
       http.Response('<html>504 Gateway Time-out</html>', 504),
     ]) {
       final h = makeClient((_, __) => response);
-      await expectLater(h.client.agents.sessions.start('agent-1'),
+      await expectLater(h.client.agents.sessions.end('agent-1', 's-1'),
           throwsA(isA<ServerException>()));
       expect(h.api.requests, hasLength(1));
     }
@@ -388,7 +390,7 @@ void main() {
     test('a POST without a key is not retried and may have run', () async {
       final h = makeClient((_, __) => http.Response('not json', 200));
       await expectLater(
-        h.client.agents.sessions.start('agent-1'),
+        h.client.agents.sessions.end('agent-1', 's-1'),
         throwsA(isA<ProtocolException>()
             .having((e) => e.mayHaveExecuted, 'mayHaveExecuted', isTrue)),
       );
@@ -438,7 +440,7 @@ void main() {
             status,
           ));
       try {
-        await h.client.agents.sessions.start('agent-1');
+        await h.client.agents.sessions.end('agent-1', 's-1');
         fail('HTTP $status succeeded');
       } on APIStatusException catch (error) {
         final rule = errorRules.ruleById(error.rule!)!;

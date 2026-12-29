@@ -57,7 +57,8 @@ class MicGate {
     if (mode == MicOnJoin.afterOpening) _openNow();
   }
 
-  /// The call is over: never open after this.
+  /// The call is over, or the app controls the microphone: never open after
+  /// this.
   void close() {
     _closed = true;
     _timer?.cancel();

@@ -258,14 +258,121 @@ The Python SDK doesn't run in browsers, so its streams always send the `auth` he
 
 [`proxy-examples/`](../../proxy-examples/README.md) has two reference proxies, in FastAPI (Python) and Express (Node). They behave the same way, don't depend on any SDK, and are tested in CI. Use one as it is, or as a blueprint for your own framework. They:
 
-- **forward only an allow-list of routes.** The Text to Speech, Speech to Text and Sound Cleaning REST routes, each with its own method, and the two streams. Anything else gets `404`. A proxy that forwarded any path would let every signed-in user do anything your key can do, so it is never an open proxy. Delete the routes your app doesn't use.
-- **guard agent sessions, and keep widget tickets server-side.** Starting an agent session spends workspace credits, so the proxies forward it only for the agents you list, let each user read and end only their own sessions, and pass on only the start fields an app may set. A widget ticket admits one visitor: that route is left out, and your backend mints tickets directly with the SDK. See [Agents and widgets](agents-and-widgets.md).
+- **forward only an allow-list of routes.** The Text to Speech, Speech to Text and Sound Cleaning REST routes, each with its own method, and the three streams. Anything else gets `404`. A proxy that forwarded any path would let every signed-in user do anything your key can do, so it is never an open proxy. Delete the routes your app doesn't use.
+- **guard agent sessions, and keep widget tickets server-side.** Starting an agent session spends workspace credits, so the proxies forward it only for the agents you list, let each user read and end only their own sessions, and refuse settings an app may not choose. A widget ticket admits one visitor: that route is left out, and your backend mints tickets directly with the SDK. See [Agents and widgets](agents-and-widgets.md).
 - **authenticate each user and apply a quota.** Both are hooks you replace: the demo `authenticate` hook accepts one static token and must not reach production.
 - **keep each user's jobs to that user.** Every user's calls reach the API with the same key, so the proxies record which user created each job and answer `404` when anyone else reads, exports or deletes it. The job list routes are left out for the same reason, and an `Idempotency-Key` is scoped to the user before it is forwarded. The demo job store keeps records in memory: replace it with your database.
 - **add the key upstream and never return it.** The key comes only from the proxy's environment. The app's own `Authorization` and `Cookie` headers are dropped before forwarding, and only a short list of safe response headers comes back, including `Retry-After`, `X-RateLimit-*` and `X-Request-Id`.
 - **stream everything and relay WebSockets faithfully.** Uploads are never held in memory, and a rejected stream handshake or a stream's close code reaches the app unchanged, so the SDK raises the same errors as it would without a proxy.
 
 Before you deploy one, work through the [security checklist](../../proxy-examples/README.md#security-checklist). Webhooks don't go through the proxy: receive and [verify](webhooks.md) them on your server.
+
+## Stream tokens: a browser stream without a proxy
+
+For the live speech streams, a browser can connect straight to EchoNova with a stream token. Your server asks EchoNova for the token with the API key, and the browser puts the token in the stream URL. The key stays on your server, and the audio doesn't pass through it.
+
+- `speech_to_text.create_stream_token()` (`createStreamToken()`) returns a token for the two Speech to Text streams. `text_to_speech.create_stream_token()` returns one for the Text to Speech stream.
+- A token opens **one** stream, within **60 seconds**. A stream that is open keeps running after that. Ask for a new token for every connection.
+- The stream counts as the key's own: its usage, limits and credits. A key that is disabled, deleted or expired stops its unused tokens at once.
+- Only the three streams take a token. Every other call needs the API key, so it still goes through your backend.
+
+On your server, with the API key:
+
+**Python**
+
+```python
+from echonova import EchoNova
+
+client = EchoNova()
+
+
+def speech_to_text_token() -> dict[str, str]:
+    return {"token": client.speech_to_text.create_stream_token().token}
+```
+
+**TypeScript**
+
+```ts
+import EchoNova from '@echonova/ai';
+
+const client = new EchoNova();
+
+export async function speechToTextToken(): Promise<{ token: string }> {
+  const { token } = await client.speechToText.createStreamToken();
+  return { token };
+}
+```
+
+**Dart**
+
+```dart
+import 'package:echonova_ai/echonova_ai.dart';
+
+final client = EchoNova();
+
+Future<Map<String, String>> speechToTextToken() async {
+  final minted = await client.speechToText.createStreamToken();
+  return {'token': minted.token};
+}
+
+void main() async => print((await speechToTextToken()).keys);
+```
+
+The SDKs keep the token out of their logs, errors and printed objects. Don't log it yourself.
+
+Check that the user is signed in to your app before you hand a token out: whoever holds it can open one stream on your account.
+
+In the browser, give the client the token for every connection. The SDKs call the query function before each attempt, so a reconnect gets a fresh one:
+
+**TypeScript**
+
+```ts
+import EchoNova from '@echonova/ai';
+
+// Your backend's own route: it checks the user, then returns a new token.
+async function streamToken(): Promise<string> {
+  const response = await fetch('/api/speech-to-text-token', { method: 'POST' });
+  if (!response.ok) throw new Error(`stream token request failed: HTTP ${response.status}`);
+  const { token } = (await response.json()) as { token: string };
+  return token;
+}
+
+// No baseURL: the streams go straight to EchoNova. This client has no credentials for REST calls.
+const speech = new EchoNova({
+  auth: async () => ({}),
+  stream: { query: async () => ({ access_token: await streamToken() }) },
+});
+
+const session = await speech.speechToText.connect({ sampleRate: 16000 });
+```
+
+**Dart**
+
+```dart
+import 'dart:convert';
+
+import 'package:echonova_ai/echonova_ai.dart';
+import 'package:http/http.dart' as http;
+
+// Your backend's own route: it checks the user, then returns a new token.
+Future<String> streamToken() async {
+  final response = await http.post(Uri.parse('https://app.example.com/api/speech-to-text-token'));
+  if (response.statusCode != 200) {
+    throw StateError('stream token request failed: HTTP ${response.statusCode}');
+  }
+  final body = jsonDecode(response.body) as Map<String, Object?>;
+  return body['token']! as String;
+}
+
+// The streams go straight to EchoNova. This client has no credentials for REST calls.
+final speech = EchoNova.proxy(
+  baseUrl: Uri.parse('https://api.echonova.ai'),
+  auth: () async => const {},
+  streamQuery: () async => {'access_token': await streamToken()},
+);
+```
+
+A token is for one service, so use one client for Speech to Text and another, with a Text to Speech token, for Text to Speech.
 
 ## See also
 

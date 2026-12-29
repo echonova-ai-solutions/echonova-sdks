@@ -321,13 +321,26 @@ jobs:
       - run: flutter analyze --fatal-infos
       - run: dart format --output=none --set-exit-if-changed lib test
       - run: flutter test
+      # The core package is released first. Until the version this one asks for is on pub.dev,
+      # the two steps after this can't pass, so they wait for it.
+      - name: Is the echonova_ai it asks for on pub.dev?
+        id: core
+        run: |
+          version=$(sed -n 's/^  echonova_ai: ^//p' pubspec.yaml)
+          test -n "$version"
+          releases=$(curl -fsS --retry 3 https://pub.dev/api/packages/echonova_ai)
+          published=$(jq --arg v "$version" 'any(.versions[]; .version == $v)' <<< "$releases")
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          "$published" || echo "::warning::echonova_ai $version is not on pub.dev yet: not tested against the published package"
       # Against the published core package, as apps get it.
       - name: Tests with the published echonova_ai
+        if: steps.core.outputs.published == 'true'
         run: |
           rm pubspec_overrides.yaml
           flutter pub get
           flutter test
       - run: dart pub publish --dry-run
+        if: steps.core.outputs.published == 'true'
 
   flutter-sample:
     name: Flutter sample app

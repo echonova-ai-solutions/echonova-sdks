@@ -9,7 +9,7 @@ If you call the EchoNova API directly, with `requests`, `fetch`, `package:http` 
 | remember which endpoint uses camelCase JSON and which uses snake_case form fields | one naming convention per language; the SDK sends the API's spelling |
 | build `multipart/form-data` with an `audio/…` content type | pass a path, bytes or a file |
 | poll `GET …/jobs/{jobId}` in a loop | `jobs.wait(job)` |
-| write retry logic, and hope it never resends a paid `POST` | retries are built in: synchronous calls retry with an idempotency key, and other paid requests are never sent twice |
+| write retry logic, and hope it never resends a paid `POST` | retries are built in: calls that carry an idempotency key are retried and charged once, and any other `POST` that may have run is not sent again |
 | `GET` the signed `audioUrl` without the auth header | `client.download(url)`, or `jobs.download(job)` for a fresh link |
 | compute an HMAC over the webhook body | `webhooks.verify()` / `verifyWebhook()` |
 
@@ -31,8 +31,10 @@ Each endpoint is one method. Python names are shown; TypeScript and Dart use the
 | `GET /v1/speech-to-text/jobs/{jobId}/export` | `speech_to_text.jobs.export` |
 | `POST /v1/sound-cleaning` | `sound_cleaning.clean` |
 | `GET /v1/sound-cleaning/jobs`, `GET`, `DELETE …/jobs/{jobId}` | `sound_cleaning.jobs.list`, `.get`, `.delete` |
+| `POST /v1/text-to-speech/stream-tokens` | `text_to_speech.create_stream_token` |
+| `POST /v1/speech-to-text/stream-tokens` | `speech_to_text.create_stream_token` |
 | `POST /v1/widgets/{publicId}/tickets` | `widgets.create_ticket` |
-| `POST /v1/agents/{agentId}/sessions`, `GET …/{sessionId}`, `POST …/{sessionId}/end` | `agents.sessions.start`, `.get`, `.end` |
+| `POST /v1/agents/{agentId}/sessions`, `GET …`, `GET …/{sessionId}`, `POST …/{sessionId}/end` | `agents.sessions.start`, `.list`, `.get`, `.end` |
 | `wss://…/v1/text-to-speech/stream` | `text_to_speech.connect()` (and `speak()`) |
 | `wss://…/v1/speech-to-text/stream` | `speech_to_text.connect()` (and `transcribe_stream()`) |
 

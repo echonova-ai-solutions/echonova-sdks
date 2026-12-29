@@ -157,8 +157,8 @@ try {
 
 Most EchoNova `POST` requests are paid: they synthesize, transcribe or clean audio. What the SDK may retry depends on whether the API can recognise a repeat:
 
-- **These calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text), `clean` (Sound Cleaning), creating a job (`jobs.create`), creating or copying an agent (`agents.create`, `agents.duplicate`) and creating a workspace tool (`tools.create_webhook`, `tools.create_openapi`; `createWebhook` and `createOpenApi` in TypeScript and Dart) send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
-- **Other `POST` requests don't**, such as starting or ending an agent session, or minting a widget ticket. The SDK retries them only when the first attempt can't have run.
+- **These calls carry an idempotency key.** `generate` (Text to Speech), `transcribe` (Speech to Text), `clean` (Sound Cleaning), creating a job (`jobs.create`), starting an agent session, creating or copying an agent (`agents.create`, `agents.duplicate`) and creating a workspace tool (`tools.create_webhook`, `tools.create_openapi`; `createWebhook` and `createOpenApi` in TypeScript and Dart) send an `Idempotency-Key` header, the same one on every retry of the call. The API answers a repeated key with the first result and charges once, so the SDK can retry these calls safely.
+- **Other `POST` requests don't**, such as ending an agent session or minting a widget ticket. The SDK retries them only when the first attempt can't have run.
 - **Agent-management changes without a key are not sent again after a lost response either**: `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls such as `agents.workflow.save_draft`. Their errors carry `may_have_executed` (`mayHaveExecuted`). `DELETE` calls such as `agents.client_tools.remove` are retried, so a retry can raise `NotFoundError` although the first try succeeded. See [Managing agents](agent-management.md#retries).
 - **`PUT` and `PATCH` requests are treated like a `POST` without a key**, such as changing an agent or saving its workflow draft: the "Other `POST`" column of the table applies to them.
 
@@ -191,7 +191,7 @@ Some details:
 
 ## Idempotency keys
 
-The SDK makes a new key for each call. To retry safely across calls, processes or restarts (a job queue, a crashed worker), pass your own: the same key returns the first result, charged once, for 24 hours. Errors from these calls carry the key they used (`idempotency_key` / `idempotencyKey`), so you can also retry with the error's key.
+The SDK makes a new key for each call. To retry safely across calls, processes or restarts (a job queue, a crashed worker), pass your own: the same key returns the first result, charged once, for 24 hours (10 minutes for an agent session start). Errors from these calls carry the key they used (`idempotency_key` / `idempotencyKey`), so you can also retry with the error's key.
 
 **Python**
 
@@ -347,7 +347,7 @@ client.close();
 
 - **Speech to Text** (`transcribe`, `jobs.create`): `speech_to_text.jobs.find_candidates(sent_at)` matches on time only. Compare the candidates' duration and language with what you sent.
 - **Sound Cleaning** (`clean`): list `sound_cleaning.jobs.list()` and look at the newest jobs' file name and creation time.
-- **Agent sessions** (`agents.sessions.start`): never sent twice, because a second start would open a second session. See [Agents and widgets](agents-and-widgets.md).
+- **Agent sessions** (`agents.sessions.start`): `agents.sessions.list()` shows the open ones. See [Agents and widgets](agents-and-widgets.md).
 - **Streams:** a synthesis that was sent but not started is never resent, because it may already have been charged. Its error says whether it was (`charge_state`, or `chargeStateOf()`). See [Streaming](streaming.md).
 
 ## Rate limits and `Retry-After`
@@ -363,7 +363,7 @@ A `RateLimitError` that reaches your code means the endpoint is busier than the 
 Two other errors also use `429` or concern limits, but **waiting won't clear them the same way**:
 
 - **`SpendingLimitError`** (`429` "Monthly spending limit exhausted", or a stream closed with code `4029`): the key reached its Credit Limit for the billing cycle. It is never retried. Raise or clear the limit on the key, or wait for the next cycle.
-- **`ConcurrencyLimitError`**: the workspace has no free stream slot ("Too many concurrent streams"), or an agent is busy: it has as many calls or chats open as it allows. The SDK knows a busy agent by the response's `errorCode` `concurrency_limit` (`err.error_code` / `err.errorCode`), not only by its message, and never retries it, even though it carries `Retry-After`: sending a session start again could open a second session. For a busy agent `retry_after` / `retryAfter` is 30 seconds; for an agent that reached its limit for today it is `None` / `null` (try again after midnight UTC). Close streams you no longer need. When opening a stream, `wait_for_slot` / `waitForSlot` keeps retrying for a while.
+- **`ConcurrencyLimitError`**: the workspace has no free stream slot ("Too many concurrent streams"), or an agent is busy: it has as many calls or chats open as it allows. The SDK knows a busy agent by the response's `errorCode` `concurrency_limit` (`err.error_code` / `err.errorCode`), not only by its message, and never retries it, even though it carries `Retry-After`, because a person is waiting for the call to start. For a busy agent `retry_after` / `retryAfter` is 30 seconds; for an agent that reached its limit for today it is `None` / `null` (try again after midnight UTC). Close streams you no longer need. When opening a stream, `wait_for_slot` / `waitForSlot` keeps retrying for a while.
 
 `InsufficientBalanceError` (`402`, or stream close `4002`) means the workspace has no credits left. A REST call that gets `402` did not run. Add credits.
 

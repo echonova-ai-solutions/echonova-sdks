@@ -1,8 +1,9 @@
 /**
  * Handle errors, including a request whose response was lost.
  *
- * A POST that was fully sent may have run and been charged even if no response
- * arrived. The SDK never sends it again on its own; this shows how to check.
+ * textToSpeech.generate sends an Idempotency-Key, so the SDK retries it safely
+ * after a lost response or a server error. If it still fails, sending it again
+ * with the same key returns the first result, without a second charge.
  *
  *     ECHONOVA_API_KEY=ek_... node --experimental-strip-types examples/error-handling.ts VOICE_ID
  */
@@ -12,6 +13,7 @@ import EchoNova, {
   APIStatusError,
   InvalidRequestError,
   RateLimitError,
+  RequestInProgressError,
   SpendingLimitError,
 } from '@echonova/ai';
 
@@ -33,16 +35,9 @@ try {
     console.log('the key reached its Credit Limit; raise it in the portal');
   } else if (err instanceof RateLimitError) {
     console.log(`still rate limited after retries; try again in ${err.retryAfter} s`);
-  } else if (err instanceof APIConnectionError) {
-    if (err.mayHaveExecuted === false) {
-      console.log('the request did not run; it is safe to send it again');
-    } else if (err.sentAt) {
-      // true or null (unknown): it may have run and been charged
-      const candidates = await client.textToSpeech.jobs.findCandidates(err.sentAt, { text });
-      console.log(`no response, but ${candidates.length} matching job(s) exist; check them before retrying`);
-    } else {
-      console.log('the request may have run; check your recent jobs before sending it again');
-    }
+  } else if (err instanceof APIConnectionError || err instanceof RequestInProgressError) {
+    // Retried already. Sending it again with this key returns the first result, never a second charge.
+    console.log(`no result yet; send it again later with idempotencyKey: '${err.idempotencyKey}'`);
   } else if (err instanceof APIStatusError) {
     console.log(`${err.statusCode} ${err.errorMessage} (request ${err.requestId})`);
   } else {

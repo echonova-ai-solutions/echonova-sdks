@@ -30,6 +30,7 @@ import {
   JOB_CREATING_ROUTES,
   JOB_NOT_FOUND,
   MAX_SESSION_START_BODY,
+  SESSION_LIST_ROUTE,
   SESSION_NOT_FOUND,
   SESSION_START_ROUTE,
   agentIdOf,
@@ -40,6 +41,7 @@ import {
   matchRest,
   productOf,
   sessionIdOf,
+  sessionList,
   sessionStartBody,
 } from './routes.js';
 
@@ -150,6 +152,7 @@ export async function handleHttp(req, res, ctx) {
   const agentId = agentIdOf(route.template, path);
   const sessionId = sessionIdOf(route.template, path);
   const startsSession = `${method} ${route.template}` === SESSION_START_ROUTE;
+  const listsSessions = `${method} ${route.template}` === SESSION_LIST_ROUTE;
   if (agentId !== null && !settings.agentIds.has(agentId)) {
     return fail(404, { message: AGENT_NOT_FOUND, extra: { outcome: 'agent_not_allowed' } });
   }
@@ -190,7 +193,7 @@ export async function handleHttp(req, res, ctx) {
   let body;
   const length = req.headers['content-length'];
   if (startsSession) {
-    // Read the small JSON body whole and forward only the fields apps may set.
+    // Read the small JSON body whole, to refuse the fields apps may not set.
     /** @type {Buffer[]} */
     const chunks = [];
     try {
@@ -200,11 +203,11 @@ export async function handleHttp(req, res, ctx) {
       if (hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
       throw err;
     }
-    const filtered = sessionStartBody(Buffer.concat(chunks));
-    if (filtered === null) return fail(400, { message: 'The request body must be a JSON object' });
-    body = filtered;
+    const start = sessionStartBody(Buffer.concat(chunks));
+    if ('error' in start) return fail(400, { message: start.error });
+    body = start.body;
     headers['content-type'] = 'application/json';
-    headers['content-length'] = String(filtered.length);
+    headers['content-length'] = String(start.body.length);
   } else if (method === 'POST' && (length !== undefined || req.headers['transfer-encoding'] !== undefined)) {
     if (length !== undefined) {
       if (!/^\d+$/.test(length)) return fail(400, { message: 'Invalid Content-Length' });
@@ -227,7 +230,9 @@ export async function handleHttp(req, res, ctx) {
     dispatcher: ctx.dispatcher,
     redirect: /** @type {const} */ ('error'),
     window: null,
-    signal: hangup.signal,
+    // A started session is recorded for its starter even when the app has hung up: they can still
+    // find it and end it.
+    signal: startsSession ? undefined : hangup.signal,
   };
   try {
     upstream = await fetch(settings.upstreamUrl + path + (query ? `?${query}` : ''), /** @type {any} */ (init));
@@ -277,6 +282,35 @@ export async function handleHttp(req, res, ctx) {
     }
   }
   if (deletesJob) await ctx.jobs.endDelete(product, jobId, user, ok);
+  if (startsSession && hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
+
+  /** @type {Buffer | null} the caller's own sessions, from a session list */
+  let owned = null;
+  if (listsSessions && ok) {
+    // The list holds every user's sessions of the agent: relay the caller's, never the list as it came.
+    /** @type {Buffer[]} */
+    const parts = [];
+    let size = 0;
+    try {
+      for await (const chunk of upstream.body ? Readable.fromWeb(/** @type {any} */ (upstream.body)) : []) {
+        size += chunk.length;
+        if (size > MAX_JOB_RESPONSE) throw new BodyTooLarge();
+        parts.push(Buffer.from(chunk));
+      }
+    } catch (err) {
+      if (hangup.signal.aborted) return done(499, { outcome: 'client_closed' });
+      return fail(502, { extra: { upstream_error: errorName(err) } });
+    }
+    const listed = sessionList(Buffer.concat(parts));
+    if (!listed) return fail(502, { extra: { outcome: 'session_list_unreadable' } });
+    const mine = [];
+    for (const session of listed.sessions) {
+      const id = /** @type {{ id?: unknown } | null} */ (session)?.id;
+      if (isJobId(id) && (await ctx.jobs.isOwner(AGENT_SESSIONS, id, user))) mine.push(session);
+    }
+    // A fresh envelope: any other top-level field of the list (a count, a meta block) may describe other users.
+    owned = Buffer.from(JSON.stringify({ data: mine, success: true, statusCode: upstream.status, errorMessage: null }));
+  }
 
   const responseHeaders = safeResponseHeaders(upstream.headers.entries());
   const upstreamRid = upstream.headers.get('x-request-id');
@@ -286,6 +320,10 @@ export async function handleHttp(req, res, ctx) {
   res.statusCode = upstream.status;
   done(upstream.status, { upstream_request_id: upstreamRid ?? undefined });
 
+  if (owned) {
+    res.end(owned);
+    return;
+  }
   if (kept && complete) {
     res.end(Buffer.concat(kept));
     return;

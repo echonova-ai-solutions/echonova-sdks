@@ -10,6 +10,7 @@ Future<AgentCall> startInterview({
   required Future<String> Function() userToken,
   required void Function(String questionId) showQuestion,
   required void Function(String speaker, String text) showLine,
+  required void Function(String status) showStatus,
 }) async {
   final client = EchoNova.proxy(
     baseUrl: Uri.parse(const String.fromEnvironment('PROXY_URL')),
@@ -18,6 +19,12 @@ Future<AgentCall> startInterview({
 
   final call = await client.agents.sessions.connect(
     const String.fromEnvironment('AGENT_ID'),
+    onProgress: (step) => showStatus(switch (step) {
+      CallProgress.connecting => 'Connecting…',
+      CallProgress.joiningCall => 'Joining the call…',
+      CallProgress.agentJoined => 'The agent joined…',
+      CallProgress.agentReady => 'Ready',
+    }),
     config: AgentSessionConfig(
       clientTools: [
         // The agent waits for these answers.

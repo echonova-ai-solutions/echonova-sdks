@@ -45,14 +45,15 @@ final class RequestOptions {
 
   /// The `Idempotency-Key` for `textToSpeech.generate`,
   /// `textToSpeech.jobs.create`, `speechToText.transcribe`,
-  /// `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`,
-  /// `agents.duplicate`, `tools.createWebhook` or `tools.createOpenApi`,
-  /// which accept one.
+  /// `speechToText.jobs.create`, `soundCleaning.clean`,
+  /// `agents.sessions.start`, `agents.create`, `agents.duplicate`,
+  /// `tools.createWebhook` or `tools.createOpenApi`, which accept one.
   ///
   /// Those calls always send a key, so the SDK can retry them safely: by
   /// default a new random one per call, the same on every retry. Pass your
   /// own to retry safely across processes or restarts: repeating a key
-  /// within 24 hours returns the first result and is not charged again. A
+  /// within 24 hours (10 minutes for a session start) returns the first
+  /// result and is not charged again. A
   /// new request needs a new key. Other calls throw [ArgumentError] when it
   /// is set.
   final String? idempotencyKey;

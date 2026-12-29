@@ -9,6 +9,7 @@ import 'package:meta/meta.dart';
 
 import 'call.dart';
 import 'config.dart';
+import 'events.dart';
 import 'protocol/client_tools.dart';
 import 'room/call_room.dart';
 import 'room/livekit_room.dart';
@@ -22,6 +23,10 @@ extension AgentCalls on AgentSessions {
   /// permission prompt comes before the session starts; [AgentCall.hangUp]
   /// later leaves the call and ends the session.
   ///
+  /// [onProgress] is told each [CallProgress] step, once and in order:
+  /// [CallProgress.connecting] right away, then the rest as the call
+  /// starts, also after this returns. An error it throws is only logged.
+  ///
   /// Throws [ArgumentError] for invalid client tools (before anything is
   /// started), an [EchoNovaException] when the session can't be started,
   /// and the platform's error when the microphone can't be opened or the
@@ -30,12 +35,14 @@ extension AgentCalls on AgentSessions {
     String agentId, {
     AgentSessionConfig config = const AgentSessionConfig(),
     RequestOptions? options,
+    OnCallProgress? onProgress,
   }) => connectWithRoom(
     this,
     agentId,
     room: LiveKitCallRoom(),
     config: config,
     options: options,
+    onProgress: onProgress,
   );
 }
 
@@ -49,8 +56,11 @@ Future<AgentCall> connectWithRoom(
   required AgentSessionConfig config,
   RequestOptions? options,
   DateTime Function()? clock,
+  OnCallProgress? onProgress,
 }) async {
   ClientToolRouter(config.clientTools); // throws for invalid tools
+  reportProgress(onProgress, CallProgress.connecting);
+  final definitions = [for (final tool in config.clientTools) ?tool.definition];
   final StartedAgentSession session;
   try {
     if (config.audio.micOnJoin != MicOnJoin.manual) {
@@ -59,6 +69,12 @@ Future<AgentCall> connectWithRoom(
     session = await sessions.start(
       agentId,
       channel: AgentChannel.voice,
+      language: config.language,
+      variables: config.variables,
+      firstMessage: config.firstMessage,
+      idleTimeoutSeconds: config.idleTimeout?.inSeconds,
+      maxPauseSeconds: config.maxPause?.inSeconds,
+      clientTools: definitions.isEmpty ? null : definitions,
       options: options,
     );
   } on Object {
@@ -87,6 +103,7 @@ Future<AgentCall> connectWithRoom(
       endSession: endSession,
       config: config,
       clock: clock,
+      onProgress: onProgress,
     );
   } on Object {
     await _endQuietly(endSession);

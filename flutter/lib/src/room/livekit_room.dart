@@ -8,6 +8,7 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 
 import '../config.dart';
 import 'call_room.dart';
+import 'departures.dart';
 
 /// A LiveKit room for one call.
 class LiveKitCallRoom implements CallRoom {
@@ -15,26 +16,36 @@ class LiveKitCallRoom implements CallRoom {
   LiveKitCallRoom() : _room = lk.Room() {
     _listener = _room.createListener()
       ..listen((event) {
+        if (event is lk.RoomReconnectingEvent) _departures.reconnecting();
+        if (event is lk.RoomReconnectedEvent) {
+          final present = _room.remoteParticipants.keys.toSet();
+          _departures.reconnected(present).map(MemberLeft.new).forEach(_signal);
+        }
         final signal = switch (event) {
           lk.ParticipantConnectedEvent(:final participant) => MemberJoined(
             _member(participant),
           ),
-          lk.ParticipantDisconnectedEvent(:final participant) => MemberLeft(
-            participant.identity,
-          ),
+          lk.ParticipantDisconnectedEvent(:final participant)
+              when _departures.left(participant.identity) =>
+            MemberLeft(participant.identity),
           lk.ParticipantAttributesChanged(:final participant)
               when participant is lk.RemoteParticipant =>
             MemberAttributesChanged(_member(participant)),
           lk.RoomDisconnectedEvent() => const RoomDisconnected(),
           _ => null,
         };
-        if (signal != null && !_signals.isClosed) _signals.add(signal);
+        if (signal != null) _signal(signal);
       });
+  }
+
+  void _signal(RoomSignal signal) {
+    if (!_signals.isClosed) _signals.add(signal);
   }
 
   final lk.Room _room;
   late final lk.EventsListener<lk.RoomEvent> _listener;
   final _signals = StreamController<RoomSignal>.broadcast(sync: true);
+  final _departures = Departures();
   lk.LocalAudioTrack? _preparedMic;
 
   static const _publishOnBehalf = 'lk.publish_on_behalf';
@@ -76,8 +87,13 @@ class LiveKitCallRoom implements CallRoom {
   };
 
   @override
-  bool get isMicrophoneEnabled =>
-      _room.localParticipant?.isMicrophoneEnabled() ?? false;
+  bool get isMicrophoneEnabled {
+    final microphone = _room.localParticipant?.getTrackPublicationBySource(
+      lk.TrackSource.microphone,
+    );
+    // The track changes at once; its publication follows a moment later.
+    return !(microphone?.track?.muted ?? true);
+  }
 
   @override
   Future<void> prepareMicrophone(AudioOptions audio) async {

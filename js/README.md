@@ -65,7 +65,7 @@ The examples use `await using`, which needs TypeScript 5.2 or later, or Node.js 
 | `maxResponseBytes` | 64 MiB | The largest successful response, or download into memory, the SDK reads. Past it: `ProtocolError`, connection closed. Downloads to a file are not capped. |
 | `downloadTimeout` | `600000` | Milliseconds one download may take, retries included. Past it: `APITimeoutError` (`kind: 'total'`), no file left. `null` for no limit. |
 
-Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create()`, `agents.create()`, `agents.duplicate()`, `tools.createWebhook()` and `tools.createOpenApi()` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
+Every API method takes per-call options as its last argument: `signal`, `timeout`, `maxRetries`, `deadline` and `headers`. `textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create()`, `agents.sessions.start()`, `agents.create()`, `agents.duplicate()`, `tools.createWebhook()` and `tools.createOpenApi()` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries)).
 
 ```ts
 import EchoNova from '@echonova/ai';
@@ -227,7 +227,7 @@ console.log((await feeding).jobId);
 
 `live.finishSentence()` sends `end_segment`: the sentence in progress is transcribed now. You never need it, because the server finds the pauses. `transcribeLive()` takes the options of `transcribeStream()` except `terminology` and `segmentSeconds`, plus `partials: false` to get only final sentences. It rolls over before the session limit and reconnects after a dropped connection, re-sending the audio sent since the last final sentence (at most 30 s), so no sentence is charged twice.
 
-In browsers, streams only work in proxy mode: set `stream: { query: async () => ({ access_token: await getStreamToken() }) }`, because a browser can't send headers on a WebSocket.
+A browser can't send headers on a WebSocket, so there a stream takes a token in its URL: set `stream: { query: async () => ({ access_token: await getStreamToken() }) }`. The token comes from your proxy, or from `createStreamToken()` on your server when the browser connects without a proxy. See [Stream tokens](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/authentication.md#stream-tokens-a-browser-stream-without-a-proxy).
 
 ## Sound Cleaning
 
@@ -254,16 +254,22 @@ declare function sendToYourClient(wsUrl: string, token: string): void; // your a
 const client = new EchoNova();
 const agentId = '...'; // your agent's ID
 
-const session = await client.agents.sessions.start(agentId, { channel: 'voice' }); // or 'chat'
+const session = await client.agents.sessions.start(agentId, {
+  channel: 'voice', // or 'chat'
+  language: 'ar',
+  variables: { name: 'Sara' }, // for the agent's {{ name }}
+  firstMessage: { type: 'text', text: 'Welcome back {{ name }}' },
+});
 sendToYourClient(session.wsUrl, session.token); // only the client that joins the room
 
 const { status } = await client.agents.sessions.get(agentId, session.id); // active, ended, failed, out_of_credits
 await client.agents.sessions.end(agentId, session.id); // ending one that already ended is fine
+for (const open of await client.agents.sessions.list(agentId)) console.log(open.id, open.startedAt); // end the ones you no longer use
 ```
 
 The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. The SDK never logs it or copies it into an error, and `console.log(session)` in Node.js shows it as `[secret]`; `JSON.stringify(session)` keeps it. A chat session's first agent message is in `session.greeting`.
 
-`start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws an error with `mayHaveExecuted: true`. A busy agent throws `ConcurrencyLimitError` at once. `retryAfter` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `null` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC.
+Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent throws `ConcurrencyLimitError` at once. `retryAfter` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `null` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC. `start()` also takes time limits, `clientTools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
 ### Join the call from a browser
 
@@ -383,8 +389,8 @@ Every error class is also exported by name (`import { RateLimitError } from '@ec
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff, and **never runs a paid request twice**:
 
-- `textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
-- The other requests that may have run, such as `agents.sessions.start()` and `agents.sessions.end()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`. That includes agent-management changes, such as `agents.update()`, `agents.archive()` and `restore()`, `agents.tools.attach()` and `detach()`, and the `PUT` and `PATCH` calls (`agents.workflow.saveDraft()`, `agents.knowledge.setRag()`, ...). `DELETE` calls such as `agents.clientTools.remove()` are retried, so a retry can throw `NotFoundError` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries). To recover a job without its key, `jobs.findCandidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
+- `textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` send an `Idempotency-Key`: a new random one per call, the same on every retry. The API runs a key's request once and answers repeats with the first result, so these calls are also retried after a lost response or a 500, 502, 503 or 504. Pass `idempotencyKey` to choose the key, for example to retry from another process: within 24 hours (10 minutes for a session start) the same key gets the first result without a second charge. Their API status and connection errors carry the key as `idempotencyKey`. A key reused for a different request is an `InvalidRequestError`.
+- The other requests that may have run, such as `agents.sessions.end()`, are never sent again: the API takes no key for them. Such errors carry `mayHaveExecuted: true` and `sentAt`. That includes agent-management changes, such as `agents.update()`, `agents.archive()` and `restore()`, `agents.tools.attach()` and `detach()`, and the `PUT` and `PATCH` calls (`agents.workflow.saveDraft()`, `agents.knowledge.setRag()`, ...). `DELETE` calls such as `agents.clientTools.remove()` are retried, so a retry can throw `NotFoundError` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries). To recover a job without its key, `jobs.findCandidates()` lists the jobs created since a given time (skipping jobs made on a stream). It never picks one for you.
 
 These calls also wait for a request that is still running, for up to `waitTimeout` milliseconds per call (default 20 minutes, within any `deadline`), counted from the first time they have to wait:
 

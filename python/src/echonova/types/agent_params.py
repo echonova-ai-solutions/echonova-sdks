@@ -365,7 +365,7 @@ class PublishWorkflowParams(TypedDict):
 class ClientToolParams(TypedDict):
     """The keyword arguments of ``agents.client_tools.create()``, as one dict.
 
-    ``parameters`` are ``ClientToolParameter`` dicts.
+    ``parameters`` take the same shape as a session's client tool arguments (``ClientToolParameter``).
     ``timeout_seconds`` is how long the agent waits for the app's answer (1 to 60, 10 by default).
     """
 

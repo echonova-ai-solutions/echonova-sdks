@@ -380,11 +380,15 @@ class FakeInterviewStarter {
   final List<InterviewSettings> settings = [];
   Object? error;
 
+  /// Holds every start back until it completes.
+  Completer<void>? gate;
+
   Future<InterviewCall> call(
     InterviewSettings settings,
     AgentSessionConfig config,
   ) async {
     this.settings.add(settings);
+    await gate?.future;
     if (error != null) throw error!;
     final call = FakeInterviewCall()
       ..tools = {for (final tool in config.clientTools) tool.name: tool};

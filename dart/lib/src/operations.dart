@@ -102,6 +102,14 @@ const ttsJobsGet = Operation(
 const ttsJobsDelete = Operation(
     'textToSpeech.jobs.delete', 'DELETE', '/v1/text-to-speech/jobs/{jobId}');
 
+/// `textToSpeech.createStreamToken`.
+const ttsCreateStreamToken = Operation(
+  'textToSpeech.createStreamToken',
+  'POST',
+  '/v1/text-to-speech/stream-tokens',
+  secretResponse: true,
+);
+
 /// `speechToText.transcribe`.
 const sttTranscribe = Operation(
   'speechToText.transcribe',
@@ -141,6 +149,14 @@ const sttJobsExport = Operation(
   envelope: false,
 );
 
+/// `speechToText.createStreamToken`.
+const sttCreateStreamToken = Operation(
+  'speechToText.createStreamToken',
+  'POST',
+  '/v1/speech-to-text/stream-tokens',
+  secretResponse: true,
+);
+
 /// `soundCleaning.clean`.
 const cleanClean = Operation(
   'soundCleaning.clean',
@@ -170,14 +186,18 @@ const widgetsCreateTicket = Operation(
   secretResponse: true,
 );
 
-/// `agents.sessions.start`. A POST, so it is never sent again once it may
-/// have reached the server: a retried start opens a second session.
+/// `agents.sessions.start`.
 const agentSessionsStart = Operation(
   'agents.sessions.start',
   'POST',
   '/v1/agents/{agentId}/sessions',
   secretResponse: true,
+  acceptsIdempotencyKey: true,
 );
+
+/// `agents.sessions.list`.
+const agentSessionsList =
+    Operation('agents.sessions.list', 'GET', '/v1/agents/{agentId}/sessions');
 
 /// `agents.sessions.get`.
 const agentSessionsGet = Operation(
@@ -397,18 +417,21 @@ const List<Operation> allOperations = [
   ttsJobsList,
   ttsJobsGet,
   ttsJobsDelete,
+  ttsCreateStreamToken,
   sttJobsCreate,
   sttTranscribe,
   sttJobsList,
   sttJobsGet,
   sttJobsDelete,
   sttJobsExport,
+  sttCreateStreamToken,
   cleanClean,
   cleanJobsList,
   cleanJobsGet,
   cleanJobsDelete,
   widgetsCreateTicket,
   agentSessionsStart,
+  agentSessionsList,
   agentSessionsGet,
   agentSessionsEnd,
   agentsList,

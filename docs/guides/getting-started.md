@@ -122,7 +122,7 @@ Save it as `bin/quickstart.dart` in a package that depends on `echonova_ai`, and
 
 - `generate` called the synchronous Text to Speech endpoint and waited for the audio. Its result carries the job's ID, its length, the credits it cost, the request ID, and `audio_url` / `audioUrl`: a signed link to the WAV file.
 - The signed link expires, so download it soon. `download` sends no API key, because the link points at a storage host, not at EchoNova. To get a fresh link later, get the job again (see [Jobs](jobs.md)).
-- If anything had failed, the SDK would have raised a typed error, such as `AuthenticationError` for a wrong key. Connection failures and rate limits are retried for you, but a paid request that may already have run is never sent twice. See [Errors](errors.md).
+- If anything had failed, the SDK would have raised a typed error, such as `AuthenticationError` for a wrong key. Connection failures and rate limits are retried for you, and a paid request that may already have run is sent again only with its idempotency key, so you are charged once. See [Errors](errors.md).
 
 Create one client and reuse it for the life of your program: it keeps the connection pool and the rate-limit state that all calls share. Close it when you are done, as above.
 

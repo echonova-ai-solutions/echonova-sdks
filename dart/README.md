@@ -117,7 +117,7 @@ await client.textToSpeech.jobs.get(
 final fast = client.withOptions(timeout: const Duration(seconds: 10)); // shares connections and rate limits
 ```
 
-`textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
+`textToSpeech.generate`, `speechToText.transcribe`, `soundCleaning.clean`, both `jobs.create`, `agents.sessions.start`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` also take `idempotencyKey` and `waitTimeout` (see [Errors and retries](#errors-and-retries) and [Jobs, pages and downloads](#jobs-pages-and-downloads)).
 
 Default time limits per attempt (`package:http` has one deadline per request, so each is the connect, write and read limits added together):
 
@@ -236,13 +236,24 @@ final ticket = await client.widgets.createTicket(
   ttlSeconds: 300,
 ); // hand ticket.ticket to that visitor's browser
 
-final session = await client.agents.sessions.start(agentId, channel: AgentChannel.voice);
+final session = await client.agents.sessions.start(
+  agentId,
+  channel: AgentChannel.voice, // or AgentChannel.chat
+  language: 'ar',
+  variables: {'name': 'Sara'}, // for the agent's {{ name }}
+  firstMessage: const FirstMessage.text('Welcome back {{ name }}'),
+);
 sendToYourClient(session.wsUrl, session.token); // only the client that joins the room
 final status = (await client.agents.sessions.get(agentId, session.id)).status;
 await client.agents.sessions.end(agentId, session.id);
+for (final open in await client.agents.sessions.list(agentId)) {
+  print('${open.id} ${open.startedAt}'); // end the ones you no longer use
+}
 ```
 
-The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `toString()`, and a response that carries it is never copied into an exception. `start()` is never sent twice once it may have reached the server, because a retried start opens a second session: a lost response throws with `mayHaveExecuted == true`. A busy agent throws `ConcurrencyLimitException` at once. `retryAfter` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `null` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC.
+The room `token` is a secret, returned only by `start()`. Hand it only to the client that joins the room, and don't log or store it. It is left out of `toString()`, and a response that carries it is never copied into an exception.
+
+Every call sends an `Idempotency-Key`, so `start()` is retried safely: the API answers a repeat within 10 minutes with the same session and token. A busy agent throws `ConcurrencyLimitException` at once. `retryAfter` is 30 seconds when the agent, or the workspace's plan, already has as many calls or chats open at once as it allows. It is `null` when the agent reached its limit for today: waiting a moment doesn't help, try again after midnight UTC. `start()` also takes time limits, `clientTools` your app runs, and more: see [Agents and widgets](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agents-and-widgets.md).
 
 ## Manage agents
 
@@ -293,7 +304,6 @@ import 'package:echonova_ai/echonova_ai.dart';
 final client = EchoNova();
 const text = 'أهلاً بك في إيكونوڤا';
 const voiceId = '...'; // a voice ID from client.textToSpeech.voices.list()
-const agentId = '...';
 
 try {
   await client.textToSpeech.generate(text, voiceId: voiceId);
@@ -313,22 +323,13 @@ try {
 } on APIStatusException catch (e) {
   print('${e.statusCode} ${e.errorMessage} ${e.requestId}');
 }
-
-try {
-  await client.agents.sessions.start(agentId);
-} on APIConnectionException catch (e) {
-  if (e.mayHaveExecuted ?? true) {
-    // Sent, but the response was lost: a session may have opened. Not sent again.
-    print('No response to the request sent at ${e.sentAt}');
-  }
-}
 ```
 
 The SDK retries connection failures, rate limits and temporary outages, with backoff.
 
-`textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within `waitTimeout` (shared with the wait after a `202`), and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
+`textToSpeech.generate`, `textToSpeech.jobs.create`, `speechToText.transcribe`, `speechToText.jobs.create`, `soundCleaning.clean`, `agents.sessions.start`, `agents.create`, `agents.duplicate`, `tools.createWebhook` and `tools.createOpenApi` send an `Idempotency-Key`: a new UUID for each call, the same on each of its retries. A repeat with the same key within 24 hours (10 minutes for a session start) returns the first result and is not charged again, so these calls are also retried after a lost response and after a 500, 502, 503 or 504. Pass your own key with `RequestOptions(idempotencyKey: ...)` to retry safely across processes or restarts; a new request needs a new key. Errors from these calls carry the key as `idempotencyKey`. A key already used for a different request throws `InvalidRequestException`. While the first request with a key is still running, the API answers `409`: the SDK sends the request again with the key every 5 s (or after a longer `Retry-After`), within `waitTimeout` (shared with the wait after a `202`), and throws `RequestInProgressException` only when it is still running after that, or at once when the upload is a stream it can't send again (`retryDisabledReason` is then `body_not_replayable`).
 
-Any other request that may already have run, such as starting or ending an agent session, is **never resent**: a second start could open a second session. Such errors have `mayHaveExecuted == true` and `sentAt`. That includes agent-management changes, such as `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls (`agents.workflow.saveDraft`, `agents.knowledge.setRag`, ...). `DELETE` calls such as `agents.clientTools.remove` are retried, so a retry can throw `NotFoundException` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries). For a job whose key you no longer have, `jobs.findCandidates(sentAt)` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
+Any other request that may already have run, such as ending an agent session, is **never resent**. Such errors have `mayHaveExecuted == true` and `sentAt`. That includes agent-management changes, such as `agents.update`, `agents.archive` and `restore`, `agents.tools.attach` and `detach`, and the `PUT` and `PATCH` calls (`agents.workflow.saveDraft`, `agents.knowledge.setRag`, ...). `DELETE` calls such as `agents.clientTools.remove` are retried, so a retry can throw `NotFoundException` although the first try succeeded. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md#retries). For a job whose key you no longer have, `jobs.findCandidates(sentAt)` lists the jobs created since then (skipping jobs made on a stream) so you can decide. It never picks one for you.
 
 After a `429` with `Retry-After`, the client holds further calls to that endpoint until the wait is over, instead of sending more. A wait longer than 60 s, or past the call's `deadline`, throws `RateLimitException` without sending.
 
@@ -448,7 +449,7 @@ await feeding; // SessionSummary
 
 `transcribeLive(partials: false)` yields only the finished sentences. You don't need to cut sentences; `finishSentence()` on a session ends the current one at once. After a dropped connection `transcribeLive` reconnects and replays the audio sent since the last transcript, which no transcript has charged yet (at most 30 s; older speech is reported as `AudioDropped`).
 
-**Flutter web:** browsers can't send headers on a WebSocket, so streams there only work through your proxy, authenticated with cookies or `EchoNova.proxy(streamQuery: () async => {'access_token': await streamToken()})`. There `auth` isn't called for streams, since its headers couldn't be sent. On Android, iOS and desktop, the proxy's `auth` headers are sent as usual.
+**Flutter web:** browsers can't send headers on a WebSocket, so streams there take a cookie or a token in the URL: `EchoNova.proxy(streamQuery: () async => {'access_token': await streamToken()})`. The token comes from your proxy, or from `createStreamToken()` on your server when the app connects without a proxy. There `auth` isn't called for streams, since its headers couldn't be sent. On Android, iOS and desktop, the proxy's `auth` headers are sent as usual.
 
 ## Webhooks
 
@@ -466,7 +467,13 @@ void onWebhook(List<int> rawBody, Map<String, String> headers) {
       print('$service job $jobId finished');
     case JobFailed(:final jobId, :final error):
       print('job $jobId failed: $error');
-    case SpendingWarning() || SpendingExhausted() || UnknownWebhookEvent():
+    case AgentSessionEnded(:final sessionId, :final closeReason):
+      print('session $sessionId ended: $closeReason');
+    case AgentTranscriptReady() ||
+          WebhookTest() ||
+          SpendingWarning() ||
+          SpendingExhausted() ||
+          UnknownWebhookEvent():
       break;
   }
 }

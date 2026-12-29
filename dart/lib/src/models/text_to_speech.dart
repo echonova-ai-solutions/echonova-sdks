@@ -1,4 +1,4 @@
-/// Shared job results and the Text to Speech models.
+/// Shared job results, stream tokens and the Text to Speech models.
 library;
 
 import 'dart:collection';
@@ -40,6 +40,46 @@ final class JobInitiated extends ApiResult {
 
   @override
   String toString() => 'JobInitiated(jobId: $jobId, status: $status)';
+}
+
+/// A token that opens one live stream from a browser, without your API key.
+/// The browser sends it as the `access_token` query parameter (`streamQuery`
+/// of `EchoNova.proxy`).
+final class StreamToken extends ApiResult {
+  StreamToken._(
+    super.raw, {
+    required super.requestId,
+    required this.token,
+    required this.expiresAt,
+    required this.expiresIn,
+  });
+
+  /// Parses the API's JSON. Throws [FormatException] without `token`.
+  factory StreamToken.fromJson(
+    Map<String, Object?> json, {
+    String? requestId,
+  }) =>
+      StreamToken._(
+        json,
+        requestId: requestId,
+        token: requireString(json, 'token', 'StreamToken'),
+        expiresAt: readDateTime(json['expiresAt']),
+        expiresIn: readInt(json['expiresIn']),
+      );
+
+  /// The token. It opens one stream. [toString] doesn't show it.
+  final String token;
+
+  /// When the token stops working, in UTC. A stream that is already open
+  /// keeps running.
+  final DateTime? expiresAt;
+
+  /// Seconds left to open the stream.
+  final int? expiresIn;
+
+  @override
+  String toString() =>
+      'StreamToken(expiresAt: ${expiresAt?.toIso8601String()})';
 }
 
 /// The result of deleting a job.

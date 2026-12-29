@@ -301,6 +301,22 @@ def test_widget_ticket_is_kept_out_of_repr() -> None:
     assert operations.WIDGETS_CREATE_TICKET.secret_response
 
 
+def test_stream_token_is_parsed_and_kept_out_of_repr() -> None:
+    data = {"token": "est_do-not-print", "expiresAt": "2026-12-27T09:31:00.000Z", "expiresIn": 60}
+    token = types.StreamToken._from_json(data)
+    assert token.token == "est_do-not-print"
+    assert token.expires_at == datetime(2026, 12, 27, 9, 31, tzinfo=UTC)
+    assert token.expires_in == 60
+    assert "est_do-not-print" not in repr(token)
+    assert "est_do-not-print" not in str(token)
+    assert operations.TTS_CREATE_STREAM_TOKEN.secret_response
+    assert operations.STT_CREATE_STREAM_TOKEN.secret_response
+
+
+def test_active_sessions_are_documented() -> None:
+    assert_covers(types.ActiveAgentSession, data_schema("/v1/agents/{agentId}/sessions", "GET")["items"])
+
+
 def test_started_session_token_is_kept_out_of_repr() -> None:
     data = {
         "id": "6651a1b2c3d4e5f6a7b8c9d0",

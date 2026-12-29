@@ -248,9 +248,9 @@ client.close();
 
 ## If the response to a POST is lost
 
-Creating a job is a paid POST, and the API has no idempotency key. When the request was sent but the response never came, the job may exist and be charged, so the SDK never sends it again by itself. The error says so: `may_have_executed` (`mayHaveExecuted`) is true, and `sent_at` (`sentAt`) is when the request finished sending.
+Creating a job is a paid POST that carries an idempotency key, so when the response is lost the SDK sends it again by itself, and the API makes one job. When it stops trying, the job may still exist and be charged. The error says so: `may_have_executed` (`mayHaveExecuted`) is true, `sent_at` (`sentAt`) is when the request finished sending, and `idempotency_key` (`idempotencyKey`) is the key. Create the job again with that key within 24 hours and you get the first job, without a second charge (see [Idempotency keys](errors.md#idempotency-keys)).
 
-To recover, look before you resend. `text_to_speech.jobs.find_candidates(sent_at, text=...)` and `speech_to_text.jobs.find_candidates(sent_at)` list the jobs created since shortly before `sent_at` (jobs made on a stream are left out). They return a list and never pick one for you, because another request can match too. Sound Cleaning has no such helper: look at the newest jobs from `jobs.list()`.
+When you no longer have the key, look before you resend. `text_to_speech.jobs.find_candidates(sent_at, text=...)` and `speech_to_text.jobs.find_candidates(sent_at)` list the jobs created since shortly before `sent_at` (jobs made on a stream are left out). They return a list and never pick one for you, because another request can match too. Sound Cleaning has no such helper: look at the newest jobs from `jobs.list()`.
 
 **Python**
 
@@ -267,7 +267,7 @@ except APIConnectionError as e:
     if not (e.may_have_executed and e.sent_at):
         raise
     candidates = client.text_to_speech.jobs.find_candidates(e.sent_at, text=text)
-    print([job.id for job in candidates])  # decide: use one of them, or send the request again
+    print([job.id for job in candidates])  # use one of them, or send it again with idempotency_key=e.idempotency_key
 ```
 
 **TypeScript**
@@ -284,7 +284,7 @@ try {
 } catch (err) {
   if (!(err instanceof APIConnectionError && err.mayHaveExecuted && err.sentAt)) throw err;
   const candidates = await client.textToSpeech.jobs.findCandidates(err.sentAt, { text });
-  console.log(candidates.map((job) => job.id)); // decide: use one of them, or send the request again
+  console.log(candidates.map((job) => job.id)); // use one of them, or send it again with err.idempotencyKey
 }
 ```
 
@@ -304,7 +304,7 @@ try {
   final sentAt = e.sentAt;
   if (e.mayHaveExecuted != true || sentAt == null) rethrow;
   final candidates = await client.textToSpeech.jobs.findCandidates(sentAt, text: text);
-  print(candidates.map((job) => job.id)); // decide: use one of them, or send the request again
+  print(candidates.map((job) => job.id)); // use one of them, or send it again with e.idempotencyKey
 }
 client.close();
 ```

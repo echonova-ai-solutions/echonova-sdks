@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import time
 from collections.abc import AsyncIterator, Callable
@@ -32,15 +33,19 @@ from .routes import (
     JOB_CREATING_ROUTES,
     JOB_NOT_FOUND,
     MAX_SESSION_START_BODY,
+    SESSION_LIST_ROUTE,
     SESSION_NOT_FOUND,
     SESSION_START_ROUTE,
     STREAM_ROUTES,
+    StartRefused,
     agent_id_of,
     created_job_id,
+    is_job_id,
     job_id_of,
     match_rest,
     product_of,
     session_id_of,
+    session_list,
     session_start_body,
 )
 
@@ -116,6 +121,7 @@ async def handle_http(request: Request) -> Response:
     agent_id = agent_id_of(str(route.template), path)
     session_id = session_id_of(str(route.template), path)
     starts_session = (request.method, route.template) == SESSION_START_ROUTE
+    lists_sessions = (request.method, route.template) == SESSION_LIST_ROUTE
     if agent_id is not None and agent_id not in settings.agent_ids:
         return done(proxy_error(404, rid, AGENT_NOT_FOUND), outcome="agent_not_allowed")
     if session_id is not None and not await proxy.jobs.is_owner(AGENT_SESSIONS, session_id, user):
@@ -131,7 +137,9 @@ async def handle_http(request: Request) -> Response:
         return done(_deleted(rid), outcome="released")
     response: Response | None = None
     try:
-        response = await _forward(request, proxy, rid, fields, done, user, product, path, creates_job, starts_session)
+        response = await _forward(
+            request, proxy, rid, fields, done, user, product, path, creates_job, starts_session, lists_sessions
+        )
         return response
     finally:
         if deletes_job and job_id is not None:
@@ -151,6 +159,7 @@ async def _forward(
     path: str,
     creates_job: bool,
     starts_session: bool,
+    lists_sessions: bool,
 ) -> Response:
     settings = proxy.settings
 
@@ -171,16 +180,17 @@ async def _forward(
     body_done = asyncio.Event()
     length = request.headers.get("content-length")
     if starts_session:
-        # Read the small JSON body whole and forward only the fields apps may set.
+        # Read the small JSON body whole, to refuse the fields apps may not set.
         try:
             raw = b"".join([chunk async for chunk in _limited(request, MAX_SESSION_START_BODY, body_done)])
         except BodyTooLarge:
             return done(proxy_error(413, rid))
         except ClientDisconnect:
             return done(Response(status_code=499), outcome="client_closed")
-        body = session_start_body(raw)
-        if body is None:
-            return done(proxy_error(400, rid, "The request body must be a JSON object"))
+        try:
+            body = session_start_body(raw)
+        except StartRefused as refused:
+            return done(proxy_error(400, rid, str(refused)))
         headers["content-type"] = "application/json"
         headers["content-length"] = str(len(body))
         body_done.set()
@@ -197,20 +207,25 @@ async def _forward(
 
     query = request.scope.get("query_string", b"").decode("latin-1")
     url = settings.upstream_url + path + (f"?{query}" if query else "")
-    upstream_request = proxy.client.build_request(request.method, url, headers=headers, content=body)
+    # Encoded here: httpx refuses a str value that isn't ASCII, and an app can send one.
+    encoded = {name: value.encode("latin-1") for name, value in headers.items()}
+    upstream_request = proxy.client.build_request(request.method, url, headers=encoded, content=body)
 
     # Wait for EchoNova's answer, but stop if the app hangs up first. EchoNova still finishes
     # (and charges) work it has started; there is just no one left to relay the answer to.
     send = asyncio.ensure_future(proxy.client.send(upstream_request, stream=True))
     hangup = asyncio.ensure_future(_wait_for_disconnect(request, body_done))
     try:
-        await asyncio.wait({send, hangup}, return_when=asyncio.FIRST_COMPLETED)
+        # A started session is recorded for its starter even when the app has hung up: they can
+        # still find it and end it.
+        await asyncio.wait({send} if starts_session else {send, hangup}, return_when=asyncio.FIRST_COMPLETED)
     finally:
+        hung_up = starts_session and hangup.done()
         hangup.cancel()
         if not send.done():
             send.cancel()
             await asyncio.wait({send})
-    if send.cancelled():
+    if send.cancelled() or (hung_up and send.exception() is not None):
         return done(Response(status_code=499), outcome="client_closed")
     try:
         upstream = send.result()
@@ -254,12 +269,38 @@ async def _forward(
             # The API handed back a job that its last owner is deleting right now. A retry gets a new one.
             await upstream.aclose()
             return done(proxy_error(503, rid), outcome="job_being_deleted")
+    if hung_up:
+        await upstream.aclose()
+        return done(Response(status_code=499), outcome="client_closed")
 
     response_headers = safe_response_headers(upstream.headers.multi_items())
     upstream_rid = upstream.headers.get("x-request-id")
     if upstream_rid is None:
         response_headers.append(("x-request-id", rid))
     response_headers.append(("cache-control", "no-store"))
+    if lists_sessions and ok:
+        # The list holds every user's sessions of the agent: relay the caller's, never the list as it came.
+        try:
+            raw = await _read_whole(chunks, MAX_JOB_RESPONSE)
+        except (httpx.HTTPError, BodyTooLarge) as exc:
+            return done(proxy_error(502, rid), upstream_error=type(exc).__name__)
+        finally:
+            await upstream.aclose()
+        listed = session_list(raw)
+        if listed is None:
+            return done(proxy_error(502, rid), outcome="session_list_unreadable")
+        _, sessions = listed
+        mine = [
+            session
+            for session in sessions
+            if isinstance(session, dict)
+            and is_job_id(session.get("id"))
+            and await proxy.jobs.is_owner(AGENT_SESSIONS, session["id"], user)
+        ]
+        # A fresh envelope: any other top-level field of the list (a count, a meta block) may describe other users.
+        answer = {"data": mine, "success": True, "statusCode": upstream.status_code, "errorMessage": None}
+        owned = Response(json.dumps(answer).encode(), upstream.status_code, headers=dict(_merge(response_headers)))
+        return done(owned, upstream_request_id=upstream_rid)
     if complete:
         await upstream.aclose()
         response: Response = Response(

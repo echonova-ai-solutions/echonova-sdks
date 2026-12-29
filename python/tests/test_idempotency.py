@@ -45,13 +45,14 @@ STARTING = "The same request is still being started. Send it again in a few seco
 
 Call = Callable[..., Any]
 
-# The three operations that accept an Idempotency-Key.
+# The operations that accept an Idempotency-Key.
 IDEMPOTENT: dict[str, Call] = {
     "text_to_speech.generate": lambda c, **kw: c.text_to_speech.generate("hello", voice_id="v1", **kw),
     "speech_to_text.transcribe": lambda c, **kw: c.speech_to_text.transcribe(WAV, language="ar", **kw),
     "sound_cleaning.clean": lambda c, **kw: c.sound_cleaning.clean(("noisy.wav", WAV), **kw),
     "text_to_speech.jobs.create": lambda c, **kw: c.text_to_speech.jobs.create("hello", voice_id="v1", **kw),
     "speech_to_text.jobs.create": lambda c, **kw: c.speech_to_text.jobs.create(WAV, language="ar", **kw),
+    "agents.sessions.start": lambda c, **kw: c.agents.sessions.start("agt_1", **kw),
     "agents.create": lambda c, **kw: c.agents.create(
         name="Sales", system_prompt="Be brief.", voices=[{"voice_id": "v1", "language": "ar"}], llm_model="m1", **kw
     ),
@@ -99,9 +100,9 @@ def test_every_call_sends_a_new_uuid4_key(name: str) -> None:
     assert first != second
 
 
-def test_session_start_sends_no_key() -> None:
+def test_session_end_sends_no_key() -> None:
     recorder = sequence()
-    make_client(recorder).agents.sessions.start("agt_1")
+    make_client(recorder).agents.sessions.end("agt_1", "ses_1")
     assert keys(recorder) == [None]
 
 
@@ -165,10 +166,10 @@ def test_idempotent_calls_are_retried_with_the_same_key(name: str, failure: Any)
 
 
 @pytest.mark.parametrize("failure", [fail(500, "Something went wrong"), httpx.ReadTimeout], ids=["500", "lost"])
-def test_session_start_takes_no_key_and_is_not_retried(failure: Any) -> None:
+def test_session_end_takes_no_key_and_is_not_retried(failure: Any) -> None:
     recorder = sequence(failure)
     with pytest.raises((ServerError, APIConnectionError)) as info:
-        make_client(recorder).agents.sessions.start("agt_1")
+        make_client(recorder).agents.sessions.end("agt_1", "ses_1")
     assert len(recorder.requests) == 1
     assert recorder.requests[0].headers.get("Idempotency-Key") is None
     assert info.value.idempotency_key is None
@@ -461,12 +462,12 @@ def test_async_client_retries_with_the_same_key(name: str) -> None:
     assert len(set(keys(recorder))) == 1
 
 
-def test_async_client_errors_carry_the_key_and_session_start_is_not_retried() -> None:
+def test_async_client_errors_carry_the_key_and_session_end_is_not_retried() -> None:
     recorder = sequence(fail(409, KEY_REUSED))
     with pytest.raises(InvalidRequestError) as info:
         run_async(IDEMPOTENT["text_to_speech.generate"], make_async_client(recorder), idempotency_key="k-9")
     assert info.value.idempotency_key == "k-9"
     recorder = sequence(fail(500, "Something went wrong"))
     with pytest.raises(ServerError):
-        run_async(lambda c: c.agents.sessions.start("agt_1"), make_async_client(recorder))
+        run_async(lambda c: c.agents.sessions.end("agt_1", "ses_1"), make_async_client(recorder))
     assert len(recorder.requests) == 1

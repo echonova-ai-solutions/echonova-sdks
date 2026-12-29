@@ -23,7 +23,7 @@ from .._polling import (
 )
 from .._response import ApiResponse, async_to_raw_response_wrapper, to_raw_response_wrapper
 from ..errors import JobFailedError, UsageError
-from ..types.models import DeleteResult, JobInitiated, TtsJob, TtsResult, VoiceList
+from ..types.models import DeleteResult, JobInitiated, StreamToken, TtsJob, TtsResult, VoiceList
 from ..types.params import RequestOptions
 from ._base import (
     AsyncResource,
@@ -246,6 +246,14 @@ class TextToSpeech(SyncResource):
         spec = _generate_spec(body, idempotency_key, wait_timeout, options)
         return self._client._request(spec, model_parser(TtsResult))
 
+    def create_stream_token(self, **options: Unpack[RequestOptions]) -> StreamToken:
+        """Get a token that opens one Text to Speech stream, from a browser. Call it from your server.
+
+        The token works once, within 60 seconds: get a new one for every connection.
+        """
+        spec = RequestSpec(ops.TTS_CREATE_STREAM_TOKEN, options=options)
+        return self._client._request(spec, model_parser(StreamToken))
+
     def connect(
         self,
         *,
@@ -467,6 +475,14 @@ class AsyncTextToSpeech(AsyncResource):
         spec = _generate_spec(body, idempotency_key, wait_timeout, options)
         return await self._client._request(spec, model_parser(TtsResult))
 
+    async def create_stream_token(self, **options: Unpack[RequestOptions]) -> StreamToken:
+        """Get a token that opens one Text to Speech stream, from a browser. Call it from your server.
+
+        The token works once, within 60 seconds: get a new one for every connection.
+        """
+        spec = RequestSpec(ops.TTS_CREATE_STREAM_TOKEN, options=options)
+        return await self._client._request(spec, model_parser(StreamToken))
+
     def connect(
         self,
         *,
@@ -547,6 +563,7 @@ class TtsJobsWithRawResponse:
 class TextToSpeechWithRawResponse:
     def __init__(self, tts: TextToSpeech) -> None:
         self.generate = to_raw_response_wrapper(tts.generate)
+        self.create_stream_token = to_raw_response_wrapper(tts.create_stream_token)
         self.voices = VoicesWithRawResponse(tts.voices)
         self.jobs = TtsJobsWithRawResponse(tts.jobs)
 
@@ -567,5 +584,6 @@ class AsyncTtsJobsWithRawResponse:
 class AsyncTextToSpeechWithRawResponse:
     def __init__(self, tts: AsyncTextToSpeech) -> None:
         self.generate = async_to_raw_response_wrapper(tts.generate)
+        self.create_stream_token = async_to_raw_response_wrapper(tts.create_stream_token)
         self.voices = AsyncVoicesWithRawResponse(tts.voices)
         self.jobs = AsyncTtsJobsWithRawResponse(tts.jobs)

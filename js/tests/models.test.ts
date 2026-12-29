@@ -201,6 +201,11 @@ const MODELS: Record<string, ModelCase> = {
       'id', 'agentId', 'channel', 'status', 'startedAt', 'endedAt', 'language', 'variables', 'endReason',
     ]),
   },
+  ActiveAgentSession: {
+    schema: 'V1ActiveSessionResponseDto',
+    fields: fields<M.ActiveAgentSession>()(['id', 'status', 'startedAt', 'channel']),
+    required: required<M.ActiveAgentSession>()(['id', 'status', 'startedAt', 'channel']),
+  },
   StartedAgentSession: {
     schema: 'V1StartedSessionResponseDto',
     fields: fields<M.StartedAgentSession>()([
@@ -836,5 +841,14 @@ describe('lenient parsing', () => {
     expect(inspect(session)).not.toContain('SECRET');
     expect(inspect(session)).toContain('[secret]');
     expect(JSON.parse(JSON.stringify(session)).token).toBe('eyJ-SECRET-ROOM-TOKEN');
+  });
+
+  it.each(['textToSpeech', 'speechToText'] as const)('shows a %s stream token as [secret] in inspect, but keeps it in JSON', async (service) => {
+    const { client } = makeClient(() => ok({ token: 'est_SECRET', expiresAt: '2026-12-28T10:00:00.000Z', expiresIn: 60 }));
+    const created = await client[service].createStreamToken();
+    expect(created.token).toBe('est_SECRET');
+    expect(inspect(created)).not.toContain('SECRET');
+    expect(inspect(created)).toContain('[secret]');
+    expect(JSON.parse(JSON.stringify(created)).token).toBe('est_SECRET');
   });
 });

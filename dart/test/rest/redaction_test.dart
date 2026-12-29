@@ -88,13 +88,28 @@ void main() {
       expect(describe(error), isNot(contains('room-token')));
       expect(error.rawBody, isNull);
     }
-    expect(h.api.requests, hasLength(1));
+    // It carries a key, so it is sent again once before the protocol error.
+    expect(h.api.requests, hasLength(2));
     final raw = await h.client.agents.sessions.startWithResponse('agent-1');
     try {
       raw.parse();
       fail('expected a ProtocolException');
     } on ProtocolException catch (error) {
       expect(describe(error), isNot(contains('room-token')));
+      expect(error.rawBody, isNull);
+    }
+  });
+
+  test('a stream token is never shown or kept on an error', () async {
+    final token = StreamToken.fromJson(
+        {'token': 'est_do-not-print', 'expiresIn': 60, 'expiresAt': null});
+    expect(token.toString(), isNot(contains('est_do-not-print')));
+
+    final h = makeClient((_, __) => ok({'token': null, 'note': 'est_x'}));
+    try {
+      await h.client.speechToText.createStreamToken();
+      fail('expected a ProtocolException');
+    } on ProtocolException catch (error) {
       expect(error.rawBody, isNull);
     }
   });

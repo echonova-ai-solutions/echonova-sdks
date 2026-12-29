@@ -61,7 +61,7 @@ describe('a POST on Deno', () => {
 
   it('is not sent again after a failure once the request was sent', async () => {
     const { client, requests } = makeClient(sequence(DENO_AFTER_SEND));
-    const error = (await caught(client.agents.sessions.start('agent-1'))) as errors.APIConnectionError;
+    const error = (await caught(client.agents.sessions.end('agent-1', 's1'))) as errors.APIConnectionError;
     expect(error).toBeInstanceOf(errors.APIConnectionError);
     expect(error.mayHaveExecuted).toBe(true);
     expect(requests).toHaveLength(1);

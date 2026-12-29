@@ -78,6 +78,8 @@ class InterviewController extends ChangeNotifier {
   StreamSubscription<CallEvent>? _events;
   Timer? _micPoll;
   int _nextQuestion = 0;
+  bool _leaving = false;
+  bool _disposed = false;
 
   /// Where the call is.
   InterviewStatus status = InterviewStatus.idle;
@@ -130,12 +132,22 @@ class InterviewController extends ChangeNotifier {
       return;
     }
     _reset();
+    _leaving = false;
     status = InterviewStatus.connecting;
     notifyListeners();
     final InterviewCall call;
     try {
       call = await startCall(settings, callConfig);
+      if (_leaving) {
+        // The user left while the call was starting.
+        unawaited(call.hangUp());
+        if (_disposed) return;
+        status = InterviewStatus.idle;
+        notifyListeners();
+        return;
+      }
     } on Object catch (e) {
+      if (_disposed) return;
       status = InterviewStatus.idle;
       error = describeError(e);
       notifyListeners();
@@ -152,8 +164,9 @@ class InterviewController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Leaves the call.
+  /// Leaves the call, or gives up on one that is still connecting.
   Future<void> hangUp() async {
+    _leaving = true;
     final call = _call;
     if (call == null) return;
     await call.hangUp();
@@ -277,6 +290,7 @@ class InterviewController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = _leaving = true;
     _micPoll?.cancel();
     unawaited(_events?.cancel());
     unawaited(_call?.hangUp());
