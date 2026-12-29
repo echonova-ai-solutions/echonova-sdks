@@ -151,7 +151,7 @@ packages:
       path: "../../dart"
       relative: true
     source: path
-    version: "0.0.3"
+    version: "0.2.0"
   echonova_ai_flutter:
     dependency: "direct main"
     description:
