@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0
+
+Live agent sessions and stream tokens:
 
 - `agents.sessions.start` takes `language`, `variables`, `firstMessage`, `idleTimeoutSeconds`, `maxPauseSeconds`, `clientTools`, `callType` and `draftWorkflow`.
 - `agents.sessions.start` sends an `Idempotency-Key`, so it is retried safely after a lost response or a server error. It was never retried before.
@@ -10,8 +12,6 @@
 - `verifyWebhook` parses `session.ended`, `session.transcript_ready` and `webhook.test`. **Breaking:** an exhaustive `switch` over `WebhookEvent` needs cases for them.
 - `verifyWebhook` accepts the `job.completed` of a file without speech, whose `transcription` is empty. It was refused before.
 - `AgentTranscriptReady.transcript`: the `session.transcript_ready` webhook carries the transcript when it is small enough (else `null`; fetch `transcriptUrl`).
-
-## 0.1.0 (unreleased)
 
 Agent management, for servers. See [Managing agents](https://github.com/echonova-ai-solutions/echonova-sdks/blob/main/docs/guides/agent-management.md).
 
